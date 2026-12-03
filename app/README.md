@@ -13,6 +13,11 @@ cache, task/review UI, theming, or release signing in this slice.
 - JDK 17 or newer and the Android SDK, as required by React Native 0.88.
 - An Android emulator or a device with USB debugging.
 
+The Android toolchain is pinned in `android/build.gradle` and the wrapper:
+compileSdk 37, targetSdk 36, minSdk 24, build tools 37.0.0, NDK
+27.1.12297006, CMake 3.22.1, Kotlin 2.2.0, Gradle 9.4.1 (wrapper
+`android/gradle/wrapper/gradle-wrapper.properties`).
+
 All commands below run from `app/`. `app/` owns its own `package.json` and
 lockfile; do not install Node dependencies at the repository root.
 
@@ -130,6 +135,27 @@ Tests cover the API client, contract, secure session store, session controller,
 sign-in flow, home and restore screens, console/rendered-text secrecy, and the
 mock server. No test requires a network connection.
 
+Two extra checks are opt-in because they need something outside the Jest run:
+
+```powershell
+npm run test:integration   # needs the repository's Python .venv
+npm run check:deps         # needs network access to the npm registry
+```
+
+`npm run test:integration` is the real-backend check. It seeds a temporary
+fake database outside the repository, starts
+`python -m backend serve-api --dev-otp` on a free loopback port, compiles this
+app's real `src/api` and `src/auth` with the pinned `tsc`, and runs the app's
+own client against the server. It compares every response structure with
+`__tests__/fixtures/real-api-shapes.json` (field names and types only) and
+never contacts Discord. Re-run it and update the fixture whenever the backend
+contract changes.
+
+`npm run check:deps` reads `package-lock.json`, makes one request per unique
+package name to `https://registry.npmjs.org`, and reports resolutions from any
+other host (a hard failure), packages published within 14 days, and packages
+that run install scripts. It prints names and versions only.
+
 ## Security notes
 
 - The session token is stored only through `react-native-keychain`
@@ -143,12 +169,21 @@ mock server. No test requires a network connection.
   text and can be retried.
 - Sign-out calls `POST /auth/logout`, then clears the local session even if the
   server call fails.
-- Any 401 from the API clears the local session through one central hook.
+- A 401 from a session-bearing endpoint (`GET /me`, `POST /auth/logout`) clears
+  the local session through one central hook. A rejected sign-in code is a 401
+  too, but `POST /auth/verify` is not session-bearing, so it does not clear an
+  existing session.
 - `GET /me` is the only source of role and verticals. Nothing is trusted from
   the verify response or from local storage.
 - `src/api/contract.ts` is the single HTTP contract file, written from
-  `docs/api/openapi.json`. Shapes the OpenAPI document does not describe are
-  marked `ASSUMED` there.
+  `docs/api/openapi.json` and confirmed against the real backend by
+  `npm run test:integration`. Shapes the OpenAPI document does not describe are
+  marked `OBSERVED` there, with the recording in
+  `__tests__/fixtures/real-api-shapes.json`.
+- Android backup is off (`android:allowBackup="false"`) and both
+  `android:fullBackupContent` and `android:dataExtractionRules` point at rule
+  files that exclude every domain, so the session token cannot leave the device
+  through cloud backup or device transfer.
 
 ## Troubleshooting
 

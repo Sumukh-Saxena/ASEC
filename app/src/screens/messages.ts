@@ -1,3 +1,33 @@
+import { ApiError, ApiErrorKind } from '../api/errors';
+
+/**
+ * Every user-visible sign-in message, and the one mapping from a real backend
+ * failure to the text the user sees.
+ *
+ * The table comes from `backend/api/errors.py` and the APP-2 integration run
+ * (`npm run test:integration`), not from a guess:
+ *
+ * | status | code            | ApiError kind | roll-number step          | code step        |
+ * |--------|-----------------|---------------|---------------------------|------------------|
+ * | 401    | UNAUTHENTICATED | unauthorized  | send failed (unreachable) | Code not accepted |
+ * | 403    | FORBIDDEN       | forbidden     | not permitted             | not permitted     |
+ * | 404    | NOT_FOUND       | not_found     | app/server disagree       | app/server disagree |
+ * | 409    | CONFLICT        | conflict      | conflict, try again       | conflict, try again |
+ * | 422    | INVALID_REQUEST | validation    | enter a valid roll number | Code not accepted |
+ * | 429    | RATE_LIMITED    | rate_limited  | too many attempts         | too many attempts |
+ * | 5xx    | INTERNAL_ERROR  | server        | server could not complete | server could not complete |
+ * | -      | -               | network       | check your connection     | check your connection |
+ * | -      | -               | timeout       | check your connection     | check your connection |
+ *
+ * A 401 from a *session* route (`GET /me`, `POST /auth/logout`) is not a screen
+ * message: the API client clears the stored session through its single central
+ * hook and the app returns to sign-in (see `src/api/client.ts`).
+ *
+ * The backend sends no `Retry-After` header on its 429 (verified against the
+ * running server), so the rate-limit text is fixed and does not invent a
+ * countdown. O12-3 fixes the OTP window at 3 requests per 15 minutes.
+ */
+
 export const NEUTRAL_CODE_MESSAGE =
   'If this roll number is registered, a code was sent on Discord.';
 
@@ -6,7 +36,8 @@ export const NETWORK_MESSAGE =
 
 export const CODE_REJECTED_MESSAGE = 'Code not accepted';
 
-export const RATE_LIMIT_MESSAGE = 'Too many attempts, try again later';
+export const RATE_LIMIT_MESSAGE =
+  'Too many attempts. Wait a few minutes and try again.';
 
 export const EMPTY_ROLL_MESSAGE = 'Enter your roll number.';
 
@@ -15,3 +46,55 @@ export const INVALID_ROLL_MESSAGE = 'Enter a valid roll number.';
 export const SEND_FAILED_MESSAGE = 'Could not send a code. Try again.';
 
 export const SIGN_IN_FAILED_MESSAGE = 'Could not sign in. Try again.';
+
+export const SERVER_MESSAGE =
+  'The server could not complete the request. Try again.';
+
+export const FORBIDDEN_MESSAGE = 'You do not have permission to do that.';
+
+export const NOT_FOUND_MESSAGE =
+  'The app and the server disagree about this request.';
+
+export const CONFLICT_MESSAGE =
+  'The request conflicts with the current state. Try again.';
+
+/** Messages that are the same on both sign-in steps. */
+const SHARED: Partial<Record<ApiErrorKind, string>> = {
+  network: NETWORK_MESSAGE,
+  timeout: NETWORK_MESSAGE,
+  forbidden: FORBIDDEN_MESSAGE,
+  not_found: NOT_FOUND_MESSAGE,
+  conflict: CONFLICT_MESSAGE,
+  rate_limited: RATE_LIMIT_MESSAGE,
+  server: SERVER_MESSAGE,
+};
+
+/** The roll-number step: requesting a code. */
+export function messageForRequestFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'validation') {
+      return INVALID_ROLL_MESSAGE;
+    }
+    const shared = SHARED[error.kind];
+    if (shared) {
+      return shared;
+    }
+  }
+  return SEND_FAILED_MESSAGE;
+}
+
+/** The code step: verifying a code. */
+export function messageForVerifyFailure(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'unauthorized' || error.kind === 'validation') {
+      // A rejected code, an expired code, an exhausted challenge and an unknown
+      // roll number are all one 401 on the real backend: one neutral message.
+      return CODE_REJECTED_MESSAGE;
+    }
+    const shared = SHARED[error.kind];
+    if (shared) {
+      return shared;
+    }
+  }
+  return SIGN_IN_FAILED_MESSAGE;
+}

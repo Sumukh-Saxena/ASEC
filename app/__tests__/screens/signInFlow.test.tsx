@@ -103,7 +103,7 @@ describe('code step', () => {
 
   it('shows the rate-limit message for a 429', async () => {
     const verifyCode = jest.fn(async () => {
-      throw new ApiError('rate_limited', 429);
+      throw new ApiError('rate_limited', 429, 'RATE_LIMITED');
     });
     await goToCodeScreen(undefined, verifyCode);
 
@@ -111,7 +111,9 @@ describe('code step', () => {
     await fireEvent.press(screen.getByText('Verify code'));
 
     expect(
-      await screen.findByText('Too many attempts, try again later'),
+      await screen.findByText(
+        'Too many attempts. Wait a few minutes and try again.',
+      ),
     ).toBeTruthy();
   });
 

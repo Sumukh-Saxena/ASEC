@@ -193,7 +193,9 @@ export class ApiClient {
       }
 
       if (response.status === 401) {
-        await this.notifyUnauthorized();
+        if (endpoint.sessionBearing) {
+          await this.notifyUnauthorized();
+        }
         throw new ApiError('unauthorized', 401, readErrorCode(text));
       }
 

@@ -1,0 +1,49 @@
+{
+  "description": "Structure fixture recorded by scripts/integration.js against the real backend (`python -m backend serve-api --dev-otp` on a freshly seeded fake database). Field names and types only; every value here is synthetic and none is a real token, code, phone number or person.",
+  "recordedAt": "2026-12-02",
+  "backendCommand": "python -m backend seed-fake --db <temp>/seed.db; ASEC_DB_PATH=<temp>/seed.db python -m backend serve-api --dev-otp",
+  "responses": {
+    "GET /healthz": {
+      "status": 200,
+      "body": { "status": "ok" }
+    },
+    "POST /auth/otp": {
+      "status": 202,
+      "body": { "status": "accepted" }
+    },
+    "POST /auth/verify": {
+      "status": 200,
+      "body": {
+        "token": "<session token, returned once and never stored by the server>",
+        "expires_at": "2000-01-01T00:00:00+00:00",
+        "person": { "id": 0, "role": "Volunteer", "vertical_ids": [1] }
+      }
+    },
+    "POST /auth/logout": {
+      "status": 204,
+      "body": null
+    },
+    "GET /me": {
+      "status": 200,
+      "body": {
+        "person": {
+          "id": 0,
+          "name": "Synthetic Name",
+          "role": "Volunteer",
+          "vertical_ids": [1],
+          "phone": "+15550100000"
+        }
+      }
+    },
+    "error": {
+      "status": 401,
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "message": "<constant text per error code>",
+          "request_id": "0123456789abcdef"
+        }
+      }
+    }
+  }
+}

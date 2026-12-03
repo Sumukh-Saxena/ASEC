@@ -1,4 +1,52 @@
+import recordedFixture from '../fixtures/real-api-shapes.json';
+import { ApiClient } from '../../src/api/client';
 import { ENDPOINTS } from '../../src/api/contract';
+import { HttpAuthApi } from '../../src/auth/authApi';
+
+/**
+ * The committed contract shapes checked against the recorded structure fixture.
+ *
+ * The fixture was recorded by `scripts/integration.js` from the real backend
+ * (`python -m backend serve-api --dev-otp` on a freshly seeded fake database).
+ * It carries field names and types only, with synthetic values. The TypeScript
+ * interfaces in `src/api/contract.ts` are erased at runtime, so the runtime
+ * expression of the committed shapes is the validator set in
+ * `src/auth/authApi.ts`; these tests drive that code with the recorded body.
+ * A backend field rename or type change makes this file fail, which is the
+ * point: the fixture and the app must agree.
+ */
+
+interface Fixture {
+  responses: Record<
+    string,
+    { status: number; body: Record<string, unknown> | null }
+  >;
+}
+
+const fixture: Fixture = recordedFixture;
+
+function clientFor(status: number, body: unknown): ApiClient {
+  const text = body === null || body === undefined ? '' : JSON.stringify(body);
+  return new ApiClient({
+    baseUrl: 'https://api.invalid.example',
+    fetchImpl: (async () => ({
+      status,
+      text: async () => text,
+    })) as unknown as typeof fetch,
+  });
+}
+
+function recorded(name: string): { status: number; body: Record<string, unknown> } {
+  const entry = fixture.responses[name];
+  if (!entry || entry.body === null) {
+    throw new Error(`the fixture has no body for ${name}`);
+  }
+  return { status: entry.status, body: entry.body };
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
 
 describe('contract endpoints', () => {
   it('matches the exported OpenAPI paths and operations', () => {
@@ -27,5 +75,131 @@ describe('contract endpoints', () => {
       path: '/healthz',
       operation: 'healthz_healthz_get',
     });
+  });
+
+  it('marks exactly the token-bearing endpoints as session-bearing', () => {
+    expect(ENDPOINTS.requestOtp.sessionBearing).toBe(false);
+    expect(ENDPOINTS.verifyOtp.sessionBearing).toBe(false);
+    expect(ENDPOINTS.healthz.sessionBearing).toBe(false);
+    expect(ENDPOINTS.me.sessionBearing).toBe(true);
+    expect(ENDPOINTS.logout.sessionBearing).toBe(true);
+  });
+});
+
+describe('recorded structure fixture', () => {
+  it('records the status codes the app relies on', () => {
+    expect(fixture.responses['GET /healthz'].status).toBe(200);
+    expect(fixture.responses['POST /auth/otp'].status).toBe(202);
+    expect(fixture.responses['POST /auth/verify'].status).toBe(200);
+    expect(fixture.responses['POST /auth/logout'].status).toBe(204);
+    expect(fixture.responses['GET /me'].status).toBe(200);
+    expect(fixture.responses.error.status).toBe(401);
+  });
+
+  it('has no body for the 204 logout', () => {
+    expect(fixture.responses['POST /auth/logout'].body).toBeNull();
+  });
+
+  it('accepts the recorded GET /healthz body', async () => {
+    const { status, body } = recorded('GET /healthz');
+    await expect(
+      new HttpAuthApi(clientFor(status, body)).healthz(),
+    ).resolves.toEqual(body);
+  });
+
+  it('accepts the recorded POST /auth/otp body', async () => {
+    const { status, body } = recorded('POST /auth/otp');
+    await expect(
+      new HttpAuthApi(clientFor(status, body)).requestOtp('R1'),
+    ).resolves.toBeUndefined();
+  });
+
+  it('rejects an OTP body whose status is not accepted', async () => {
+    const { status, body } = recorded('POST /auth/otp');
+    await expect(
+      new HttpAuthApi(clientFor(status, { ...body, status: 'queued' })).requestOtp(
+        'R1',
+      ),
+    ).rejects.toMatchObject({ kind: 'unexpected_body' });
+  });
+
+  it('accepts the recorded POST /auth/verify body', async () => {
+    const { status, body } = recorded('POST /auth/verify');
+    const session = await new HttpAuthApi(
+      clientFor(status, body),
+    ).verifyOtp('R1', '123456');
+    expect(session.token).toEqual(expect.any(String));
+    expect(session.expires_at).toEqual(expect.any(String));
+    expect(session.person).toMatchObject({
+      id: expect.any(Number),
+      role: expect.any(String),
+      vertical_ids: expect.any(Array),
+    });
+  });
+
+  it.each(['token', 'expires_at', 'person'])(
+    'rejects a verify body missing %s',
+    async (key) => {
+      const { status, body } = recorded('POST /auth/verify');
+      const mutated = clone(body);
+      delete mutated[key];
+      await expect(
+        new HttpAuthApi(clientFor(status, mutated)).verifyOtp('R1', '123456'),
+      ).rejects.toMatchObject({ kind: 'unexpected_body' });
+    },
+  );
+
+  it('rejects a verify person whose id is not a number', async () => {
+    const { status, body } = recorded('POST /auth/verify');
+    const mutated = clone(body);
+    (mutated.person as Record<string, unknown>).id = '0';
+    await expect(
+      new HttpAuthApi(clientFor(status, mutated)).verifyOtp('R1', '123456'),
+    ).rejects.toMatchObject({ kind: 'unexpected_body' });
+  });
+
+  it('accepts the recorded GET /me body, including the self phone number', async () => {
+    const { status, body } = recorded('GET /me');
+    const me = await new HttpAuthApi(clientFor(status, body)).me('token');
+    expect(me.person).toMatchObject({
+      id: expect.any(Number),
+      name: expect.any(String),
+      role: expect.any(String),
+      vertical_ids: expect.any(Array),
+      phone: expect.any(String),
+    });
+  });
+
+  it.each(['id', 'name', 'role', 'vertical_ids'])(
+    'rejects a me body missing %s',
+    async (key) => {
+      const { status, body } = recorded('GET /me');
+      const mutated = clone(body);
+      delete (mutated.person as Record<string, unknown>)[key];
+      await expect(
+        new HttpAuthApi(clientFor(status, mutated)).me('token'),
+      ).rejects.toMatchObject({ kind: 'unexpected_body' });
+    },
+  );
+
+  it('maps the recorded error body to the fixed table', async () => {
+    const { status, body } = recorded('error');
+    const client = new ApiClient({
+      baseUrl: 'https://api.invalid.example',
+      fetchImpl: (async () => ({
+        status,
+        text: async () => JSON.stringify(body),
+      })) as unknown as typeof fetch,
+    });
+
+    const error = await client.get(ENDPOINTS.me).catch((caught) => caught);
+
+    expect(error).toMatchObject({
+      kind: 'unauthorized',
+      status: 401,
+      code: 'UNAUTHENTICATED',
+    });
+    expect(String(error)).not.toContain('Authentication is required');
+    expect(String(error)).not.toContain('0123456789abcdef');
   });
 });

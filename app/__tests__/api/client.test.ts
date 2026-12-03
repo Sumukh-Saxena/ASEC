@@ -262,3 +262,58 @@ describe('ApiClient central 401 handler', () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
+
+describe('a rejected sign-in code is not a lost session', () => {
+  it('does not clear the session when POST /auth/verify answers 401', async () => {
+    const onUnauthorized = jest.fn(async () => {});
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValue(fakeResponse(401, errorBody('UNAUTHENTICATED')));
+    const client = makeClient(fetchImpl, onUnauthorized);
+
+    const error = await client
+      .post(ENDPOINTS.verifyOtp, {
+        body: { roll_number: 'R1', code: '000000' },
+      })
+      .catch((caught) => caught);
+
+    expect(error).toMatchObject({
+      kind: 'unauthorized',
+      status: 401,
+      code: 'UNAUTHENTICATED',
+    });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it.each([ENDPOINTS.requestOtp, ENDPOINTS.healthz])(
+    'does not clear the session on a 401 from the public endpoint $path',
+    async (endpoint) => {
+      const onUnauthorized = jest.fn(async () => {});
+      const fetchImpl = jest
+        .fn()
+        .mockResolvedValue(fakeResponse(401, errorBody('UNAUTHENTICATED')));
+      const client = makeClient(fetchImpl, onUnauthorized);
+
+      await expect(client.get(endpoint)).rejects.toMatchObject({
+        kind: 'unauthorized',
+      });
+      expect(onUnauthorized).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([ENDPOINTS.me, ENDPOINTS.logout])(
+    'clears the session on a 401 from the session endpoint $path',
+    async (endpoint) => {
+      const onUnauthorized = jest.fn(async () => {});
+      const fetchImpl = jest
+        .fn()
+        .mockResolvedValue(fakeResponse(401, errorBody('UNAUTHENTICATED')));
+      const client = makeClient(fetchImpl, onUnauthorized);
+
+      await expect(client.get(endpoint)).rejects.toMatchObject({
+        kind: 'unauthorized',
+      });
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    },
+  );
+});

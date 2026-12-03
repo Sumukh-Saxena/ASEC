@@ -7,16 +7,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { ApiError } from '../api/errors';
 import {
-  CODE_REJECTED_MESSAGE,
   EMPTY_ROLL_MESSAGE,
-  INVALID_ROLL_MESSAGE,
   NEUTRAL_CODE_MESSAGE,
-  NETWORK_MESSAGE,
-  RATE_LIMIT_MESSAGE,
-  SEND_FAILED_MESSAGE,
-  SIGN_IN_FAILED_MESSAGE,
+  messageForRequestFailure,
+  messageForVerifyFailure,
 } from './messages';
 
 export { NEUTRAL_CODE_MESSAGE } from './messages';
@@ -24,36 +19,6 @@ export { NEUTRAL_CODE_MESSAGE } from './messages';
 export interface SignInFlowProps {
   requestCode: (rollNumber: string) => Promise<void>;
   verifyCode: (rollNumber: string, code: string) => Promise<void>;
-}
-
-function messageForRequestFailure(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.kind === 'network' || error.kind === 'timeout') {
-      return NETWORK_MESSAGE;
-    }
-    if (error.kind === 'rate_limited') {
-      return RATE_LIMIT_MESSAGE;
-    }
-    if (error.kind === 'validation') {
-      return INVALID_ROLL_MESSAGE;
-    }
-  }
-  return SEND_FAILED_MESSAGE;
-}
-
-function messageForVerifyFailure(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.kind === 'unauthorized' || error.kind === 'validation') {
-      return CODE_REJECTED_MESSAGE;
-    }
-    if (error.kind === 'rate_limited') {
-      return RATE_LIMIT_MESSAGE;
-    }
-    if (error.kind === 'network' || error.kind === 'timeout') {
-      return NETWORK_MESSAGE;
-    }
-  }
-  return SIGN_IN_FAILED_MESSAGE;
 }
 
 interface RollNumberStepProps {
