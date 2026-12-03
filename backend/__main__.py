@@ -128,6 +128,10 @@ _SEED_FAKE_USAGE = (
     " [--people <count>]"
 )
 
+_DEMO_PIPELINE_USAGE = (
+    "usage: python -m backend demo-pipeline --db <new database path>"
+)
+
 _EXPORT_USAGE = (
     "usage: python -m backend export --db <database path>"
     " --destination <directory>"
@@ -1121,6 +1125,32 @@ def _run_seed_fake(args: Sequence[str], *, config: Config) -> int:
     return 0
 
 
+def _parse_demo_pipeline_args(args: Sequence[str]) -> str | None:
+    if len(args) != 2 or args[0] != "--db":
+        return None
+    database = args[1].strip()
+    return None if database == "" else database
+
+
+def _run_demo_pipeline(args: Sequence[str], *, config: Config) -> int:
+    """Run the one-command demo; it writes only to the requested new path."""
+    database = _parse_demo_pipeline_args(args)
+    if database is None:
+        print(_DEMO_PIPELINE_USAGE, file=sys.stderr)
+        return 2
+    from backend.demo import DemoError, run_demo
+
+    try:
+        run_demo(database, config=config, out=sys.stdout)
+    except DemoError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    except (ConfigError, OSError, sqlite3.Error) as error:
+        print(f"demo-pipeline failed: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1166,6 +1196,10 @@ def main(
         return _run_seed_fake(
             args[1:], config=load_config() if config is None else config
         )
+    if args and args[0] == "demo-pipeline":
+        return _run_demo_pipeline(
+            args[1:], config=load_config() if config is None else config
+        )
     if args and args[0] == "serve-api":
         return _run_serve_api(
             args[1:],
@@ -1181,7 +1215,7 @@ def main(
     print(
         "ASEC backend (Phase 0). Use --version, 'discord-smoke', 'run-live',"
         " 'import-groups', 'roster-check', 'roster-load', 'vertical-load',"
-        " 'seed-fake', 'serve-api', 'export' or 'openapi'.",
+        " 'seed-fake', 'demo-pipeline', 'serve-api', 'export' or 'openapi'.",
         file=sys.stderr,
     )
     return 2
