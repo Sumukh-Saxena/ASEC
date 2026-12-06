@@ -58,11 +58,19 @@ ADMIN_ROLES_CONFIG_KEY = "ADMIN_ROLES"
 
 OPERATION_PROPOSAL_REVIEW = "PROPOSAL_REVIEW"
 OPERATION_EVAL_EXPORT = "EVAL_EXPORT"
+OPERATION_TASK_CREATE = "TASK_CREATE"
 SUBJECT_TYPE_PROPOSAL = "PROPOSAL"
 SUBJECT_TYPE_EVALUATION = "EVALUATION"
+SUBJECT_TYPE_TASK = "TASK"
 
 REASON_NOT_REVIEWER = "NOT_REVIEWER"
 REASON_NOT_ADMIN = "NOT_ADMIN"
+REASON_NOT_ROLE = "NOT_ROLE"
+REASON_NOT_VERTICAL = "NOT_VERTICAL"
+REASON_INACTIVE = "INACTIVE"
+
+#: Review roles that may create a task directly (owner decision 2026-12-04).
+MANUAL_TASK_ROLES = frozenset({"ah", "head"})
 
 REVIEW_STATES = ("PENDING", "EDITED", "ACCEPTED", "REJECTED")
 TERMINAL_REVIEW_STATES = ("ACCEPTED", "REJECTED")
@@ -127,6 +135,19 @@ class NoChangesError(ReviewError):
 
 class InvalidEditError(ReviewError):
     """The supplied edit is not representable in the editable vocabulary."""
+
+
+class ManualTaskAuthorizationError(ReviewAuthorizationError):
+    """The caller may not create a task in the requested vertical."""
+
+
+@dataclass(frozen=True)
+class CreateTaskResult:
+    """One directly created task and the approval flow it opened."""
+
+    task_id: int
+    approval_state: str
+    notification_count: int
 
 
 class _ConfigLike(Protocol):
@@ -840,21 +861,20 @@ def _validate_eligibility(
 # ---------------------------------------------------------------------------
 
 
-def _validate_acceptance_gates(
+def _validate_task_gates(
     connection: sqlite3.Connection,
-    proposal: sqlite3.Row,
     draft: EffectiveDraft,
+    *,
     sender_role: str,
+    source_vertical_id: int,
 ) -> None:
-    ptype = str(proposal["ptype"])
-    source_vertical_id = int(proposal["source_vertical_id"])
+    """The TASK half of FR-REV-06 / A3/A4/A6, shared with manual creation.
 
+    Order and error codes are the accepted-proposal path's, so an accepted
+    draft and a directly created draft are refused for exactly the same
+    reasons. :func:`create_task` maps the refusals onto its own vocabulary.
+    """
     # Gate 1: unresolved / flagged assignees + mode/assignee contradictions.
-    if ptype == "ANNOUNCEMENT" and draft.assignees:
-        raise AcceptanceBlockedError(
-            "MODE_ASSIGNEE_CONTRADICTION",
-            ("an announcement cannot carry assignees",),
-        )
     if draft.assignment_mode == "EXPLICIT":
         if any(row.resolution != "RESOLVED" for row in draft.assignees):
             raise AcceptanceBlockedError(
@@ -874,39 +894,71 @@ def _validate_acceptance_gates(
     # Gate 2: required fields (FR-REV-06).
     if draft.description is None or not draft.description.strip():
         raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("description",))
-    if ptype == "TASK":
-        if draft.assignment_mode == "OPEN" and not (
-            (draft.people_needed is not None and draft.people_needed > 0)
-            or draft.people_needed_unlimited == 1
-        ):
-            raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("people_needed",))
-        if draft.assignment_mode == "EXPLICIT" and not draft.assignees:
-            raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("assignees",))
-        if draft.task_type == "CROSS_VERTICAL" and draft.responsible_vertical_id is None:
-            raise AcceptanceBlockedError(
-                "REQUIRED_FIELD_UNFILLED", ("responsible_vertical_id",)
-            )
+    if draft.assignment_mode == "OPEN" and (
+        draft.people_needed is not None and draft.people_needed_unlimited == 1
+    ):
+        raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("people_needed",))
+    if draft.assignment_mode == "OPEN" and not (
+        (draft.people_needed is not None and draft.people_needed > 0)
+        or draft.people_needed_unlimited == 1
+    ):
+        raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("people_needed",))
+    if draft.assignment_mode == "EXPLICIT" and not draft.assignees:
+        raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("assignees",))
+    if draft.task_type == "CROSS_VERTICAL" and draft.responsible_vertical_id is None:
+        raise AcceptanceBlockedError(
+            "REQUIRED_FIELD_UNFILLED", ("responsible_vertical_id",)
+        )
 
     # Gate 3: task-type / vertical / mode pre-insert invariants (A3).
-    if ptype == "TASK":
-        if draft.assignment_mode == "NONE":
-            raise AcceptanceBlockedError("TASK_MODE_CONTRADICTION")
-        responsible = draft.responsible_vertical_id
-        if draft.task_type == "CROSS_VERTICAL":
-            if responsible == source_vertical_id:
-                raise AcceptanceBlockedError("CROSS_VERTICAL_VERTICAL_CONTRADICTION")
-        else:
-            if responsible is not None and responsible != source_vertical_id:
-                raise AcceptanceBlockedError("INTERNAL_VERTICAL_CONTRADICTION")
+    if draft.assignment_mode == "NONE":
+        raise AcceptanceBlockedError("TASK_MODE_CONTRADICTION")
+    responsible = draft.responsible_vertical_id
+    if draft.task_type == "CROSS_VERTICAL":
+        if responsible == source_vertical_id:
+            raise AcceptanceBlockedError("CROSS_VERTICAL_VERTICAL_CONTRADICTION")
+    else:
+        if responsible is not None and responsible != source_vertical_id:
+            raise AcceptanceBlockedError("INTERNAL_VERTICAL_CONTRADICTION")
 
     # Gate 4: assignee eligibility (A6).
     _validate_eligibility(
         connection,
         draft,
-        ptype=ptype,
+        ptype="TASK",
         sender_role=sender_role,
         source_vertical_id=source_vertical_id,
     )
+
+
+def _validate_acceptance_gates(
+    connection: sqlite3.Connection,
+    proposal: sqlite3.Row,
+    draft: EffectiveDraft,
+    sender_role: str,
+) -> None:
+    ptype = str(proposal["ptype"])
+    source_vertical_id = int(proposal["source_vertical_id"])
+
+    if ptype == "TASK":
+        _validate_task_gates(
+            connection,
+            draft,
+            sender_role=sender_role,
+            source_vertical_id=source_vertical_id,
+        )
+        return
+
+    # Gate 1: an announcement cannot carry assignees.
+    if draft.assignees:
+        raise AcceptanceBlockedError(
+            "MODE_ASSIGNEE_CONTRADICTION",
+            ("an announcement cannot carry assignees",),
+        )
+
+    # Gate 2: required fields (FR-REV-06).
+    if draft.description is None or not draft.description.strip():
+        raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("description",))
 
 
 def _people_needed_for_task(draft: EffectiveDraft) -> tuple[int | None, int]:
@@ -1474,22 +1526,24 @@ def _insert_decision(
 def _materialize_task(
     connection: sqlite3.Connection,
     *,
-    proposal: sqlite3.Row,
+    proposal_id: int | None,
+    origin: str,
+    source_vertical_id: int,
+    creator_id: int,
     draft: EffectiveDraft,
     sender_role: str,
     actor_person_id: int,
     now: str,
     request_message: str | None,
+    creation_reason: str,
 ) -> tuple[int, str, int]:
-    """Write the task and its children; return (task_id, approval_state, staged)."""
-    proposal_id = int(proposal["id"])
-    source_vertical_id = int(proposal["source_vertical_id"])
-    reviewer_person_id = proposal["reviewer_person_id"]
-    creator_id = (
-        int(reviewer_person_id)
-        if reviewer_person_id is not None
-        else actor_person_id
-    )
+    """Write the task and its children; return (task_id, approval_state, staged).
+
+    The accepted-proposal path and the direct-creation path share this one
+    writer. Callers pass the identity explicitly: a proposal-born task keeps
+    ``proposal_id``/``PROPOSAL`` and its sender as creator, while a manual task
+    passes ``proposal_id=None``/``MANUAL`` and its creator.
+    """
     responsible_vertical_id = (
         source_vertical_id
         if draft.task_type == "INTERNAL"
@@ -1512,9 +1566,7 @@ def _materialize_task(
             recipients = _approval_recipient_ids(
                 connection,
                 responsible_vertical_id,
-                exclude_person_id=(
-                    None if reviewer_person_id is None else int(reviewer_person_id)
-                ),
+                exclude_person_id=creator_id,
             )
             if not recipients:
                 raise AcceptanceBlockedError("NO_APPROVAL_RECIPIENTS")
@@ -1525,13 +1577,14 @@ def _materialize_task(
             )
     people_needed, unlimited = _people_needed_for_task(draft)
     cursor = connection.execute(
-        "INSERT INTO task (proposal_id, task_type, source_vertical_id,"
+        "INSERT INTO task (proposal_id, origin, task_type, source_vertical_id,"
         " responsible_vertical_id, creator_id, description, assignment_mode,"
         " people_needed, people_needed_unlimited, approval_state,"
         " cancellation, version, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?)",
         (
             proposal_id,
+            origin,
             draft.task_type,
             source_vertical_id,
             responsible_vertical_id,
@@ -1558,14 +1611,14 @@ def _materialize_task(
     connection.execute(
         "INSERT INTO task_history (task_id, field_name, old_value, new_value,"
         " changed_at, actor_person_id, actor_role, actor_vertical_id, reason)"
-        " VALUES (?, 'TASK_CREATED', NULL, 'ACTIVE', ?, ?, ?, ?,"
-        " 'PROPOSAL_ACCEPTED')",
+        " VALUES (?, 'TASK_CREATED', NULL, 'ACTIVE', ?, ?, ?, ?, ?)",
         (
             task_id,
             now,
             actor_person_id,
             str(actor["role"]),
             _actor_vertical_id(connection, actor_person_id, source_vertical_id),
+            creation_reason,
         ),
     )
     for key, value in draft.attributes:
@@ -1591,7 +1644,7 @@ def _materialize_task(
             " request_message, created_at) VALUES (?, ?, ?, ?)",
             (
                 task_id,
-                reviewer_person_id,
+                creator_id,
                 _optional_note(request_message),
                 now,
             ),
@@ -1603,11 +1656,7 @@ def _materialize_task(
                 " VALUES (?, ?)",
                 (approval_request_id, recipient),
             )
-        request_actor_id = (
-            int(reviewer_person_id)
-            if reviewer_person_id is not None
-            else actor_person_id
-        )
+        request_actor_id = creator_id
         request_reason = _optional_note(request_message) or "CROSS_VERTICAL_REQUEST"
         connection.execute(
             "INSERT INTO task_history (task_id, field_name, old_value,"
@@ -1778,14 +1827,23 @@ def accept_proposal(
             note=decision_note,
         )
         if ptype == "TASK":
+            reviewer_person_id = proposal["reviewer_person_id"]
             entity_id, approval_state, staged = _materialize_task(
                 connection,
-                proposal=proposal,
+                proposal_id=proposal_id,
+                origin="PROPOSAL",
+                source_vertical_id=int(proposal["source_vertical_id"]),
+                creator_id=(
+                    int(reviewer_person_id)
+                    if reviewer_person_id is not None
+                    else actor_person_id
+                ),
                 draft=draft,
                 sender_role=sender_role,
                 actor_person_id=actor_person_id,
                 now=now,
                 request_message=request_message,
+                creation_reason="PROPOSAL_ACCEPTED",
             )
         else:
             entity_id = _materialize_announcement(
@@ -1802,6 +1860,161 @@ def accept_proposal(
         ptype=ptype,
         entity_id=entity_id,
         created=True,
+        approval_state=approval_state,
+        notification_count=staged,
+    )
+
+
+def _authorize_task_creation(
+    connection: sqlite3.Connection,
+    actor_person_id: int,
+    source_vertical_id: int,
+) -> sqlite3.Row:
+    """FR-AUT-01/05/06: a current AH or Head in the source vertical.
+
+    A refusal is recorded in its own committed transaction before the caller's
+    error is raised, exactly like the other services.
+    """
+    actor = _person_row(connection, actor_person_id)
+    if actor is None:
+        _record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=OPERATION_TASK_CREATE,
+            subject_type=SUBJECT_TYPE_TASK,
+            subject_id=None,
+            reason=REASON_NOT_ROLE,
+        )
+        raise ManualTaskAuthorizationError(REASON_NOT_ROLE)
+    if int(actor["active"]) != 1:
+        _record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=OPERATION_TASK_CREATE,
+            subject_type=SUBJECT_TYPE_TASK,
+            subject_id=None,
+            reason=REASON_INACTIVE,
+        )
+        raise ManualTaskAuthorizationError(REASON_INACTIVE)
+    if _normalized(actor["role"]) not in MANUAL_TASK_ROLES:
+        _record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=OPERATION_TASK_CREATE,
+            subject_type=SUBJECT_TYPE_TASK,
+            subject_id=None,
+            reason=REASON_NOT_ROLE,
+        )
+        raise ManualTaskAuthorizationError(REASON_NOT_ROLE)
+    if not _person_is_in_vertical(connection, actor_person_id, source_vertical_id):
+        _record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=OPERATION_TASK_CREATE,
+            subject_type=SUBJECT_TYPE_TASK,
+            subject_id=None,
+            reason=REASON_NOT_VERTICAL,
+        )
+        raise ManualTaskAuthorizationError(REASON_NOT_VERTICAL)
+    return actor
+
+
+def _unique_verticals(
+    connection: sqlite3.Connection, vertical_ids: tuple[int, ...]
+) -> tuple[int, ...]:
+    """Keep first occurrence, reject an unknown vertical, write nothing."""
+    seen: set[int] = set()
+    unique: list[int] = []
+    for vertical_id in vertical_ids:
+        if vertical_id in seen:
+            continue
+        seen.add(vertical_id)
+        _validate_vertical_exists(connection, vertical_id)
+        unique.append(vertical_id)
+    return tuple(unique)
+
+
+def create_task(
+    connection: sqlite3.Connection,
+    *,
+    actor_person_id: int,
+    source_vertical_id: int,
+    task_type: str,
+    assignment_mode: str,
+    description: str,
+    assignee_person_ids: tuple[int, ...] = (),
+    people_needed: int | None = None,
+    people_needed_unlimited: bool = False,
+    responsible_vertical_id: int | None = None,
+    affected_vertical_ids: tuple[int, ...] = (),
+    attributes: tuple[tuple[str, str | None], ...] = (),
+    request_message: str | None = None,
+) -> CreateTaskResult:
+    """Create a task directly, with the accepted-proposal writer and parity.
+
+    Owner decision 2026-12-04: an AH or Head may create a task in their own
+    vertical without a source message. The task has no proposal, carries
+    ``origin = 'MANUAL'``, and is materialized by the same
+    :func:`_materialize_task` used by acceptance, so its validation, approval
+    request, history rows and staged notifications cannot drift from the
+    accepted path.
+    """
+    _authorize_task_creation(connection, actor_person_id, source_vertical_id)
+    sender_role = _sender_role(connection, actor_person_id)
+    if len(set(assignee_person_ids)) != len(assignee_person_ids):
+        raise InvalidEditError("an assignee may appear only once")
+    attribute_keys = [key for key, _value in attributes]
+    if len(set(attribute_keys)) != len(attribute_keys):
+        raise InvalidEditError("an attribute key may appear only once")
+
+    with transaction(connection):
+        if responsible_vertical_id is not None:
+            _validate_vertical_exists(connection, responsible_vertical_id)
+        draft = EffectiveDraft(
+            description=description.strip(),
+            assignment_mode=assignment_mode,
+            assignees=_prepare_assignees(
+                connection,
+                tuple(
+                    AssigneeSelection(text="", person_id=person_id)
+                    for person_id in assignee_person_ids
+                ),
+                source_vertical_id,
+            ),
+            people_needed=people_needed,
+            people_needed_unlimited=1 if people_needed_unlimited else 0,
+            task_type=task_type,
+            responsible_vertical_id=responsible_vertical_id,
+            affected_vertical_ids=_unique_verticals(
+                connection, affected_vertical_ids
+            ),
+            attributes=attributes,
+            revision_number=0,
+        )
+        try:
+            _validate_task_gates(
+                connection,
+                draft,
+                sender_role=sender_role,
+                source_vertical_id=source_vertical_id,
+            )
+        except AcceptanceBlockedError as error:
+            raise InvalidEditError(error.code) from error
+        task_id, approval_state, staged = _materialize_task(
+            connection,
+            proposal_id=None,
+            origin="MANUAL",
+            source_vertical_id=source_vertical_id,
+            creator_id=actor_person_id,
+            draft=draft,
+            sender_role=sender_role,
+            actor_person_id=actor_person_id,
+            now=_utc_now(),
+            request_message=request_message,
+            creation_reason="MANUAL_CREATED",
+        )
+    return CreateTaskResult(
+        task_id=task_id,
         approval_state=approval_state,
         notification_count=staged,
     )

@@ -5,7 +5,9 @@ below the caller in the roster hierarchy — Admin everyone, Head everyone in
 their vertical, AH the volunteers who report to them, Volunteer only self —
 with three exceptions: (a) a task's creator sees its assignees' contact
 details, (b) the reviewer sees the proposal's messages, (c) an approver sees
-the task description and the requester's note but not the source chat.
+the task description and the requester's note but not the source chat, and
+(d) a person sees their own direct manager's contact details
+(:mod:`tests.test_api_manager`).
 
 The unit cases pin :mod:`backend.visibility`; the route cases pin what the
 serializers actually emit, because permission must remove a field rather than
@@ -113,11 +115,15 @@ def test_ah_sees_only_the_volunteers_who_report_to_them(harness: ApiHarness) -> 
     for person_id in (4, 7):
         assert _can_view(harness, ah, person_id), person_id
         assert "phone" in _fields(harness, ah, person_id)
-    # A volunteer reporting to the other AH, the other AH and the Head above.
-    for person_id in (11, 9, 2):
+    # A volunteer reporting to the other AH, and the other AH.
+    for person_id in (11, 9):
         assert not _can_view(harness, ah, person_id)
         assert _fields(harness, ah, person_id) == visibility.BASE_FIELDS
         assert "phone" not in _fields(harness, ah, person_id)
+    # The Head above is still outside the hierarchy, but exception (d) exposes
+    # the contact details because that Head is this AH's direct manager.
+    assert not _can_view(harness, ah, 2)
+    assert _fields(harness, ah, 2) == visibility.ALL_FIELDS
 
 
 def test_a_volunteer_sees_only_self(harness: ApiHarness) -> None:

@@ -163,6 +163,8 @@ class TaskSummary:
     version: int
     accepted_count: int
     completed_count: int
+    proposal_id: int | None
+    origin: str
 
 
 @dataclass(frozen=True)
@@ -285,7 +287,8 @@ def _visibility_clauses(
 
 
 _SUMMARY_SELECT = (
-    "SELECT t.id, t.task_type, t.source_vertical_id, t.responsible_vertical_id,"
+    "SELECT t.id, t.proposal_id, t.origin, t.task_type, t.source_vertical_id,"
+    " t.responsible_vertical_id,"
     " t.creator_id, t.description, t.assignment_mode, t.people_needed,"
     " t.people_needed_unlimited, t.cancellation, t.version,"
     " (SELECT COUNT(*) FROM task_assignee AS a WHERE a.task_id = t.id"
@@ -313,6 +316,10 @@ def _summary(row: sqlite3.Row) -> TaskSummary:
         version=int(row["version"]),
         accepted_count=int(row["accepted_count"]),
         completed_count=int(row["completed_count"]),
+        proposal_id=(
+            None if row["proposal_id"] is None else int(row["proposal_id"])
+        ),
+        origin=str(row["origin"]),
     )
 
 
@@ -386,6 +393,33 @@ def get_task_summary(
     row = connection.execute(
         f"{_SUMMARY_SELECT} WHERE t.id = ? AND {' AND '.join(clauses)}",
         (task_id, *parameters),
+    ).fetchone()
+    if row is None:
+        raise TaskNotFoundError(f"task {task_id} not found")
+    return _summary(row)
+
+
+def get_created_task_summary(
+    connection: sqlite3.Connection,
+    task_id: int,
+    *,
+    creator_person_id: int,
+) -> TaskSummary:
+    """Read back a task the caller just created, even while approval is pending.
+
+    The ordinary read hides ``PENDING`` rows from everyone (FR-TSK-11), but the
+    create response must describe the row it has just written. This is a
+    creator-scoped read: another person's id never reveals the row.
+    """
+    _require_actor(
+        connection,
+        creator_person_id,
+        operation=OPERATION_TASK_VIEW,
+        subject_id=task_id,
+    )
+    row = connection.execute(
+        f"{_SUMMARY_SELECT} WHERE t.id = ? AND t.creator_id = ?",
+        (task_id, creator_person_id),
     ).fetchone()
     if row is None:
         raise TaskNotFoundError(f"task {task_id} not found")

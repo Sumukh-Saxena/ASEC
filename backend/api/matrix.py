@@ -157,14 +157,15 @@ FR_AUT_OPERATIONS: tuple[MatrixOperation, ...] = (
             Cell(CellKind.YES, "Yes"),
             Cell(CellKind.NO, "—"),
         ),
-        route_operations=("PROPOSAL_ACCEPT",),
+        route_operations=("PROPOSAL_ACCEPT", "TASK_CREATE"),
         note=(
             "NEEDS-OWNER: 'own vertical' can mean (i) the proposal's source"
             " vertical must be one of the actor's current verticals, or (ii)"
             " the actor owns the proposal and the task is created in its source"
             " vertical. The service implements (ii); (i) would be a new domain"
             " rule. The more restrictive test uses (ii) and a reviewer in the"
-            " source vertical."
+            " source vertical. TASK_CREATE (owner decision 2026-12-04) requires"
+            " the actor to be in the source vertical."
         ),
     ),
     MatrixOperation(
@@ -177,7 +178,7 @@ FR_AUT_OPERATIONS: tuple[MatrixOperation, ...] = (
             Cell(CellKind.SCOPE, "By approval"),
             Cell(CellKind.NO, "—"),
         ),
-        route_operations=("PROPOSAL_ACCEPT",),
+        route_operations=("PROPOSAL_ACCEPT", "TASK_CREATE"),
         note="Head accepts directly; AH acceptance opens an approval request.",
     ),
     MatrixOperation(
@@ -406,6 +407,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "AUTH_VERIFY",
         "AUTH_LOGOUT",
         "ME",
+        "ME_MANAGER",
         "NOTIFICATION_LIST",
         "NOTIFICATION_READ",
         "PUSH_ENDPOINT_REGISTER",
@@ -427,6 +429,18 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     _role_operation(
         "ME", "any signed-in person reads their own identity",
         SUBJECT_PERSON, ALL_ROLES,
+    ),
+    _role_operation(
+        "ME_MANAGER",
+        "any signed-in person reads their own direct manager (only while active)",
+        SUBJECT_PERSON, ALL_ROLES,
+    ),
+    _role_operation(
+        "TASK_CREATE",
+        "an AH or Head creates a task in their own vertical (owner 2026-12-04)",
+        SUBJECT_TASK,
+        frozenset({"Head", "AH"}),
+        matrix_operations=("CREATE_TASK_OWN_VERTICAL", "RAISE_CROSS_VERTICAL"),
     ),
     _role_operation(
         "TASK_LIST", "every role; the service filters by visibility",
@@ -588,6 +602,8 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/auth/verify"): "AUTH_VERIFY",
     ("POST", "/auth/logout"): "AUTH_LOGOUT",
     ("GET", "/me"): "ME",
+    ("GET", "/me/manager"): "ME_MANAGER",
+    ("POST", "/tasks"): "TASK_CREATE",
     ("GET", "/tasks"): "TASK_LIST",
     ("GET", "/tasks/{task_id}"): "TASK_VIEW",
     ("POST", "/tasks/{task_id}/claims"): "TASK_CLAIM",

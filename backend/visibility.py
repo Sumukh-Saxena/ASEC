@@ -15,7 +15,11 @@ the payload is built:
 * (b) the reviewer's proposal view carries the bucket's messages — the Phase 6
   review payload, not this module;
 * (c) an approval request carries the task description and the requester's
-  note but never the source chat — the Phase 8 approval payload.
+  note but never the source chat — the Phase 8 approval payload;
+* (d) a person sees the contact details of their own direct manager
+  (``person.reports_to``), because the person on the other end of the reporting
+  line is the one they must be able to reach. Only the immediate manager is
+  covered, never the manager's manager.
 
 A field that the caller may not see is *absent* from the emitted payload; it is
 never returned as ``null``, which would imply the value itself is missing.
@@ -36,6 +40,11 @@ CONTACT_FIELD = "phone"
 
 #: Every field :class:`PersonRecord` can expose.
 ALL_FIELDS: frozenset[str] = BASE_FIELDS | {CONTACT_FIELD}
+
+#: Owner decision 2026-12-05: a person may see their direct manager's contact
+#: details (NFR-SEC-03 exception (d)). Kept as a named switch so the exception
+#: is one auditable place, not an implicit widening of the hierarchy predicate.
+MANAGER_CONTACT_VISIBLE = True
 
 
 @dataclass(frozen=True)
@@ -109,6 +118,22 @@ def can_view_person(
     return False
 
 
+def direct_manager(
+    connection: sqlite3.Connection, person_id: int
+) -> int | None:
+    """The person named by ``reports_to``, or ``None`` for no such edge.
+
+    Only the immediate manager is returned. Whether that row is active and may
+    be emitted is the caller's decision; this helper reports the roster edge.
+    """
+    row = connection.execute(
+        "SELECT reports_to FROM person WHERE id = ?", (person_id,)
+    ).fetchone()
+    if row is None or row["reports_to"] is None:
+        return None
+    return int(row["reports_to"])
+
+
 def _is_assignee(
     connection: sqlite3.Connection, task_id: int, person_id: int
 ) -> bool:
@@ -150,6 +175,14 @@ def visible_fields(
     if _person_row(connection, target_person_id) is None:
         return frozenset()
     if can_view_person(connection, actor, target_person_id):
+        return ALL_FIELDS
+    if (
+        MANAGER_CONTACT_VISIBLE
+        and direct_manager(connection, actor.person_id) == target_person_id
+    ):
+        # Exception (d): the immediate manager only. This does not widen
+        # ``can_view_person``; it only lets the manager payload carry contact
+        # details for the one person the caller reports to.
         return ALL_FIELDS
     if (
         task_id is not None

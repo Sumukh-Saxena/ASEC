@@ -209,7 +209,7 @@ _DATASETS: tuple[Dataset, ...] = (
     ),
     Dataset(
         "tasks",
-        "SELECT id, proposal_id, task_type, source_vertical_id,"
+        "SELECT id, proposal_id, origin, task_type, source_vertical_id,"
         " responsible_vertical_id, creator_id, description, assignment_mode,"
         " people_needed, people_needed_unlimited, approval_state, cancellation,"
         " version, created_at FROM task ORDER BY id",

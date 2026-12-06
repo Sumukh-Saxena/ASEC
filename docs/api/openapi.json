@@ -129,6 +129,116 @@
         "title": "CancelBody",
         "type": "object"
       },
+      "CreateTaskBody": {
+        "additionalProperties": false,
+        "description": "``POST /tasks``: direct creation by an AH or Head (owner 2026-12-04).",
+        "properties": {
+          "affected_vertical_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Affected Vertical Ids",
+            "type": "array"
+          },
+          "assignee_person_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Assignee Person Ids",
+            "type": "array"
+          },
+          "assignment_mode": {
+            "enum": [
+              "EXPLICIT",
+              "OPEN"
+            ],
+            "title": "Assignment Mode",
+            "type": "string"
+          },
+          "attributes": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Attributes",
+            "type": "object"
+          },
+          "description": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "people_needed": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "People Needed"
+          },
+          "people_needed_unlimited": {
+            "default": false,
+            "title": "People Needed Unlimited",
+            "type": "boolean"
+          },
+          "request_message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Message"
+          },
+          "responsible_vertical_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Vertical Id"
+          },
+          "source_vertical_id": {
+            "minimum": 1.0,
+            "title": "Source Vertical Id",
+            "type": "integer"
+          },
+          "task_type": {
+            "default": "INTERNAL",
+            "enum": [
+              "INTERNAL",
+              "CROSS_VERTICAL"
+            ],
+            "title": "Task Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_vertical_id",
+          "assignment_mode",
+          "description"
+        ],
+        "title": "CreateTaskBody",
+        "type": "object"
+      },
       "DecisionBody": {
         "additionalProperties": false,
         "description": "``POST /approvals/{id}/decision`` (FR-XV-04).",
@@ -1202,6 +1312,27 @@
         "summary": "Me"
       }
     },
+    "/me/manager": {
+      "get": {
+        "description": "The caller's direct manager, or ``null`` while none is active.\n\nRole-agnostic by design: the reporting line, not the role, decides whether\nthere is a manager. Exception (d) of NFR-SEC-03 lets the payload carry the\nmanager's contact details; the row is emitted only while it is active.",
+        "operationId": "me_manager_me_manager_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Me Manager Me Manager Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me Manager"
+      }
+    },
     "/notifications": {
       "get": {
         "description": "Only the caller's own notifications, newest last (NFR-SEC-03).",
@@ -1601,6 +1732,41 @@
           }
         },
         "summary": "List Tasks"
+      },
+      "post": {
+        "description": "Create a task directly; the same writer and notifications as accept.",
+        "operationId": "create_task_tasks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaskBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Task"
       }
     },
     "/tasks/{task_id}": {

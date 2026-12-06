@@ -52,8 +52,13 @@ class Migration:
 
 # PB-3/PB-5/PB-6 rebuild the task, person and announcement tables together: the
 # window is applied or rolled back as one unit because the new shapes depend on
-# each other (and on the pre-roster window, owner decision O7-1).
-ATOMIC_WINDOWS: tuple[frozenset[int], ...] = (frozenset({16, 17, 18}),)
+# each other (and on the pre-roster window, owner decision O7-1). 0027 rebuilds
+# the task table on its own so proposal_id can become nullable; it needs the
+# same foreign-keys-off treatment while the child tables keep pointing at task.
+ATOMIC_WINDOWS: tuple[frozenset[int], ...] = (
+    frozenset({16, 17, 18}),
+    frozenset({27}),
+)
 
 
 def apply_migrations(

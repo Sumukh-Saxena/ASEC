@@ -66,6 +66,7 @@ from backend.api.serializers import (
     session_payload,
     system_payload,
     task_payload,
+    visible_person_payload,
 )
 from backend.auth import AuthenticatedPerson
 from backend.review import AssigneeSelection, ProposalEdit
@@ -124,6 +125,24 @@ class TaskEditBody(BaseModel):
     description: str | None = None
     people_needed: int | None = Field(default=None, ge=1)
     attributes: dict[str, str | None] | None = None
+
+
+class CreateTaskBody(BaseModel):
+    """``POST /tasks``: direct creation by an AH or Head (owner 2026-12-04)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_vertical_id: int = Field(ge=1)
+    task_type: Literal["INTERNAL", "CROSS_VERTICAL"] = "INTERNAL"
+    assignment_mode: Literal["EXPLICIT", "OPEN"]
+    description: str = Field(min_length=1, max_length=2000)
+    assignee_person_ids: list[int] = Field(default_factory=list)
+    people_needed: int | None = Field(default=None, ge=1)
+    people_needed_unlimited: bool = False
+    responsible_vertical_id: int | None = Field(default=None, ge=1)
+    affected_vertical_ids: list[int] = Field(default_factory=list)
+    attributes: dict[str, str | None] = Field(default_factory=dict)
+    request_message: str | None = Field(default=None, max_length=1000)
 
 
 class ReassignBody(BaseModel):
@@ -556,9 +575,82 @@ def me(
     return {"person": self_person_payload(record, fields)}
 
 
+@router.get("/me/manager")
+def me_manager(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """The caller's direct manager, or ``null`` while none is active.
+
+    Role-agnostic by design: the reporting line, not the role, decides whether
+    there is a manager. Exception (d) of NFR-SEC-03 lets the payload carry the
+    manager's contact details; the row is emitted only while it is active.
+    """
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "ME_MANAGER")
+        manager_id = visibility.direct_manager(
+            state.connection, person.person_id
+        )
+        manager = None
+        fields: frozenset[str] = frozenset()
+        if manager_id is not None:
+            row = state.connection.execute(
+                "SELECT active FROM person WHERE id = ?", (manager_id,)
+            ).fetchone()
+            if row is not None and int(row["active"]) == 1:
+                manager = visibility.person_record(
+                    state.connection, manager_id
+                )
+                fields = visibility.visible_fields(
+                    state.connection, person, manager_id
+                )
+    if manager is None:  # no reporting edge, or the manager is deactivated
+        return {"manager": None}
+    return {"manager": visible_person_payload(manager, fields)}
+
+
 # ---------------------------------------------------------------------------
 # Tasks (FR-TSK-*)
 # ---------------------------------------------------------------------------
+
+
+@router.post("/tasks", status_code=201)
+def create_task(
+    body: CreateTaskBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Create a task directly; the same writer and notifications as accept."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TASK_CREATE")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = review.create_task(
+                state.connection,
+                actor_person_id=person.person_id,
+                source_vertical_id=body.source_vertical_id,
+                task_type=body.task_type,
+                assignment_mode=body.assignment_mode,
+                description=body.description,
+                assignee_person_ids=tuple(body.assignee_person_ids),
+                people_needed=body.people_needed,
+                people_needed_unlimited=body.people_needed_unlimited,
+                responsible_vertical_id=body.responsible_vertical_id,
+                affected_vertical_ids=tuple(body.affected_vertical_ids),
+                attributes=tuple(sorted(body.attributes.items())),
+                request_message=body.request_message,
+            )
+            summary = task_service.get_created_task_summary(
+                state.connection,
+                result.task_id,
+                creator_person_id=person.person_id,
+            )
+            return 201, {
+                "task": task_payload(summary),
+                "approval_state": result.approval_state,
+            }
+
+        return _run_mutation(request, state, person, "TASK_CREATE", work)
 
 
 @router.get("/tasks")

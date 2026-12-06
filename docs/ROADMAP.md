@@ -138,6 +138,9 @@ parallel work cannot collide.
 | 0022 | `0022_evaluation.sql` | AI-04/05/07/08 | `evaluation_run` (model/version/prompt, dataset sha256, times, metrics JSON) and `evaluation_case_result` (run, case id, task, expected, predicted, correct); append-only. |
 | 0023 | `0023_push_endpoints.sql` | FR-NOT-07, EIR-04 | `push_endpoint(id, person_id FK, provider CHECK ('FCM'), token TEXT UNIQUE, active, created_at, last_seen_at)`; token is a secret, never logged. |
 | 0024 | `0024_auth_sessions.sql` | FR-ROS-03, FR-AUT-01 | `otp_challenge` (roll/person, code hash, expires, attempts, consumed) and `auth_session` (token hash, person, issued/expires/revoked) plus `auth_attempt` for rate-limit/audit. |
+| 0025 | `0025_idempotency.sql` | owner A2, W3 | `idempotency_key` scoped to `(person_id, route_key, key)` with the 16-64 character key CHECK, request digest, response status/body and expiry. |
+| 0026 | `0026_system_control.sql` | owner C (O12-?) | `system_control` rows for the cooperative `PROCESSING` and `DELIVERY` pauses. |
+| 0027 | `0027_manual_tasks.sql` | owner decision 2026-12-04; FR-TSK-01 | Rebuild `task`: `proposal_id` nullable, `origin` `('PROPOSAL','MANUAL')`, and a CHECK tying the origin to the proposal link. Manual tasks have no proposal; proposal-born rows keep the unique link. |
 
 Not migrated: Phase 8 uses existing `approval_request`/`approval_recipient`/
 `approval_decision`; PB-7 is a code change inside 0020's work; notification delivery uses
@@ -180,7 +183,7 @@ Not migrated: Phase 8 uses existing `approval_request`/`approval_recipient`/
 9. **Evaluation data is real personal data.** Labelled sets stay out of the repository or
    are synthetic/redacted; masking applies before any hosted or self-hosted call; the
    the retention policy (`DECISIONS` §B: retained per DR-07, then deleted; training only with consent, and any evaluation data kept beyond the retention date must be exported masked first) governs training use.
-10. **Migration numbering collisions.** Numbers 0016–0024 are reserved here; a phase that
+10. **Migration numbering collisions.** Numbers 0016-0027 are reserved here; a phase that
     needs another migration appends 0025+ and updates this table before writing it.
 11. **Test typing debt.** `mypy` covers `backend` only; 89 pre-existing errors in tests are
     known. A cleanup slice is optional and never blocks a phase.

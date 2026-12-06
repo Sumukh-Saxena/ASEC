@@ -69,6 +69,8 @@ def task_payload(task: TaskSummary) -> dict[str, object]:
     """One read-model row (plan §4.5). No content, no roster personal data."""
     return {
         "id": task.id,
+        "proposal_id": task.proposal_id,
+        "origin": task.origin,
         "task_type": task.task_type,
         "source_vertical_id": task.source_vertical_id,
         "responsible_vertical_id": task.responsible_vertical_id,

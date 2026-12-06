@@ -987,7 +987,7 @@ def _run_human_actions(
     rahul_tasks = _scalar(
         connection,
         "SELECT COUNT(*) FROM task AS t"
-        " JOIN proposal AS p ON p.id = t.proposal_id"
+        " LEFT JOIN proposal AS p ON p.id = t.proposal_id"
         " JOIN source_message AS m ON m.id = p.primary_message_id"
         " WHERE m.source_message_id = 'demo-g1-04'",
     )
