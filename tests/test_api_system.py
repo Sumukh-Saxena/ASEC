@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from backend.config import Config  # noqa: E402
 from backend.system_control import (  # noqa: E402
     DELIVERY,
     PROCESSING,
@@ -22,12 +23,18 @@ from backend.worker import run_live_tick  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     HEAD_ROLL,
+    VOLUNTEER_ROLL,
     ApiHarness,
     build_harness,
     query,
 )
 
 _T0 = "2026-11-18T10:00:00+00:00"
+_AI_OFF = {
+    "mode": "OFF",
+    "relevance": {"configured": False, "model_id": None},
+    "proposal": {"configured": False, "model_id": None},
+}
 
 
 class _Source:
@@ -74,6 +81,7 @@ def test_system_read_starts_with_both_switches_resumed(
     assert response.json() == {
         "processing_paused": False,
         "delivery_paused": False,
+        "ai": _AI_OFF,
     }
 
 
@@ -102,7 +110,11 @@ def test_pause_and_resume_are_per_switch_and_visible_on_read(
     assert both.json() == {"processing_paused": True, "delivery_paused": True}
 
     read = harness.call("GET", "/admin/system", headers=headers)
-    assert read.json() == {"processing_paused": True, "delivery_paused": True}
+    assert read.json() == {
+        "processing_paused": True,
+        "delivery_paused": True,
+        "ai": _AI_OFF,
+    }
 
     resumed = harness.call(
         "POST",
@@ -183,3 +195,57 @@ def test_pausing_delivery_skips_the_hook_but_ingestion_still_polls(
     assert len(result.polls) == 1
     assert delivery.calls == 0
     assert len(result.tick.groups) == 1
+
+
+def test_system_read_reports_the_configured_ai_mode(tmp_path: Path) -> None:
+    harness = build_harness(
+        tmp_path,
+        config=Config(
+            {
+                "AI_BASE_URL": "http://127.0.0.1:9/model",
+                "AI_MODEL_ID": "shared-model",
+                "AI_PROMPT_VERSION": "prompt-v1",
+                "AI_RELEVANCE_MODEL_ID": "relevance-model",
+                "AI_PROPOSAL_MODEL_ID": "proposal-model",
+            }
+        ),
+    )
+    response = harness.call(
+        "GET", "/admin/system", headers=_headers(harness, ADMIN_ROLL)
+    )
+
+    assert response.status == 200
+    assert response.json()["ai"] == {
+        "mode": "FULL",
+        "relevance": {"configured": True, "model_id": "relevance-model"},
+        "proposal": {"configured": True, "model_id": "proposal-model"},
+    }
+
+
+def test_a_volunteer_may_not_read_the_ai_status(harness: ApiHarness) -> None:
+    response = harness.call(
+        "GET", "/admin/system", headers=_headers(harness, VOLUNTEER_ROLL)
+    )
+
+    assert response.status == 403
+
+
+def test_the_api_key_never_appears_in_admin_responses(tmp_path: Path) -> None:
+    key = "sk-test-0123456789abcdefghij"
+    harness = build_harness(
+        tmp_path,
+        config=Config(
+            {
+                "AI_BASE_URL": "http://127.0.0.1:9/model",
+                "AI_API_KEY": key,
+                "AI_MODEL_ID": "model",
+                "AI_PROMPT_VERSION": "prompt-v1",
+            }
+        ),
+    )
+    headers = _headers(harness, ADMIN_ROLL)
+
+    for path in ("/admin/config", "/admin/system"):
+        response = harness.call("GET", path, headers=headers)
+        assert response.status == 200
+        assert key not in response.body.decode("utf-8")

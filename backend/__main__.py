@@ -27,12 +27,14 @@ from pathlib import Path
 from typing import Any
 
 from backend import __version__
+from backend.ai.factory import build_ai_adapters, log_ai_status
 from backend.alerts import LogAlertSender
 from backend.config import (
     API_ALLOW_NON_LOOPBACK_KEY,
     DISCORD_BOT_TOKEN_KEY,
     Config,
     ConfigError,
+    load_ai_settings,
     load_api_settings,
     load_config,
     load_discord_settings,
@@ -463,9 +465,11 @@ def _run_live(
         discord_settings = load_discord_settings(config)
         worker_settings = load_worker_settings(config)
         sqlite_settings = load_sqlite_settings(config)
+        ai = build_ai_adapters(load_ai_settings(config))
     except ConfigError as error:
         print(str(error), file=sys.stderr)
         return 2
+    log_ai_status(ai)
     interval = (
         worker_settings.interval_seconds if interval_arg is None else interval_arg
     )
@@ -505,6 +509,8 @@ def _run_live(
                     worker_settings.poll_alert_after_failures
                 ),
                 consecutive_failures=failures,
+                classifier=ai.classifier,
+                generator=ai.generator,
             )
 
         if once:

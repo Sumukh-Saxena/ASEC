@@ -19,6 +19,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from backend.ai.factory import describe_ai_status
 from backend.api import ApiConfigurationError
 from backend.api.errors import (
     MAX_BODY_BYTES,
@@ -29,6 +30,7 @@ from backend.api.errors import (
 )
 from backend.config import (
     Config,
+    load_ai_settings,
     load_api_read_settings,
     load_auth_settings,
     load_idempotency_settings,
@@ -81,6 +83,7 @@ def create_app(
     auth_settings = load_auth_settings(config)
     idempotency_settings = load_idempotency_settings(config)
     read_settings = load_api_read_settings(config)
+    ai_status = describe_ai_status(load_ai_settings(config))
     app = FastAPI(
         title="ASEC API",
         docs_url=None,
@@ -93,6 +96,7 @@ def create_app(
     app.state.auth_settings = auth_settings
     app.state.idempotency_settings = idempotency_settings
     app.state.read_settings = read_settings
+    app.state.ai_status = ai_status
     app.state.otp_sender = (
         _UnconfiguredOtpSender() if otp_sender is None else otp_sender
     )

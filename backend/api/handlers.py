@@ -1329,7 +1329,9 @@ def admin_system(
     with _request_state(request) as state:
         _authorize(state.connection, person, "ADMIN_SYSTEM")
         view = system_control.read_state(state.connection)
-    return system_payload(view)
+    payload = system_payload(view)
+    payload["ai"] = request.app.state.ai_status.as_payload()
+    return payload
 
 
 @router.post("/admin/system/pause")

@@ -13,7 +13,7 @@ from __future__ import annotations
 import calendar
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 _SECRET_MARKERS = (
@@ -266,6 +266,267 @@ def _bounded_int(
             f"{name} must be between {minimum} and {maximum}, got {value}"
         )
     return value
+
+
+#: The AI layer is optional (owner decision 5 Dec 2026): a model is enabled
+#: only by configuration, and with no ``AI_*`` value the pipeline runs exactly
+#: as it did before. The per-stage settings override the shared ones; a blank
+#: or whitespace-only value counts as unset. The API key is a secret and never
+#: appears in a setting's ``repr`` or in an error message.
+DEFAULT_AI_TIMEOUT_SECONDS = 10.0
+DEFAULT_AI_MAX_ATTEMPTS = 3
+
+AI_BASE_URL_KEY = "AI_BASE_URL"
+AI_API_KEY_KEY = "AI_API_KEY"
+AI_MODEL_ID_KEY = "AI_MODEL_ID"
+AI_PROMPT_VERSION_KEY = "AI_PROMPT_VERSION"
+AI_TIMEOUT_SECONDS_KEY = "AI_TIMEOUT_SECONDS"
+AI_MAX_ATTEMPTS_KEY = "AI_MAX_ATTEMPTS"
+AI_RELEVANCE_BASE_URL_KEY = "AI_RELEVANCE_BASE_URL"
+AI_RELEVANCE_API_KEY_KEY = "AI_RELEVANCE_API_KEY"
+AI_RELEVANCE_MODEL_ID_KEY = "AI_RELEVANCE_MODEL_ID"
+AI_RELEVANCE_PATH_KEY = "AI_RELEVANCE_PATH"
+AI_PROPOSAL_BASE_URL_KEY = "AI_PROPOSAL_BASE_URL"
+AI_PROPOSAL_API_KEY_KEY = "AI_PROPOSAL_API_KEY"
+AI_PROPOSAL_MODEL_ID_KEY = "AI_PROPOSAL_MODEL_ID"
+AI_PROPOSAL_PATH_KEY = "AI_PROPOSAL_PATH"
+
+AI_MODE_OFF = "OFF"
+AI_MODE_RELEVANCE_ONLY = "RELEVANCE_ONLY"
+AI_MODE_FULL = "FULL"
+
+
+@dataclass(frozen=True)
+class AiStageSettings:
+    """One stage's resolved endpoint, credential, model and path.
+
+    ``api_key`` is excluded from ``repr`` so a stage object is safe to log.
+    ``configured`` is derived from the base URL: a stage without one never
+    builds an adapter. A ``None`` path means the adapter's documented default.
+    """
+
+    base_url: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+    model_id: str | None = None
+    prompt_version: str | None = None
+    path: str | None = None
+
+    @property
+    def configured(self) -> bool:
+        return self.base_url is not None
+
+
+@dataclass(frozen=True)
+class AiSettings:
+    """Validated AI configuration with shared values and per-stage overrides.
+
+    Resolution order per stage is the stage setting, then the shared setting,
+    then (for a path only) the adapter's default. ``mode`` exposes which stages
+    are configured without revealing an endpoint or a key.
+    """
+
+    base_url: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+    model_id: str | None = None
+    prompt_version: str | None = None
+    timeout_seconds: float = DEFAULT_AI_TIMEOUT_SECONDS
+    max_attempts: int = DEFAULT_AI_MAX_ATTEMPTS
+    relevance_base_url: str | None = None
+    relevance_api_key: str | None = field(default=None, repr=False)
+    relevance_model_id: str | None = None
+    relevance_path: str | None = None
+    proposal_base_url: str | None = None
+    proposal_api_key: str | None = field(default=None, repr=False)
+    proposal_model_id: str | None = None
+    proposal_path: str | None = None
+
+    def _resolve(
+        self,
+        *,
+        base_url: str | None,
+        api_key: str | None,
+        model_id: str | None,
+        path: str | None,
+    ) -> AiStageSettings:
+        return AiStageSettings(
+            base_url=base_url if base_url is not None else self.base_url,
+            api_key=api_key if api_key is not None else self.api_key,
+            model_id=model_id if model_id is not None else self.model_id,
+            prompt_version=self.prompt_version,
+            path=path,
+        )
+
+    def resolved_relevance(self) -> AiStageSettings:
+        """Resolve the relevance stage from its override and the shared values."""
+        return self._resolve(
+            base_url=self.relevance_base_url,
+            api_key=self.relevance_api_key,
+            model_id=self.relevance_model_id,
+            path=self.relevance_path,
+        )
+
+    def resolved_proposal(self) -> AiStageSettings:
+        """Resolve the proposal stage from its override and the shared values."""
+        return self._resolve(
+            base_url=self.proposal_base_url,
+            api_key=self.proposal_api_key,
+            model_id=self.proposal_model_id,
+            path=self.proposal_path,
+        )
+
+    @property
+    def relevance_configured(self) -> bool:
+        return self.resolved_relevance().configured
+
+    @property
+    def proposal_configured(self) -> bool:
+        return self.resolved_proposal().configured
+
+    @property
+    def mode(self) -> str:
+        """``OFF``, ``RELEVANCE_ONLY`` or ``FULL`` (a proposal stage needs one)."""
+        if self.proposal_configured:
+            return AI_MODE_FULL
+        if self.relevance_configured:
+            return AI_MODE_RELEVANCE_ONLY
+        return AI_MODE_OFF
+
+
+def _clean_ai_value(value: str | None) -> str | None:
+    """Trim a setting; blank or whitespace-only counts as unset."""
+    if value is None:
+        return None
+    cleaned = value.strip()
+    return None if cleaned == "" else cleaned
+
+
+def _ai_positive_float(config: Config, name: str, default: float) -> float:
+    """Parse a positive AI setting without ever echoing its value."""
+    raw = config.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = float(raw.strip())
+    except ValueError as error:
+        raise ConfigError(f"{name} must be a positive number") from error
+    if not value > 0:
+        raise ConfigError(f"{name} must be a positive number")
+    return value
+
+
+def _ai_positive_int(config: Config, name: str, default: int) -> int:
+    """Parse a positive integer AI setting without ever echoing its value."""
+    raw = config.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError as error:
+        raise ConfigError(f"{name} must be a positive integer") from error
+    if value < 1:
+        raise ConfigError(f"{name} must be a positive integer")
+    return value
+
+
+def load_ai_settings(config: Config) -> AiSettings:
+    """Build :class:`AiSettings`; a partly set or invalid configuration fails.
+
+    Every required setting is named in the error; no setting's value is ever
+    included (the API key is a secret, and an endpoint can be sensitive too).
+    """
+    settings = AiSettings(
+        base_url=_clean_ai_value(config.get(AI_BASE_URL_KEY)),
+        api_key=_clean_ai_value(config.get(AI_API_KEY_KEY)),
+        model_id=_clean_ai_value(config.get(AI_MODEL_ID_KEY)),
+        prompt_version=_clean_ai_value(config.get(AI_PROMPT_VERSION_KEY)),
+        timeout_seconds=_ai_positive_float(
+            config, AI_TIMEOUT_SECONDS_KEY, DEFAULT_AI_TIMEOUT_SECONDS
+        ),
+        max_attempts=_ai_positive_int(
+            config, AI_MAX_ATTEMPTS_KEY, DEFAULT_AI_MAX_ATTEMPTS
+        ),
+        relevance_base_url=_clean_ai_value(
+            config.get(AI_RELEVANCE_BASE_URL_KEY)
+        ),
+        relevance_api_key=_clean_ai_value(config.get(AI_RELEVANCE_API_KEY_KEY)),
+        relevance_model_id=_clean_ai_value(
+            config.get(AI_RELEVANCE_MODEL_ID_KEY)
+        ),
+        relevance_path=_clean_ai_value(config.get(AI_RELEVANCE_PATH_KEY)),
+        proposal_base_url=_clean_ai_value(config.get(AI_PROPOSAL_BASE_URL_KEY)),
+        proposal_api_key=_clean_ai_value(config.get(AI_PROPOSAL_API_KEY_KEY)),
+        proposal_model_id=_clean_ai_value(config.get(AI_PROPOSAL_MODEL_ID_KEY)),
+        proposal_path=_clean_ai_value(config.get(AI_PROPOSAL_PATH_KEY)),
+    )
+    _validate_ai_settings(settings)
+    return settings
+
+
+def _validate_ai_settings(settings: AiSettings) -> None:
+    """Refuse half-set AI configuration; never silently fall back to OFF."""
+    any_base_url = (
+        settings.base_url is not None
+        or settings.relevance_base_url is not None
+        or settings.proposal_base_url is not None
+    )
+    if not any_base_url and any(
+        value is not None
+        for value in (settings.api_key, settings.model_id, settings.prompt_version)
+    ):
+        raise ConfigError(
+            f"{AI_BASE_URL_KEY} must be set when other shared AI settings are"
+            " configured"
+        )
+    for prefix, base_url, api_key, model_id, path in (
+        (
+            "AI_RELEVANCE",
+            settings.relevance_base_url,
+            settings.relevance_api_key,
+            settings.relevance_model_id,
+            settings.relevance_path,
+        ),
+        (
+            "AI_PROPOSAL",
+            settings.proposal_base_url,
+            settings.proposal_api_key,
+            settings.proposal_model_id,
+            settings.proposal_path,
+        ),
+    ):
+        if (base_url or settings.base_url) is None and any(
+            value is not None for value in (api_key, model_id, path)
+        ):
+            raise ConfigError(
+                f"{prefix}_BASE_URL must be set when other {prefix}_ settings"
+                " are configured"
+            )
+    if settings.proposal_configured and not settings.relevance_configured:
+        raise ConfigError(
+            f"{AI_PROPOSAL_BASE_URL_KEY} requires a configured relevance stage;"
+            f" set {AI_RELEVANCE_BASE_URL_KEY} or {AI_BASE_URL_KEY}"
+        )
+    _require_ai_stage(settings, "AI_RELEVANCE", settings.resolved_relevance())
+    _require_ai_stage(settings, "AI_PROPOSAL", settings.resolved_proposal())
+
+
+def _require_ai_stage(
+    settings: AiSettings, prefix: str, stage: AiStageSettings
+) -> None:
+    """A configured stage needs a model id and the shared prompt version."""
+    if not stage.configured:
+        return
+    if stage.model_id is None:
+        name = (
+            AI_MODEL_ID_KEY
+            if settings.base_url is not None
+            else f"{prefix}_MODEL_ID"
+        )
+        raise ConfigError(f"{name} must be set when {prefix}_BASE_URL is configured")
+    if stage.prompt_version is None:
+        raise ConfigError(
+            f"{AI_PROMPT_VERSION_KEY} must be set when {prefix}_BASE_URL is"
+            " configured"
+        )
 
 
 #: O11-3 owner-approved notification delivery policy: five attempts, a 5 s
