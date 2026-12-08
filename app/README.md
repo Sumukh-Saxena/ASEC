@@ -185,6 +185,30 @@ that run install scripts. It prints names and versions only.
   files that exclude every domain, so the session token cannot leave the device
   through cloud backup or device transfer.
 
+## Push notifications (FCM)
+
+Push is a convenience; the inbox is the guaranteed channel. See
+`docs/PUSH_APP_SETUP.md` for the full setup, states and troubleshooting.
+
+- `google-services.json` goes in `app/android/app/google-services.json` and is
+  **git-ignored**. The owner hands it to contributors privately; each build
+  clone (including a short-path clone used for releases) needs its own copy.
+- The Google services plugin is applied **only when that file exists**
+  (`com.google.gms:google-services:4.6.0`, declared in
+  `android/build.gradle`). Without the file the build still succeeds and push
+  reports `unavailable`.
+- `android.permission.POST_NOTIFICATIONS` is declared; the runtime prompt runs
+  only after a successful sign-in, once per sign-in, and only on Android 13+.
+- `src/push/` owns the state machine (`unavailable`, `idle`, `asking`, `denied`,
+  `registering`, `registered`, `error`). The Firebase package is behind the
+  `PushMessaging` seam and mocked in every test.
+- The background handler is registered in `index.js` before
+  `AppRegistry.registerComponent` and does nothing with the message.
+- The device token, endpoint id and payloads are never logged, never placed in
+  errors and never kept in navigation state.
+- No analytics package is installed, and nothing enables automatic analytics
+  collection.
+
 ## Troubleshooting
 
 - **Emulator cannot reach the mock server:** keep the server on

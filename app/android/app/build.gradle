@@ -3,6 +3,16 @@ apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
 /**
+ * Push is opt-in per build clone. `google-services.json` is git-ignored and
+ * handed out privately, so a clone without it must still build: the plugin is
+ * applied only when the file is present. Without it, Firebase is not
+ * configured and the app reports push as "unavailable" at runtime.
+ */
+if (file("google-services.json").exists()) {
+    apply plugin: "com.google.gms.google-services"
+}
+
+/**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
  */

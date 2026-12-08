@@ -137,6 +137,42 @@ export interface HealthResponse {
   status: string;
 }
 
+/**
+ * `POST /push-endpoints` (operation `register_push_endpoint_push_endpoints_post`)
+ * request body, `#/components/schemas/PushEndpointBody`.
+ *
+ * The backend accepts the token and never echoes it; `provider` is the fixed
+ * constant `FCM`. Unknown fields are rejected, so only these two are sent.
+ */
+export interface PushEndpointRequest {
+  provider: 'FCM';
+  token: string;
+}
+
+/**
+ * `POST /push-endpoints` 201 and `DELETE /push-endpoints/{endpoint_id}` 200
+ * response body, from `backend/api/serializers.py::push_endpoint_payload`.
+ *
+ * The OpenAPI file types the 201 body as an empty schema, so this shape is
+ * OBSERVED through `npm run test:integration` (`endpoint_id` is an integer,
+ * `active` a boolean). The token is never part of it.
+ */
+export interface PushEndpointResponse {
+  endpoint_id: number;
+  active: boolean;
+}
+
+/** Status codes used by the two endpoints in this module. */
+export const PUSH_STATUS = {
+  registered: 201,
+  deactivated: 200,
+} as const;
+
+/** The variant-aware path for `DELETE /push-endpoints/{endpoint_id}`. */
+export function pushEndpointPath(endpointId: number): string {
+  return `/push-endpoints/${endpointId}`;
+}
+
 /** Status codes used by the five endpoints in this session. */
 export const STATUS = {
   otpAccepted: 202,
@@ -187,6 +223,24 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/healthz',
     operation: 'healthz_healthz_get',
+    sessionBearing: false,
+  },
+  /**
+   * Push endpoints (FR-NOT-07). Both are `sessionBearing: false` on purpose:
+   * sign-out deletes the endpoint itself and then clears the session, so a 401
+   * here must not run the central clear a second time. The next `GET /me`
+   * still clears an expired session.
+   */
+  registerPushEndpoint: {
+    method: 'POST',
+    path: '/push-endpoints',
+    operation: 'register_push_endpoint_push_endpoints_post',
+    sessionBearing: false,
+  },
+  deactivatePushEndpoint: {
+    method: 'DELETE',
+    path: '/push-endpoints/{endpoint_id}',
+    operation: 'deactivate_push_endpoint_push_endpoints__endpoint_id__delete',
     sessionBearing: false,
   },
 } as const;

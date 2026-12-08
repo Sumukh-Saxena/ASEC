@@ -7,17 +7,22 @@ import {
   View,
 } from 'react-native';
 import { Person } from '../api/contract';
+import { PushController } from '../push/pushController';
+import { PUSH_EXPLANATION_MESSAGE, pushStatusLabel } from './messages';
 
 export interface HomeScreenProps {
   me: Person;
   onSignOut: () => Promise<void> | void;
+  /** Optional: the signed-in screen shows one quiet push line only. */
+  push?: PushController;
 }
 
 /**
  * Signed-in home. Role and verticals come from the GET /me response passed in
  * by the session controller; no token is rendered or kept here.
  */
-export function HomeScreen({ me, onSignOut }: HomeScreenProps) {
+export function HomeScreen({ me, onSignOut, push }: HomeScreenProps) {
+  const pushState = usePushState(push);
   const [busy, setBusy] = useState(false);
   const verticals =
     me.vertical_ids.length === 0 ? 'None' : me.vertical_ids.join(', ');
@@ -42,6 +47,15 @@ export function HomeScreen({ me, onSignOut }: HomeScreenProps) {
       <Text style={styles.label}>Verticals</Text>
       <Text style={styles.value}>{verticals}</Text>
 
+      {pushState ? (
+        <>
+          <Text style={styles.pushLine}>{pushStatusLabel(pushState)}</Text>
+          {pushState === 'asking' ? (
+            <Text style={styles.pushHint}>{PUSH_EXPLANATION_MESSAGE}</Text>
+          ) : null}
+        </>
+      ) : null}
+
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled: busy }}
@@ -60,8 +74,7 @@ export function HomeScreen({ me, onSignOut }: HomeScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
+  screen: {    flex: 1,
     justifyContent: 'center',
     padding: 24,
     backgroundColor: '#ffffff',
@@ -104,4 +117,26 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  pushLine: {
+    fontSize: 14,
+    color: '#374151',
+    marginTop: 24,
+  },
+  pushHint: {
+    fontSize: 13,
+    color: '#6b7280',
+    marginTop: 4,
+  },
 });
+
+const NO_PUSH_SUBSCRIBE = () => () => undefined;
+const NO_PUSH_STATE = () => null;
+
+/** Subscribes to the push state machine when the screen was given one. */
+function usePushState(push?: PushController) {
+  return React.useSyncExternalStore(
+    push ? push.subscribe : NO_PUSH_SUBSCRIBE,
+    push ? push.getState : NO_PUSH_STATE,
+    push ? push.getState : NO_PUSH_STATE,
+  );
+}

@@ -9,6 +9,17 @@ export interface SessionApi {
   logout(token: string): Promise<void>;
 }
 
+/**
+ * The push lifecycle the session controller drives. Every method is optional
+ * work: a rejection never changes the signed-in state and never blocks
+ * sign-out.
+ */
+export interface PushSession {
+  startAfterSignIn(token: string): Promise<void>;
+  startAfterRestore(token: string): Promise<void>;
+  signOut(token: string): Promise<void>;
+}
+
 export type SessionState =
   | { status: 'loading' }
   | { status: 'signedOut' }
@@ -18,6 +29,8 @@ export type SessionState =
 export interface SessionControllerOptions {
   api: SessionApi;
   store: SessionStore;
+  /** Push registration runs only after a successful sign-in or restore. */
+  push?: PushSession;
 }
 
 /**
@@ -29,6 +42,7 @@ export interface SessionControllerOptions {
 export class SessionController {
   private readonly api: SessionApi;
   private readonly store: SessionStore;
+  private readonly push?: PushSession;
   private state: SessionState = { status: 'loading' };
   private readonly listeners = new Set<() => void>();
   private restoring = false;
@@ -36,6 +50,7 @@ export class SessionController {
   constructor(options: SessionControllerOptions) {
     this.api = options.api;
     this.store = options.store;
+    this.push = options.push;
   }
 
   getState = (): SessionState => this.state;
@@ -62,6 +77,7 @@ export class SessionController {
       try {
         const me = await this.api.me(token);
         this.setState({ status: 'signedIn', me: me.person });
+        await this.runPush(() => this.push?.startAfterRestore(token));
       } catch (error) {
         if (error instanceof ApiError && error.kind === 'unauthorized') {
           await this.clearQuietly();
@@ -96,6 +112,7 @@ export class SessionController {
     try {
       const me = await this.api.me(session.token);
       this.setState({ status: 'signedIn', me: me.person });
+      await this.runPush(() => this.push?.startAfterSignIn(session.token));
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'unauthorized') {
         await this.clearQuietly();
@@ -116,6 +133,8 @@ export class SessionController {
     }
 
     if (token) {
+      // Endpoint deletion runs first; it never blocks local sign-out.
+      await this.runPush(() => this.push?.signOut(token));
       try {
         await this.api.logout(token);
       } catch {
@@ -143,6 +162,15 @@ export class SessionController {
       await this.store.clear();
     } catch {
       // An unreadable storage still leaves the UI signed out.
+    }
+  }
+
+  /** Push work is best-effort and must never change the session outcome. */
+  private async runPush(work: () => Promise<void> | undefined): Promise<void> {
+    try {
+      await work();
+    } catch {
+      // A push failure never reaches the user or the session state.
     }
   }
 }

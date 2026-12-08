@@ -1,6 +1,6 @@
 {
   "description": "Structure fixture recorded by scripts/integration.js against the real backend (`python -m backend serve-api --dev-otp` on a freshly seeded fake database). Field names and types only; every value here is synthetic and none is a real token, code, phone number or person.",
-  "recordedAt": "2026-12-02",
+  "recordedAt": "2026-12-07",
   "backendCommand": "python -m backend seed-fake --db <temp>/seed.db; ASEC_DB_PATH=<temp>/seed.db python -m backend serve-api --dev-otp",
   "responses": {
     "GET /healthz": {
@@ -44,6 +44,14 @@
           "request_id": "0123456789abcdef"
         }
       }
+    },
+    "POST /push-endpoints": {
+      "status": 201,
+      "body": { "endpoint_id": 0, "active": true }
+    },
+    "DELETE /push-endpoints/{endpoint_id}": {
+      "status": 200,
+      "body": { "endpoint_id": 0, "active": false }
     }
   }
 }

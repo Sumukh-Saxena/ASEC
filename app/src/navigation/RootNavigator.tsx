@@ -2,6 +2,7 @@ import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SessionController, SessionState } from '../auth/sessionController';
+import { PushController } from '../push/pushController';
 import { HomeScreen } from '../screens/HomeScreen';
 import { LoadingScreen } from '../screens/LoadingScreen';
 import { RestoreErrorScreen } from '../screens/RestoreErrorScreen';
@@ -18,9 +19,15 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 export interface RootNavigatorProps {
   controller: SessionController;
   state: SessionState;
+  /** Optional: only the signed-in screen reads push state. */
+  push?: PushController;
 }
 
-export function RootNavigator({ controller, state }: RootNavigatorProps) {
+export function RootNavigator({
+  controller,
+  state,
+  push,
+}: RootNavigatorProps) {
   if (state.status === 'loading') {
     return <LoadingScreen />;
   }
@@ -31,7 +38,11 @@ export function RootNavigator({ controller, state }: RootNavigatorProps) {
         {state.status === 'signedIn' ? (
           <Stack.Screen name="Home">
             {() => (
-              <HomeScreen me={state.me} onSignOut={controller.signOut} />
+              <HomeScreen
+                me={state.me}
+                onSignOut={controller.signOut}
+                push={push}
+              />
             )}
           </Stack.Screen>
         ) : state.status === 'restoreError' ? (

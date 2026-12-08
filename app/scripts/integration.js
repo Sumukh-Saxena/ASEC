@@ -184,6 +184,7 @@ async function loadRealClient(tempDir) {
     'src/api/errors.ts',
     'src/auth/authApi.ts',
     'src/auth/sessionController.ts',
+    'src/push/pushApi.ts',
   ];
   const result = await run(
     process.execPath,
@@ -222,6 +223,7 @@ async function loadRealClient(tempDir) {
     client: require(path.join(outDir, 'api', 'client.js')),
     errors: require(path.join(outDir, 'api', 'errors.js')),
     authApi: require(path.join(outDir, 'auth', 'authApi.js')),
+    pushApi: require(path.join(outDir, 'push', 'pushApi.js')),
   };
 }
 
@@ -506,6 +508,49 @@ async function main() {
         ` phone_present=${typeof me.value.person.phone === 'string'}`,
     );
     checkShape('GET /me', me.value, fixture.responses['GET /me'].body);
+
+    // --- push endpoints (FR-NOT-07) ---------------------------------------
+    // A fake device token string: the real one belongs to a device and a
+    // Firebase project this check never contacts. Only statuses and
+    // structures are printed, never the token.
+    const fakeDeviceToken = 'fake-integration-device-token-000000000000';
+    const pushApi = new real.pushApi.HttpPushApi(sessionClient);
+
+    const registered = await attempt(() =>
+      pushApi.register(token, fakeDeviceToken),
+    );
+    if (!registered.ok) {
+      fail(
+        `POST /push-endpoints failed: ${JSON.stringify(
+          describeError(registered.error),
+        )}`,
+      );
+    } else {
+      log('POST /push-endpoints -> 201 endpoint registered');
+      checkShape(
+        'POST /push-endpoints',
+        { endpoint_id: registered.value, active: true },
+        fixture.responses['POST /push-endpoints'].body,
+      );
+
+      const deactivated = await attempt(() =>
+        pushApi.deactivate(token, registered.value),
+      );
+      if (!deactivated.ok) {
+        fail(
+          `DELETE /push-endpoints/{id} failed: ${JSON.stringify(
+            describeError(deactivated.error),
+          )}`,
+        );
+      } else {
+        log('DELETE /push-endpoints/{endpoint_id} -> 200 endpoint deactivated');
+        checkShape(
+          'DELETE /push-endpoints/{endpoint_id}',
+          { endpoint_id: registered.value, active: false },
+          fixture.responses['DELETE /push-endpoints/{endpoint_id}'].body,
+        );
+      }
+    }
 
     const logout = await attempt(() => sessionApi.logout(token));
     if (!logout.ok) {

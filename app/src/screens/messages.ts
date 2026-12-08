@@ -58,6 +58,32 @@ export const NOT_FOUND_MESSAGE =
 export const CONFLICT_MESSAGE =
   'The request conflicts with the current state. Try again.';
 
+/**
+ * Shown once, before the Android 13+ notification permission prompt. The
+ * inbox is the guaranteed channel, so this text promises nothing push-only.
+ */
+export const PUSH_EXPLANATION_MESSAGE =
+  'Allow notifications so new tasks reach you. You can still see everything inside the app.';
+
+/** The one quiet line on the signed-in screen. */
+export function pushStatusLabel(
+  state: 'unavailable' | 'idle' | 'asking' | 'denied' | 'registering' | 'registered' | 'error',
+): string {
+  switch (state) {
+    case 'registered':
+      return 'Notifications: on';
+    case 'unavailable':
+      return 'Notifications: unavailable';
+    case 'registering':
+      return 'Notifications: turning on';
+    case 'asking':
+    case 'idle':
+    case 'denied':
+    case 'error':
+      return 'Notifications: off';
+  }
+}
+
 /** Messages that are the same on both sign-in steps. */
 const SHARED: Partial<Record<ApiErrorKind, string>> = {
   network: NETWORK_MESSAGE,
