@@ -51,58 +51,61 @@ def lock_path(database: str | os.PathLike[str]) -> Path:
     return resolved.with_name(resolved.name + ".deliver.lock")
 
 
-def _acquire_posix(path: Path) -> Any:
-    import fcntl
+if sys.platform == "win32":
 
-    handle = open(path, "a+b")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # type: ignore[attr-defined]
-    except OSError:
-        handle.close()
-        raise DeliveryAlreadyRunning("delivery is already running") from None
-    return handle
+    def _acquire(path: Path) -> Any:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_wchar_p,
+        ]
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.restype = ctypes.c_int
+        digest = hashlib.sha256(
+            os.path.normcase(str(path)).encode("utf-8")
+        ).hexdigest()
+        name = f"Local\\ASEC-deliver-{digest}"
+        handle = kernel32.CreateMutexW(None, 0, name)
+        if not handle:
+            raise DeliveryAlreadyRunning("delivery is already running")
+        if ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
+            kernel32.CloseHandle(handle)
+            raise DeliveryAlreadyRunning("delivery is already running")
+        return (kernel32, handle)
 
 
-def _release_posix(handle: Any) -> None:
-    try:
+    def _release(resource: Any) -> None:
+        kernel32, handle = resource
+        kernel32.CloseHandle(handle)
+
+else:
+
+    def _acquire(path: Path) -> Any:
         import fcntl
 
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)  # type: ignore[attr-defined]
-    except OSError:
-        # Closing the handle releases the OS lock anyway.
-        pass
-    finally:
-        handle.close()
+        handle = open(path, "a+b")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise DeliveryAlreadyRunning("delivery is already running") from None
+        return handle
 
 
-def _acquire_windows(path: Path) -> Any:
-    import ctypes
+    def _release(handle: Any) -> None:
+        try:
+            import fcntl
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateMutexW.restype = ctypes.c_void_p
-    kernel32.CreateMutexW.argtypes = [
-        ctypes.c_void_p,
-        ctypes.c_int,
-        ctypes.c_wchar_p,
-    ]
-    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-    kernel32.CloseHandle.restype = ctypes.c_int
-    digest = hashlib.sha256(
-        os.path.normcase(str(path)).encode("utf-8")
-    ).hexdigest()
-    name = f"Local\\ASEC-deliver-{digest}"
-    handle = kernel32.CreateMutexW(None, 0, name)
-    if not handle:
-        raise DeliveryAlreadyRunning("delivery is already running")
-    if ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
-        kernel32.CloseHandle(handle)
-        raise DeliveryAlreadyRunning("delivery is already running")
-    return (kernel32, handle)
-
-
-def _release_windows(resource: Any) -> None:
-    kernel32, handle = resource
-    kernel32.CloseHandle(handle)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            # Closing the handle releases the OS lock anyway.
+            pass
+        finally:
+            handle.close()
 
 
 @contextmanager
@@ -119,14 +122,10 @@ def delivery_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
         raise DeliveryAlreadyRunning("delivery is already running")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch(exist_ok=True)
-    windows = sys.platform == "win32"
-    resource = _acquire_windows(path) if windows else _acquire_posix(path)
+    resource = _acquire(path)
     _HELD.add(path)
     try:
         yield path
     finally:
         _HELD.discard(path)
-        if windows:
-            _release_windows(resource)
-        else:
-            _release_posix(resource)
+        _release(resource)
