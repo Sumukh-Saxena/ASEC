@@ -58,7 +58,6 @@ __all__ = [
     "OtpSender",
     "OtpSenderNotConfigured",
     "PushDeliveryError",
-    "PushEndpointConflict",
     "PushSender",
     "RecordingOtpSender",
     "deactivate_endpoint",
@@ -102,10 +101,6 @@ class NotificationRenderError(NotificationError):
 
 class NotificationAuthorizationError(AuthorizationError, NotificationError):
     """The caller tried to read or mark another person's notification."""
-
-
-class PushEndpointConflict(NotificationError):
-    """A token already belongs to another person (the token is never echoed)."""
 
 
 class PushSender(Protocol):
@@ -682,8 +677,13 @@ def register_endpoint(
 ) -> int:
     """Register an active push endpoint and return its id.
 
-    A rotated token deactivates the person's previous active rows; a token that
-    already exists is refreshed in place. The token never appears in an error.
+    The token is the device identity, not the account identity: whoever has
+    just authenticated and presents it becomes its owner (owner decision D1).
+    A token already registered by another person therefore moves to the caller
+    in the same transaction, keeping the endpoint id; the previous owner stops
+    receiving through it and can no longer deactivate it. The caller's other
+    active rows are deactivated either way, so one person has one active
+    endpoint. The token never appears in an error.
     """
     if not token.strip():
         raise ValueError("push endpoint token must not be blank")
@@ -693,15 +693,14 @@ def register_endpoint(
 
     with transaction(connection):
         existing = connection.execute(
-            "SELECT id, person_id FROM push_endpoint WHERE token = ?", (token,)
+            "SELECT id FROM push_endpoint WHERE token = ?", (token,)
         ).fetchone()
         if existing is not None:
-            if int(existing["person_id"]) != person_id:
-                raise PushEndpointConflict("token is already registered")
             endpoint_id = int(existing["id"])
             connection.execute(
-                "UPDATE push_endpoint SET active = 1, last_seen_at = ? WHERE id = ?",
-                (seen_at, endpoint_id),
+                "UPDATE push_endpoint SET person_id = ?, provider = ?, active = 1,"
+                " last_seen_at = ? WHERE id = ?",
+                (person_id, provider, seen_at, endpoint_id),
             )
             connection.execute(
                 "UPDATE push_endpoint SET active = 0"

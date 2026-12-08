@@ -108,13 +108,19 @@ def test_no_literal_framework_import_outside_the_api_package() -> None:
     assert offenders == {}
 
 
-def test_the_api_extra_declares_exactly_the_two_owner_pins() -> None:
-    """One extra, two pins, and a core install that pulls nothing."""
+def test_the_optional_extras_declare_the_owner_pins() -> None:
+    """Each extra pins exactly its approved set; a core install pulls nothing."""
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     extras = project["project"]["optional-dependencies"]
     assert project["project"]["dependencies"] == []
     assert extras["api"] == ["fastapi==0.162.0", "uvicorn==0.54.0"]
-    assert set(extras) == {"dev", "api"}
+    assert extras["push"] == [
+        "google-auth==2.63.1",
+        "requests==2.34.2",
+        "cryptography==50.0.2",
+        "idna==3.20",
+    ]
+    assert set(extras) == {"dev", "api", "push"}
     assert "httpx" not in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
 

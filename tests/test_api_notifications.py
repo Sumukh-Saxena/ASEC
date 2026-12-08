@@ -174,24 +174,69 @@ def test_a_second_registration_refreshes_the_same_row(
     assert count(harness.database, "push_endpoint") == 1
 
 
-def test_another_persons_token_is_a_409(harness: ApiHarness) -> None:
-    harness.call(
+def test_another_persons_token_moves_to_the_caller(
+    harness: ApiHarness,
+) -> None:
+    """D1: the token follows the person who just authenticated."""
+    first = harness.call(
         "POST",
         "/push-endpoints",
         headers=_headers(harness, VOLUNTEER_ROLL),
         json_body={"token": PUSH_TOKEN},
     )
 
-    response = harness.call(
+    second = harness.call(
         "POST",
         "/push-endpoints",
         headers=_headers(harness, VOLUNTEER2_ROLL),
         json_body={"token": PUSH_TOKEN},
     )
 
-    assert response.status == 409
-    assert response.json()["error"]["code"] == "CONFLICT"
+    assert first.status == 201
+    assert second.status == 201
+    assert second.json()["endpoint_id"] == first.json()["endpoint_id"]
+    rows = query(
+        harness.database,
+        "SELECT person_id, active FROM push_endpoint WHERE token = ?",
+        (PUSH_TOKEN,),
+    )
+    assert len(rows) == 1
+    assert rows[0]["person_id"] == 7
+    assert rows[0]["active"] == 1
     assert count(harness.database, "push_endpoint") == 1
+
+
+def test_previous_owner_delete_cannot_deactivate_a_moved_token(
+    harness: ApiHarness,
+) -> None:
+    first = harness.call(
+        "POST",
+        "/push-endpoints",
+        headers=_headers(harness, VOLUNTEER_ROLL),
+        json_body={"token": PUSH_TOKEN},
+    )
+    endpoint_id = first.json()["endpoint_id"]
+    harness.call(
+        "POST",
+        "/push-endpoints",
+        headers=_headers(harness, VOLUNTEER2_ROLL),
+        json_body={"token": PUSH_TOKEN},
+    )
+
+    response = harness.call(
+        "DELETE",
+        f"/push-endpoints/{endpoint_id}",
+        headers=_headers(harness, VOLUNTEER_ROLL),
+    )
+
+    assert response.status == 200
+    rows = query(
+        harness.database,
+        "SELECT person_id, active FROM push_endpoint WHERE id = ?",
+        (endpoint_id,),
+    )
+    assert rows[0]["person_id"] == 7
+    assert rows[0]["active"] == 1
 
 
 def test_a_blank_token_is_a_422(harness: ApiHarness) -> None:

@@ -7,6 +7,7 @@ secret rule: a push token is never echoed in an exception or a repr.
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,7 +17,6 @@ import pytest
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
 from backend.notification_delivery import (
-    PushEndpointConflict,
     deactivate_endpoint,
     register_endpoint,
 )
@@ -214,19 +214,89 @@ def test_rotated_token_deactivates_the_old_row(conn: sqlite3.Connection) -> None
     assert [int(row["id"]) for row in active] == [new_id]
 
 
-def test_register_token_for_another_person_conflicts_without_leaking_it(
+def test_register_token_for_another_person_moves_it_to_the_caller(
+    conn: sqlite3.Connection,
+) -> None:
+    """D1: a token moves to the person who just authenticated and presented it."""
+    seed_roster(conn)
+    endpoint_id = register_endpoint(
+        conn, person_id=3, token=_TOKEN_A, now="2026-11-01T10:00:00+00:00"
+    )
+    moved_id = register_endpoint(
+        conn, person_id=4, token=_TOKEN_A, now="2026-11-01T10:05:00+00:00"
+    )
+    assert moved_id == endpoint_id
+    row = _endpoint(conn, endpoint_id)
+    assert int(row["person_id"]) == 4
+    assert int(row["active"]) == 1
+    assert str(row["last_seen_at"]) == "2026-11-01T10:05:00+00:00"
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) FROM push_endpoint WHERE token = ?", (_TOKEN_A,)
+        ).fetchone()[0]
+        == 1
+    )
+    previous_owner_rows = conn.execute(
+        "SELECT id FROM push_endpoint WHERE person_id = 3 AND token = ?",
+        (_TOKEN_A,),
+    ).fetchall()
+    assert previous_owner_rows == []
+
+
+def test_moving_a_token_deactivates_the_callers_other_endpoints(
     conn: sqlite3.Connection,
 ) -> None:
     seed_roster(conn)
-    register_endpoint(
+    caller_old = register_endpoint(
+        conn, person_id=4, token=_TOKEN_B, now="2026-11-01T10:00:00+00:00"
+    )
+    previous_owner = register_endpoint(
+        conn, person_id=3, token=_TOKEN_A, now="2026-11-01T10:01:00+00:00"
+    )
+    moved = register_endpoint(
+        conn, person_id=4, token=_TOKEN_A, now="2026-11-01T10:05:00+00:00"
+    )
+    assert moved == previous_owner
+    assert int(_endpoint(conn, caller_old)["active"]) == 0
+    moved_row = _endpoint(conn, moved)
+    assert int(moved_row["person_id"]) == 4
+    assert int(moved_row["active"]) == 1
+
+
+def test_previous_owner_cannot_deactivate_a_moved_token(
+    conn: sqlite3.Connection,
+) -> None:
+    """The endpoint id is unchanged, but ownership moved with the token."""
+    seed_roster(conn)
+    endpoint_id = register_endpoint(
         conn, person_id=3, token=_TOKEN_A, now="2026-11-01T10:00:00+00:00"
     )
-    with pytest.raises(PushEndpointConflict) as caught:
-        register_endpoint(
-            conn, person_id=4, token=_TOKEN_A, now="2026-11-01T10:05:00+00:00"
-        )
+    register_endpoint(
+        conn, person_id=4, token=_TOKEN_A, now="2026-11-01T10:05:00+00:00"
+    )
+    assert deactivate_endpoint(conn, endpoint_id, person_id=3) is False
+    assert int(_endpoint(conn, endpoint_id)["active"]) == 1
+
+
+def test_register_endpoint_rejects_unsupported_provider_without_echoing_the_token(
+    conn: sqlite3.Connection,
+) -> None:
+    seed_roster(conn)
+    with pytest.raises(ValueError) as caught:
+        register_endpoint(conn, person_id=3, token=_TOKEN_A, provider="APNS")
     assert _TOKEN_A not in str(caught.value)
     assert _TOKEN_A not in repr(caught.value)
+
+
+def test_register_endpoint_does_not_log_the_token(
+    conn: sqlite3.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    seed_roster(conn)
+    with caplog.at_level(logging.INFO, logger="asec.notification_delivery"):
+        register_endpoint(
+            conn, person_id=3, token=_TOKEN_A, now="2026-11-01T10:00:00+00:00"
+        )
+    assert _TOKEN_A not in caplog.text
 
 
 def test_deactivate_endpoint_requires_ownership(conn: sqlite3.Connection) -> None:

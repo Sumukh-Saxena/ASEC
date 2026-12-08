@@ -21,6 +21,15 @@ api = [
     "fastapi==0.162.0",
     "uvicorn==0.54.0",
 ]
+# Optional FCM signing/transport (W4, EIR-04). The core stays dependency-free:
+# without this extra, `deliver` refuses and no send path is reachable. The
+# transitive set is pinned in constraints-push.txt.
+push = [
+    "google-auth==2.63.1",
+    "requests==2.34.2",
+    "cryptography==50.0.2",
+    "idna==3.20",
+]
 
 [tool.setuptools.packages.find]
 include = ["backend*"]

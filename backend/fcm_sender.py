@@ -230,6 +230,26 @@ class FcmPushSender:
         # The service account, token and device token are deliberately absent.
         return f"FcmPushSender(project_id={self._project_id!r})"
 
+    def preflight(self) -> None:
+        """Prove the sender can sign one token, without sending anything.
+
+        Startup calls this before the first tick so a missing extra, an
+        unreadable service account or a signing failure stops the process with
+        one sanitized error instead of recording an attempt per notification.
+        It makes no network request to FCM: reachability is checked by the
+        first real send, not here.
+        """
+        try:
+            bearer = self._token_provider.token(
+                service_account_json=self._service_account
+            )
+        except PushProviderNotConfigured:
+            raise
+        except Exception:  # noqa: BLE001 - provider text may carry the key
+            raise PushProviderNotConfigured("FCM signing failed") from None
+        if not isinstance(bearer, str) or bearer.strip() == "":
+            raise PushProviderNotConfigured("FCM signing returned no token")
+
     def send(
         self,
         *,

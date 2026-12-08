@@ -377,7 +377,6 @@ def _api_error(error: Exception) -> ApiError:
             review.TerminalStateError,
             review.NoChangesError,
             review.AcceptanceBlockedError,
-            notification_delivery.PushEndpointConflict,
         ),
     ):
         return ApiError("CONFLICT")

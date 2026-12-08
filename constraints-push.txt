@@ -1,0 +1,11 @@
+google-auth==2.63.1
+requests==2.34.2
+cryptography==50.0.2
+idna==3.20
+certifi==2026.11.20
+charset-normalizer==3.5.3
+urllib3==2.8.0
+pyasn1==0.6.5
+pyasn1-modules==0.4.2
+cffi==2.1.1
+pycparser==3.12

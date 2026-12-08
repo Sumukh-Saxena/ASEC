@@ -38,12 +38,14 @@ from backend.config import (
     load_api_settings,
     load_config,
     load_discord_settings,
+    load_notification_settings,
     load_production_flag,
     load_sqlite_settings,
     load_worker_settings,
 )
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from backend.delivery_lock import DeliveryAlreadyRunning, delivery_lock
 from backend.discord_adapter import (
     DiscordAdapterError,
     DiscordRestSource,
@@ -52,13 +54,20 @@ from backend.discord_adapter import (
     check_live_start,
 )
 from backend.export import ExportError, export_database
+from backend.fcm_sender import (
+    FCM_SERVICE_ACCOUNT_JSON_KEY,
+    FcmPushSender,
+    PushProviderNotConfigured,
+)
 from backend.group_import import GroupImportError, import_groups_from_file
 from backend.ingest import ingest_message
 from backend.logging_setup import setup_logging
 from backend.notification_delivery import (
     ConsoleOtpSender,
+    DeliveryBatch,
     OtpSender,
     OtpSenderNotConfigured,
+    run_delivery_tick,
 )
 from backend.roster import (
     DEFAULT_FAKE_PEOPLE,
@@ -73,6 +82,7 @@ from backend.roster import (
     seed_fake,
     validate_roster,
 )
+from backend.system_control import is_delivery_paused
 from backend.verticals import (
     VerticalError,
     apply_verticals,
@@ -82,7 +92,7 @@ from backend.verticals import (
 from backend.verticals import (
     format_preview as format_vertical_preview,
 )
-from backend.worker import LiveTickResult, run_live_tick
+from backend.worker import LiveTickResult, run_live_tick, run_worker
 
 logger = logging.getLogger("asec.cli")
 
@@ -98,6 +108,11 @@ _USAGE = (
 
 _LIVE_USAGE = (
     "usage: python -m backend run-live [--db <database path>]"
+    " [--interval-seconds <positive number>] [--once]"
+)
+
+_DELIVER_USAGE = (
+    "usage: python -m backend deliver [--db <database path>]"
     " [--interval-seconds <positive number>] [--once]"
 )
 
@@ -526,6 +541,179 @@ def _run_live(
         return 2
     finally:
         connection.close()
+
+
+class _SleepingStop:
+    """Adapt the injected sleep to the ``StopEvent`` protocol of ``run_worker``.
+
+    The delivery loop reuses the worker's interval/backoff driver. A stop event
+    is never set here: the process stops on Ctrl+C, which propagates out of
+    ``wait`` and is turned into a clean exit by ``_run_deliver``.
+    """
+
+    def __init__(self, sleep: Callable[[float], None]) -> None:
+        self._sleep = sleep
+
+    def is_set(self) -> bool:
+        return False
+
+    def wait(self, timeout: float) -> bool:
+        self._sleep(timeout)
+        return False
+
+
+def _print_delivery_counts(batch: DeliveryBatch) -> None:
+    """Print one tick's counts only (never a token, title or body)."""
+    print(
+        f"attempted={batch.attempted} sent={batch.sent}"
+        f" retrying={batch.retrying} exhausted={batch.exhausted}"
+    )
+    logger.info(
+        "deliver tick attempted=%s sent=%s retrying=%s exhausted=%s",
+        batch.attempted,
+        batch.sent,
+        batch.retrying,
+        batch.exhausted,
+    )
+
+
+def _provider_refusal(error: PushProviderNotConfigured) -> str:
+    """A sanitized provider refusal: a fixed code, never account content."""
+    return f"PUSH_{error.provider_code}"
+
+
+def _run_deliver(
+    args: Sequence[str],
+    *,
+    config: Config,
+    sleep: Callable[[float], None],
+    now: Callable[[], str],
+    push_sender_factory: Callable[[Config], Any] | None,
+) -> int:
+    """Drain pending notifications as the one dedicated delivery process.
+
+    Startup refuses before touching any row when the database is missing, the
+    key is absent, the sender cannot sign one token, or another process owns
+    the delivery lock. The process never migrates the database and never
+    creates it: ``serve-api`` and ``deliver`` must point at the same already
+    migrated file through ``--db`` or ``ASEC_DB_PATH``.
+    """
+    parsed = _parse_live_args(args)
+    if parsed is None:
+        print(_DELIVER_USAGE, file=sys.stderr)
+        return 2
+    database_arg, interval_arg, once = parsed
+    if database_arg is not None:
+        if _is_production_path(config, database_arg):
+            print(
+                "refusing to run deliver against the production database path"
+                f" configured in {PRODUCTION_DB_PATH_KEY}",
+                file=sys.stderr,
+            )
+            return 2
+        database = database_arg
+    else:
+        production = config.get(PRODUCTION_DB_PATH_KEY)
+        if production is None or production.strip() == "":
+            print(
+                f"{PRODUCTION_DB_PATH_KEY} is not set; pass --db or configure the"
+                " database path",
+                file=sys.stderr,
+            )
+            return 2
+        database = production.strip()
+    if not Path(database).is_file():
+        print(
+            "database does not exist; apply migrations before deliver",
+            file=sys.stderr,
+        )
+        return 2
+
+    try:
+        setup_logging(config)
+        # The managed handler is the only one in a normal standalone run, but
+        # propagating also lets an embedding process (or a test harness)
+        # observe the same records without changing what is printed.
+        logging.getLogger("asec").propagate = True
+        worker_settings = load_worker_settings(config)
+        notification_settings = load_notification_settings(config)
+        sqlite_settings = load_sqlite_settings(config)
+        # Checked before the sender factory so a fake sender cannot hide a
+        # missing service account in tests or in a misconfigured deployment.
+        config.require(FCM_SERVICE_ACCOUNT_JSON_KEY)
+    except ConfigError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+
+    interval = (
+        worker_settings.interval_seconds if interval_arg is None else interval_arg
+    )
+    try:
+        with delivery_lock(database):
+            connection = connect(
+                database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
+            )
+            try:
+                try:
+                    sender = (
+                        FcmPushSender(config=config)
+                        if push_sender_factory is None
+                        else push_sender_factory(config)
+                    )
+                except PushProviderNotConfigured as error:
+                    print(_provider_refusal(error), file=sys.stderr)
+                    return 2
+                except ConfigError as error:
+                    print(str(error), file=sys.stderr)
+                    return 2
+
+                try:
+                    sender.preflight()
+                except PushProviderNotConfigured as error:
+                    print(_provider_refusal(error), file=sys.stderr)
+                    return 2
+
+                def tick(instant: str) -> None:
+                    if is_delivery_paused(connection):
+                        _print_delivery_counts(DeliveryBatch(0, 0, 0, 0))
+                        return
+                    _print_delivery_counts(
+                        run_delivery_tick(
+                            connection,
+                            push=sender,
+                            now=instant,
+                            settings=notification_settings,
+                        )
+                    )
+
+                if once:
+                    try:
+                        tick(now())
+                    except Exception as error:  # noqa: BLE001 - report type only
+                        logger.error(
+                            "delivery tick failed: %s", type(error).__name__
+                        )
+                        return 2
+                    return 0
+                run_worker(
+                    connection,
+                    tick=tick,
+                    stop_event=_SleepingStop(sleep),
+                    interval_seconds=interval,
+                    backoff_min_seconds=worker_settings.backoff_min_seconds,
+                    backoff_max_seconds=worker_settings.backoff_max_seconds,
+                )
+                return 0
+            finally:
+                connection.close()
+    except DeliveryAlreadyRunning:
+        print(
+            "deliver is already running against this database",
+            file=sys.stderr,
+        )
+        return 2
+    except KeyboardInterrupt:
+        return 0
 
 
 def _parse_import_groups_args(
@@ -1165,6 +1353,7 @@ def main(
     sleep: Callable[[float], None] | None = None,
     now: Callable[[], str] | None = None,
     serve_api: Callable[[object, str, int], None] | None = None,
+    push_sender_factory: Callable[[Config], Any] | None = None,
 ) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args == ["--version"]:
@@ -1183,6 +1372,14 @@ def main(
             transport=transport,
             sleep=time.sleep if sleep is None else sleep,
             now=_utc_now if now is None else now,
+        )
+    if args and args[0] == "deliver":
+        return _run_deliver(
+            args[1:],
+            config=load_config() if config is None else config,
+            sleep=time.sleep if sleep is None else sleep,
+            now=_utc_now if now is None else now,
+            push_sender_factory=push_sender_factory,
         )
     if args and args[0] == "import-groups":
         return _run_import_groups(
@@ -1220,8 +1417,9 @@ def main(
         return _run_openapi(args[1:])
     print(
         "ASEC backend (Phase 0). Use --version, 'discord-smoke', 'run-live',"
-        " 'import-groups', 'roster-check', 'roster-load', 'vertical-load',"
-        " 'seed-fake', 'demo-pipeline', 'serve-api', 'export' or 'openapi'.",
+        " 'deliver', 'import-groups', 'roster-check', 'roster-load',"
+        " 'vertical-load', 'seed-fake', 'demo-pipeline', 'serve-api', 'export'"
+        " or 'openapi'.",
         file=sys.stderr,
     )
     return 2

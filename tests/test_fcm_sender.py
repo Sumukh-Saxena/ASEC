@@ -51,6 +51,11 @@ class FakeTokenProvider:
         return self._token
 
 
+class ExplodingTokenProvider:
+    def token(self, *, service_account_json: str) -> str:
+        raise RuntimeError(f"boom {service_account_json} {DEVICE_TOKEN}")
+
+
 class FakeFcmTransport:
     def __init__(self, responses: list[FcmResponse | BaseException]) -> None:
         self.responses = list(responses)
@@ -276,6 +281,84 @@ def test_repr_does_not_expose_the_service_account_or_a_device_token() -> None:
     assert SERVICE_ACCOUNT not in text
     assert DEVICE_TOKEN not in text
     assert BEARER_TOKEN not in text
+
+
+def test_invalid_service_account_json_is_rejected_without_echoing_it() -> None:
+    account = "not-json-at-all"
+
+    with pytest.raises(PushProviderNotConfigured) as captured:
+        FcmPushSender(
+            config=_config(account),
+            transport=FakeFcmTransport([]),
+            token_provider=FakeTokenProvider(),
+        )
+
+    assert account not in str(captured.value)
+
+
+def test_preflight_gets_one_token_and_makes_no_request() -> None:
+    sender, transport, provider = _sender([])
+
+    sender.preflight()
+
+    assert provider.service_accounts == [SERVICE_ACCOUNT]
+    assert transport.requests == []
+
+
+def test_preflight_provider_exception_is_sanitized() -> None:
+    sender = FcmPushSender(
+        config=_config(),
+        transport=FakeFcmTransport([]),
+        token_provider=ExplodingTokenProvider(),
+    )
+
+    with pytest.raises(PushProviderNotConfigured) as captured:
+        sender.preflight()
+
+    assert SERVICE_ACCOUNT not in str(captured.value)
+    assert DEVICE_TOKEN not in str(captured.value)
+    assert "boom" not in str(captured.value)
+
+
+def test_preflight_missing_extra_is_a_sanitized_permanent_error() -> None:
+    script = """
+import builtins
+real_import = builtins.__import__
+def blocked(name, *args, **kwargs):
+    if name == "google" or name.startswith("google."):
+        raise ImportError("push extra is blocked for this test")
+    return real_import(name, *args, **kwargs)
+builtins.__import__ = blocked
+from backend.config import Config
+from backend.fcm_sender import (
+    FCM_SERVICE_ACCOUNT_JSON_KEY,
+    FcmPushSender,
+    PushProviderNotConfigured,
+)
+class Transport:
+    def request(self, **kwargs):
+        raise AssertionError("no network call is allowed")
+sender = FcmPushSender(
+    config=Config({FCM_SERVICE_ACCOUNT_JSON_KEY: '{"project_id": "fake-project"}'}),
+    transport=Transport(),
+)
+try:
+    sender.preflight()
+except PushProviderNotConfigured as error:
+    print(error.provider_code)
+"""
+
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "PROVIDER_NOT_CONFIGURED"
+    assert "push extra is blocked for this test" not in result.stdout
 
 
 def test_notification_delivery_does_not_import_the_provider_module() -> None:

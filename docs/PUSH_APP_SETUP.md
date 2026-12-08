@@ -5,8 +5,9 @@ denied, Google services are missing, Firebase is not configured, or registration
 fails, the app keeps working with no crash and no error screen. Nothing in the
 app depends on push succeeding.
 
-This page covers the app only. The backend sender (`backend/fcm_sender.py`) is
-separate and unchanged by this slice.
+This page covers the app. The backend sender and the dedicated `deliver`
+process are documented in `docs/PUSH_DELIVERY.md`; the app setup below must use
+the same Firebase project as the backend service account.
 
 ## Where `google-services.json` goes
 
@@ -98,6 +99,10 @@ Lifecycle:
 - Session restore (app reopened while signed in) re-registers silently when
   permission is already granted, and does nothing when it is denied.
 - Token refresh re-registers the new token automatically.
+- The token follows the person who just authenticated: if a device token was
+  previously stored for another person, `POST /push-endpoints` moves that same
+  endpoint to the caller. The previous owner stops receiving through it and
+  cannot deactivate it with `DELETE`.
 - Sign-out calls `DELETE /push-endpoints/{endpoint_id}` **first**, then clears
   local state. A failed delete never blocks sign-out.
 
