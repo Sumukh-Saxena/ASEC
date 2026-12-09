@@ -173,6 +173,192 @@ export function pushEndpointPath(endpointId: number): string {
   return `/push-endpoints/${endpointId}`;
 }
 
+export interface NotificationItem {
+  notification_id: number;
+  event_type: string;
+  title: string;
+  body: string;
+  deep_link: string | null;
+  created_at: string;
+  read_at: string | null;
+}
+
+export interface NotificationsResponse {
+  notifications: NotificationItem[];
+}
+
+export interface MarkNotificationReadResponse {
+  notification_id: number;
+  read: boolean;
+}
+
+export interface MyAssignment {
+  agreement: string;
+  work_status: string;
+}
+
+export interface TaskItem {
+  id: number;
+  proposal_id: number | null;
+  origin: string;
+  task_type: string;
+  source_vertical_id: number;
+  responsible_vertical_id: number;
+  creator_id: number;
+  description: string;
+  assignment_mode: string;
+  people_needed: number | null;
+  people_needed_unlimited: boolean;
+  cancellation: string;
+  version: number;
+  accepted_count: number;
+  completed_count: number;
+  my_assignment?: MyAssignment | null;
+}
+
+export interface TasksResponse {
+  tasks: TaskItem[];
+  limit: number;
+  offset: number;
+}
+
+export interface TaskResponse {
+  task: TaskItem;
+}
+
+export interface AssigneeView {
+  person: Person;
+  agreement: string;
+  work_status: string;
+  cancelled: boolean;
+}
+
+export interface TaskProgress {
+  task: TaskItem;
+  assignees: AssigneeView[];
+}
+
+export interface VolunteerDashboardResponse {
+  tasks: TaskItem[];
+  open_tasks: TaskItem[];
+  notifications: NotificationItem[];
+  counts: {
+    tasks: number;
+    open_tasks: number;
+    notifications: number;
+  };
+  attention: {
+    unread_notifications: number;
+    open_tasks: number;
+    active_tasks: number;
+  };
+  has_more: {
+    tasks: boolean;
+    open_tasks: boolean;
+    notifications: boolean;
+  };
+}
+
+export interface AhDashboardResponse {
+  review_queue: unknown[];
+  created_tasks: TaskProgress[];
+  volunteers: Person[];
+  approvals: unknown[];
+  counts: {
+    review_queue: number;
+    created_tasks: number;
+    volunteers: number;
+    approvals: number;
+  };
+  attention: {
+    pending_review: number;
+    approvals: number;
+    active_created_tasks: number;
+  };
+  has_more: {
+    review_queue: boolean;
+    created_tasks: boolean;
+    volunteers: boolean;
+    approvals: boolean;
+  };
+}
+
+export function notificationsPath(unreadOnly?: boolean): string {
+  if (unreadOnly === undefined) {
+    return '/notifications';
+  }
+  return `/notifications?unread_only=${unreadOnly ? 'true' : 'false'}`;
+}
+
+export function markNotificationReadPath(notificationId: number): string {
+  return `/notifications/${notificationId}/read`;
+}
+
+export function tasksPath(params?: { limit?: number; offset?: number }): string {
+  const parts: string[] = [];
+  if (params?.limit !== undefined) {
+    parts.push(`limit=${params.limit}`);
+  }
+  if (params?.offset !== undefined) {
+    parts.push(`offset=${params.offset}`);
+  }
+  return parts.length === 0 ? '/tasks' : `/tasks?${parts.join('&')}`;
+}
+
+export function taskPath(taskId: number): string {
+  return `/tasks/${taskId}`;
+}
+
+export interface ClaimTaskResponse {
+  task_id: number;
+  assignment_id: number;
+}
+
+export interface TaskAgreementResponse {
+  task_id: number;
+  agreement: string;
+}
+
+export interface TaskStatusResponse {
+  task_id: number;
+  work_status: string;
+}
+
+export function taskClaimsPath(taskId: number): string {
+  return `/tasks/${taskId}/claims`;
+}
+
+export function taskAgreementPath(taskId: number): string {
+  return `/tasks/${taskId}/agreement`;
+}
+
+export function taskStatusPath(taskId: number): string {
+  return `/tasks/${taskId}/status`;
+}
+
+export interface CreateTaskRequest {
+  source_vertical_id: number;
+  task_type: 'INTERNAL';
+  assignment_mode: 'EXPLICIT' | 'OPEN';
+  description: string;
+  assignee_person_ids: number[];
+  people_needed?: number;
+}
+
+export interface CreateTaskResponse {
+  approval_state: string;
+  task: TaskItem;
+}
+
+export interface CancelTaskResponse {
+  task_id: number;
+  cancelled: boolean;
+}
+
+export function taskCancelPath(taskId: number): string {
+  return `/tasks/${taskId}/cancel`;
+}
+
 /** Status codes used by the five endpoints in this session. */
 export const STATUS = {
   otpAccepted: 202,
@@ -242,6 +428,72 @@ export const ENDPOINTS = {
     path: '/push-endpoints/{endpoint_id}',
     operation: 'deactivate_push_endpoint_push_endpoints__endpoint_id__delete',
     sessionBearing: false,
+  },
+  notifications: {
+    method: 'GET',
+    path: '/notifications',
+    operation: 'list_notifications_notifications_get',
+    sessionBearing: true,
+  },
+  markNotificationRead: {
+    method: 'POST',
+    path: '/notifications/{notification_id}/read',
+    operation: 'mark_notification_read_notifications__notification_id__read_post',
+    sessionBearing: true,
+  },
+  tasks: {
+    method: 'GET',
+    path: '/tasks',
+    operation: 'list_tasks_tasks_get',
+    sessionBearing: true,
+  },
+  taskDetail: {
+    method: 'GET',
+    path: '/tasks/{task_id}',
+    operation: 'get_task_tasks__task_id__get',
+    sessionBearing: true,
+  },
+  volunteerDashboard: {
+    method: 'GET',
+    path: '/dashboard/volunteer',
+    operation: 'volunteer_dashboard_dashboard_volunteer_get',
+    sessionBearing: true,
+  },
+  ahDashboard: {
+    method: 'GET',
+    path: '/dashboard/ah',
+    operation: 'ah_dashboard_dashboard_ah_get',
+    sessionBearing: true,
+  },
+  claimTask: {
+    method: 'POST',
+    path: '/tasks/{task_id}/claims',
+    operation: 'claim_task_tasks__task_id__claims_post',
+    sessionBearing: true,
+  },
+  setTaskAgreement: {
+    method: 'POST',
+    path: '/tasks/{task_id}/agreement',
+    operation: 'set_agreement_tasks__task_id__agreement_post',
+    sessionBearing: true,
+  },
+  updateTaskStatus: {
+    method: 'POST',
+    path: '/tasks/{task_id}/status',
+    operation: 'update_status_tasks__task_id__status_post',
+    sessionBearing: true,
+  },
+  createTask: {
+    method: 'POST',
+    path: '/tasks',
+    operation: 'create_task_tasks_post',
+    sessionBearing: true,
+  },
+  cancelTask: {
+    method: 'POST',
+    path: '/tasks/{task_id}/cancel',
+    operation: 'cancel_task_tasks__task_id__cancel_post',
+    sessionBearing: true,
   },
 } as const;
 

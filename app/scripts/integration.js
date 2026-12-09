@@ -48,6 +48,7 @@ const KNOWN_VOLUNTEER = 'FAKE-VOL-01';
 const OTHER_VOLUNTEER = 'FAKE-VOL-02';
 const OTHER_AH = 'FAKE-AH-01';
 const OTHER_HEAD = 'FAKE-HEAD-01';
+const RATE_LIMIT_ROLL = 'FAKE-VOL-03';
 const UNKNOWN_ROLL = 'FAKE-NOBODY-99';
 
 const SERVER_START_TIMEOUT_MS = 60_000;
@@ -182,9 +183,13 @@ async function loadRealClient(tempDir) {
     'src/api/client.ts',
     'src/api/contract.ts',
     'src/api/errors.ts',
+    'src/api/validators.ts',
     'src/auth/authApi.ts',
     'src/auth/sessionController.ts',
     'src/push/pushApi.ts',
+    'src/notifications/notificationsApi.ts',
+    'src/tasks/tasksApi.ts',
+    'src/dashboard/dashboardApi.ts',
   ];
   const result = await run(
     process.execPath,
@@ -224,6 +229,9 @@ async function loadRealClient(tempDir) {
     errors: require(path.join(outDir, 'api', 'errors.js')),
     authApi: require(path.join(outDir, 'auth', 'authApi.js')),
     pushApi: require(path.join(outDir, 'push', 'pushApi.js')),
+    notificationsApi: require(path.join(outDir, 'notifications', 'notificationsApi.js')),
+    tasksApi: require(path.join(outDir, 'tasks', 'tasksApi.js')),
+    dashboardApi: require(path.join(outDir, 'dashboard', 'dashboardApi.js')),
   };
 }
 
@@ -311,13 +319,16 @@ async function attempt(work) {
 }
 
 /** One raw HTTP call for evidence the client type does not expose. */
-async function rawJson(baseUrl, method, route, body, token) {
+async function rawJson(baseUrl, method, route, body, token, idempotencyKey) {
   const headers = { Accept: 'application/json' };
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
   if (token) {
     headers.Authorization = `Bearer ${token}`;
+  }
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey;
   }
   const response = await fetch(`${baseUrl}${route}`, {
     method,
@@ -552,6 +563,166 @@ async function main() {
       }
     }
 
+    // --- U3: notifications, tasks, volunteer & AH dashboards via compiled client ---
+    const notificationsApi = new real.notificationsApi.HttpNotificationsApi(
+      sessionClient,
+    );
+    const tasksApi = new real.tasksApi.HttpTasksApi(sessionClient);
+    const dashboardApi = new real.dashboardApi.HttpDashboardApi(sessionClient);
+
+    const emptyNotifs = await attempt(() => notificationsApi.list(token));
+    if (!emptyNotifs.ok) {
+      fail(`GET /notifications (empty) failed: ${JSON.stringify(describeError(emptyNotifs.error))}`);
+    } else {
+      log(`GET /notifications (empty) -> 200 count=${emptyNotifs.value.notifications.length}`);
+      checkShape(
+        'GET /notifications (empty)',
+        emptyNotifs.value,
+        fixture.responses['GET /notifications (empty)'].body,
+      );
+    }
+
+    const emptyTasks = await attempt(() => tasksApi.list(token));
+    if (!emptyTasks.ok) {
+      fail(`GET /tasks (empty) failed: ${JSON.stringify(describeError(emptyTasks.error))}`);
+    } else {
+      log(`GET /tasks (empty) -> 200 count=${emptyTasks.value.tasks.length}`);
+      checkShape(
+        'GET /tasks (empty)',
+        emptyTasks.value,
+        fixture.responses['GET /tasks (empty)'].body,
+      );
+    }
+
+    // Sign in as FAKE-AH-01 to create one task (setup only via rawJson)
+    const ahBefore = consoleReader.countFor(OTHER_AH);
+    const ahOtp = await attempt(() => api.requestOtp(OTHER_AH));
+    if (!ahOtp.ok) {
+      fail(`POST /auth/otp (AH) failed: ${JSON.stringify(describeError(ahOtp.error))}`);
+    } else {
+      const ahCode = await consoleReader.waitFor(OTHER_AH, ahBefore);
+      const ahSession = await attempt(() =>
+        sessionApi.verifyOtp(OTHER_AH, ahCode.code),
+      );
+      if (!ahSession.ok) {
+        fail(`POST /auth/verify (AH) failed: ${JSON.stringify(describeError(ahSession.error))}`);
+      } else {
+        const ahToken = ahSession.value.token;
+        log(`POST /auth/verify (AH) -> 200 token ${maskToken(ahToken)}`);
+        const ahMe = await attempt(() => sessionApi.me(ahToken));
+        const verticalId =
+          ahMe.ok && ahMe.value.person.vertical_ids.length > 0
+            ? ahMe.value.person.vertical_ids[0]
+            : 1;
+
+        const createdTask = await rawJson(
+          baseUrl,
+          'POST',
+          '/tasks',
+          {
+            source_vertical_id: verticalId,
+            task_type: 'INTERNAL',
+            assignment_mode: 'EXPLICIT',
+            description: 'Integration stage check',
+            assignee_person_ids: [me.value.person.id],
+          },
+          ahToken,
+          real.client.newIdempotencyKey(),
+        );
+        if (createdTask.status !== 201 || !createdTask.body?.task?.id) {
+          fail(`raw POST /tasks failed: status=${createdTask.status}`);
+        } else {
+          const taskId = createdTask.body.task.id;
+          log(`raw POST /tasks -> 201 task id=${taskId}`);
+
+          const tasksList = await attempt(() => tasksApi.list(token));
+          if (!tasksList.ok) {
+            fail(`GET /tasks failed: ${JSON.stringify(describeError(tasksList.error))}`);
+          } else {
+            log(`GET /tasks -> 200 count=${tasksList.value.tasks.length}`);
+            checkShape(
+              'GET /tasks',
+              tasksList.value,
+              fixture.responses['GET /tasks'].body,
+            );
+          }
+
+          const taskDetail = await attempt(() => tasksApi.get(token, taskId));
+          if (!taskDetail.ok) {
+            fail(`GET /tasks/{id} failed: ${JSON.stringify(describeError(taskDetail.error))}`);
+          } else {
+            log(`GET /tasks/{id} -> 200 id=${taskDetail.value.task.id}`);
+            checkShape(
+              'GET /tasks/{id}',
+              taskDetail.value,
+              fixture.responses['GET /tasks/{id}'].body,
+            );
+          }
+
+          const notifs = await attempt(() => notificationsApi.list(token));
+          if (!notifs.ok) {
+            fail(`GET /notifications failed: ${JSON.stringify(describeError(notifs.error))}`);
+          } else {
+            log(`GET /notifications -> 200 count=${notifs.value.notifications.length}`);
+            checkShape(
+              'GET /notifications',
+              notifs.value,
+              fixture.responses['GET /notifications'].body,
+            );
+          }
+
+          const volDash = await attempt(() => dashboardApi.volunteer(token));
+          if (!volDash.ok) {
+            fail(`GET /dashboard/volunteer failed: ${JSON.stringify(describeError(volDash.error))}`);
+          } else {
+            log(`GET /dashboard/volunteer -> 200 tasks=${volDash.value.tasks.length}`);
+            checkShape(
+              'GET /dashboard/volunteer',
+              volDash.value,
+              fixture.responses['GET /dashboard/volunteer'].body,
+            );
+          }
+
+          if (notifs.ok && notifs.value.notifications.length > 0) {
+            const notifId = notifs.value.notifications[0].notification_id;
+            const marked = await attempt(() =>
+              notificationsApi.markRead(
+                token,
+                notifId,
+                real.client.newIdempotencyKey(),
+              ),
+            );
+            if (!marked.ok) {
+              fail(`POST /notifications/{id}/read failed: ${JSON.stringify(describeError(marked.error))}`);
+            } else {
+              log(`POST /notifications/{id}/read -> 200 read=${marked.value.read}`);
+              checkShape(
+                'POST /notifications/{id}/read',
+                marked.value,
+                fixture.responses['POST /notifications/{id}/read'].body,
+              );
+            }
+          } else {
+            fail('POST /notifications/{id}/read skipped: no notification found');
+          }
+
+          const ahDash = await attempt(() => dashboardApi.ah(ahToken));
+          if (!ahDash.ok) {
+            fail(`GET /dashboard/ah failed: ${JSON.stringify(describeError(ahDash.error))}`);
+          } else {
+            log(`GET /dashboard/ah -> 200 created=${ahDash.value.created_tasks.length} volunteers=${ahDash.value.volunteers.length}`);
+            checkShape(
+              'GET /dashboard/ah',
+              ahDash.value,
+              fixture.responses['GET /dashboard/ah'].body,
+            );
+          }
+        }
+
+        await attempt(() => sessionApi.logout(ahToken));
+      }
+    }
+
     const logout = await attempt(() => sessionApi.logout(token));
     if (!logout.ok) {
       throw new Error(
@@ -683,12 +854,12 @@ async function main() {
     const beforeRequests = consoleReader.count();
     const silentStatuses = [];
     for (let index = 0; index < 3; index += 1) {
-      const result = await attempt(() => api.requestOtp(OTHER_AH));
+      const result = await attempt(() => api.requestOtp(RATE_LIMIT_ROLL));
       silentStatuses.push(result.ok ? 202 : describeError(result.error));
     }
-    const printed = consoleReader.countFor(OTHER_AH, beforeRequests);
+    const printed = consoleReader.countFor(RATE_LIMIT_ROLL, beforeRequests);
     log(
-      `POST /auth/otp repeated for roll=${mask(OTHER_AH)} -> ${JSON.stringify(
+      `POST /auth/otp repeated for roll=${mask(RATE_LIMIT_ROLL)} -> ${JSON.stringify(
         silentStatuses,
       )}, console lines printed=${printed}`,
     );
@@ -700,13 +871,13 @@ async function main() {
         `expected 3 console OTP lines for 3 requests inside the 3-per-15-minute budget, saw ${printed}`,
       );
     }
-    const blocked = await attempt(() => api.requestOtp(OTHER_AH));
+    const blocked = await attempt(() => api.requestOtp(RATE_LIMIT_ROLL));
     log(
-      `POST /auth/otp 4th request for roll=${mask(OTHER_AH)} -> ${
+      `POST /auth/otp 4th request for roll=${mask(RATE_LIMIT_ROLL)} -> ${
         blocked.ok ? 202 : describeError(blocked.error).status
       } (still neutral, no console line expected)`,
     );
-    if (!blocked.ok || consoleReader.countFor(OTHER_AH, beforeRequests) !== 3) {
+    if (!blocked.ok || consoleReader.countFor(RATE_LIMIT_ROLL, beforeRequests) !== 3) {
       fail('the 4th OTP request inside the window was not silently rate limited');
     }
 

@@ -8,7 +8,13 @@ import {
   SessionControllerOptions,
 } from './src/auth/sessionController';
 import { API_BASE_URL } from './src/config';
+import { DashboardApi, HttpDashboardApi } from './src/dashboard/dashboardApi';
 import { RootNavigator } from './src/navigation/RootNavigator';
+import {
+  HttpNotificationsApi,
+  NotificationsApi,
+} from './src/notifications/notificationsApi';
+import { HttpTasksApi, TasksApi } from './src/tasks/tasksApi';
 import {
   androidApiLevel,
   firebasePushMessaging,
@@ -21,6 +27,9 @@ import { SessionStore } from './src/session/sessionStore';
 export interface DefaultApp {
   controller: SessionController;
   push: PushController;
+  notificationsApi: NotificationsApi;
+  tasksApi: TasksApi;
+  dashboardApi: DashboardApi;
 }
 
 export function createDefaultApp(): DefaultApp {
@@ -31,6 +40,9 @@ export function createDefaultApp(): DefaultApp {
     onUnauthorized: () => controller.handleUnauthorized(),
   });
   const api = new HttpAuthApi(client);
+  const notificationsApi = new HttpNotificationsApi(client);
+  const tasksApi = new HttpTasksApi(client);
+  const dashboardApi = new HttpDashboardApi(client);
   const push = new PushController({
     messaging: firebasePushMessaging,
     api: new HttpPushApi(client),
@@ -38,7 +50,7 @@ export function createDefaultApp(): DefaultApp {
   });
   const options: SessionControllerOptions = { api, store, push };
   controller = new SessionController(options);
-  return { controller, push };
+  return { controller, push, notificationsApi, tasksApi, dashboardApi };
 }
 
 export function createDefaultController(): SessionController {
@@ -48,14 +60,34 @@ export function createDefaultController(): SessionController {
 export interface AppProps {
   controller?: SessionController;
   push?: PushController;
+  notificationsApi?: NotificationsApi;
+  tasksApi?: TasksApi;
+  dashboardApi?: DashboardApi;
 }
 
-export default function App({ controller: provided, push: providedPush }: AppProps = {}) {
-  const [app] = useState<{ controller: SessionController; push?: PushController }>(
-    () =>
-      provided
-        ? { controller: provided, push: providedPush }
-        : createDefaultApp(),
+export default function App({
+  controller: provided,
+  push: providedPush,
+  notificationsApi: providedNotificationsApi,
+  tasksApi: providedTasksApi,
+  dashboardApi: providedDashboardApi,
+}: AppProps = {}) {
+  const [app] = useState<{
+    controller: SessionController;
+    push?: PushController;
+    notificationsApi?: NotificationsApi;
+    tasksApi?: TasksApi;
+    dashboardApi?: DashboardApi;
+  }>(() =>
+    provided
+      ? {
+          controller: provided,
+          push: providedPush,
+          notificationsApi: providedNotificationsApi,
+          tasksApi: providedTasksApi,
+          dashboardApi: providedDashboardApi,
+        }
+      : createDefaultApp(),
   );
   const state = useSyncExternalStore(
     app.controller.subscribe,
@@ -79,7 +111,14 @@ export default function App({ controller: provided, push: providedPush }: AppPro
 
   return (
     <SafeAreaProvider>
-      <RootNavigator controller={app.controller} state={state} push={app.push} />
+      <RootNavigator
+        controller={app.controller}
+        state={state}
+        push={app.push}
+        notificationsApi={app.notificationsApi}
+        tasksApi={app.tasksApi}
+        dashboardApi={app.dashboardApi}
+      />
     </SafeAreaProvider>
   );
 }

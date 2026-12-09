@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { Person } from '../api/contract';
 import { PushController } from '../push/pushController';
+import { getRoleHomeConfig, HomeActionKey } from '../roles/roleConfig';
 import { PUSH_EXPLANATION_MESSAGE, pushStatusLabel } from './messages';
 
 export interface HomeScreenProps {
@@ -15,15 +16,32 @@ export interface HomeScreenProps {
   onSignOut: () => Promise<void> | void;
   /** Optional: the signed-in screen shows one quiet push line only. */
   push?: PushController;
+  unreadCount?: number;
+  onOpenMyTasks?: () => void;
+  onOpenOpenTasks?: () => void;
+  onOpenCreatedTasks?: () => void;
+  onOpenCreateTask?: () => void;
+  onOpenNotifications?: () => void;
 }
 
 /**
  * Signed-in home. Role and verticals come from the GET /me response passed in
  * by the session controller; no token is rendered or kept here.
  */
-export function HomeScreen({ me, onSignOut, push }: HomeScreenProps) {
+export function HomeScreen({
+  me,
+  onSignOut,
+  push,
+  unreadCount = 0,
+  onOpenMyTasks,
+  onOpenOpenTasks,
+  onOpenCreatedTasks,
+  onOpenCreateTask,
+  onOpenNotifications,
+}: HomeScreenProps) {
   const pushState = usePushState(push);
   const [busy, setBusy] = useState(false);
+  const roleConfig = getRoleHomeConfig(me.role);
   const verticals =
     me.vertical_ids.length === 0 ? 'None' : me.vertical_ids.join(', ');
 
@@ -33,6 +51,38 @@ export function HomeScreen({ me, onSignOut, push }: HomeScreenProps) {
       await onSignOut();
     } finally {
       setBusy(false);
+    }
+  };
+
+  const actionLabel = (action: HomeActionKey): string => {
+    switch (action) {
+      case 'myTasks':
+        return 'My tasks';
+      case 'openTasks':
+        return 'Open tasks';
+      case 'createdTasks':
+        return 'Created tasks';
+      case 'createTask':
+        return 'Create task';
+      case 'notifications':
+        return unreadCount > 0
+          ? `Notifications (${unreadCount})`
+          : 'Notifications';
+    }
+  };
+
+  const actionHandler = (action: HomeActionKey): (() => void) | undefined => {
+    switch (action) {
+      case 'myTasks':
+        return onOpenMyTasks;
+      case 'openTasks':
+        return onOpenOpenTasks;
+      case 'createdTasks':
+        return onOpenCreatedTasks;
+      case 'createTask':
+        return onOpenCreateTask;
+      case 'notifications':
+        return onOpenNotifications;
     }
   };
 
@@ -46,6 +96,23 @@ export function HomeScreen({ me, onSignOut, push }: HomeScreenProps) {
 
       <Text style={styles.label}>Verticals</Text>
       <Text style={styles.value}>{verticals}</Text>
+
+      {roleConfig.unsupportedNote ? (
+        <Text style={styles.note}>{roleConfig.unsupportedNote}</Text>
+      ) : null}
+
+      <View style={styles.actions}>
+        {roleConfig.actions.map((action) => (
+          <Pressable
+            key={action}
+            accessibilityRole="button"
+            onPress={actionHandler(action)}
+            style={styles.actionButton}
+          >
+            <Text style={styles.actionText}>{actionLabel(action)}</Text>
+          </Pressable>
+        ))}
+      </View>
 
       {pushState ? (
         <>
@@ -74,7 +141,8 @@ export function HomeScreen({ me, onSignOut, push }: HomeScreenProps) {
 }
 
 const styles = StyleSheet.create({
-  screen: {    flex: 1,
+  screen: {
+    flex: 1,
     justifyContent: 'center',
     padding: 24,
     backgroundColor: '#ffffff',
@@ -102,12 +170,33 @@ const styles = StyleSheet.create({
     color: '#111827',
     marginTop: 2,
   },
+  note: {
+    marginTop: 16,
+    fontSize: 14,
+    color: '#4b5563',
+  },
+  actions: {
+    marginTop: 20,
+    gap: 10,
+  },
+  actionButton: {
+    backgroundColor: '#1f2937',
+    borderRadius: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  actionText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
   button: {
     backgroundColor: '#b91c1c',
     borderRadius: 8,
     paddingVertical: 12,
     alignItems: 'center',
-    marginTop: 32,
+    marginTop: 24,
   },
   buttonDisabled: {
     backgroundColor: '#fca5a5',
@@ -118,25 +207,27 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   pushLine: {
-    fontSize: 14,
-    color: '#374151',
-    marginTop: 24,
+    marginTop: 16,
+    fontSize: 13,
+    color: '#4b5563',
   },
   pushHint: {
-    fontSize: 13,
-    color: '#6b7280',
     marginTop: 4,
+    fontSize: 12,
+    color: '#6b7280',
   },
 });
 
-const NO_PUSH_SUBSCRIBE = () => () => undefined;
-const NO_PUSH_STATE = () => null;
-
-/** Subscribes to the push state machine when the screen was given one. */
 function usePushState(push?: PushController) {
-  return React.useSyncExternalStore(
-    push ? push.subscribe : NO_PUSH_SUBSCRIBE,
-    push ? push.getState : NO_PUSH_STATE,
-    push ? push.getState : NO_PUSH_STATE,
-  );
+  const [state, setState] = useState(() => push?.getState());
+  React.useEffect(() => {
+    if (!push) {
+      return undefined;
+    }
+    setState(push.getState());
+    return push.subscribe(() => {
+      setState(push.getState());
+    });
+  }, [push]);
+  return state;
 }

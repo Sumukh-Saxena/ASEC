@@ -1,0 +1,323 @@
+import { ApiClient } from '../api/client';
+import {
+  CancelTaskResponse,
+  ClaimTaskResponse,
+  CreateTaskRequest,
+  CreateTaskResponse,
+  ENDPOINTS,
+  Endpoint,
+  MyAssignment,
+  TaskAgreementResponse,
+  TaskItem,
+  TaskResponse,
+  TaskStatusResponse,
+  TasksResponse,
+  taskAgreementPath,
+  taskCancelPath,
+  taskClaimsPath,
+  taskPath,
+  taskStatusPath,
+  tasksPath,
+} from '../api/contract';
+import { ApiError } from '../api/errors';
+import {
+  isBoolean,
+  isNullableNumber,
+  isNumber,
+  isRecord,
+  isString,
+} from '../api/validators';
+
+export function isMyAssignment(value: unknown): value is MyAssignment {
+  return (
+    isRecord(value) &&
+    isString(value.agreement) &&
+    isString(value.work_status)
+  );
+}
+
+export function isTask(value: unknown): value is TaskItem {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const hasValidMyAssignment =
+    value.my_assignment === undefined ||
+    value.my_assignment === null ||
+    isMyAssignment(value.my_assignment);
+  return (
+    isNumber(value.id) &&
+    isNullableNumber(value.proposal_id) &&
+    isString(value.origin) &&
+    isString(value.task_type) &&
+    isNumber(value.source_vertical_id) &&
+    isNumber(value.responsible_vertical_id) &&
+    isNumber(value.creator_id) &&
+    isString(value.description) &&
+    isString(value.assignment_mode) &&
+    isNullableNumber(value.people_needed) &&
+    isBoolean(value.people_needed_unlimited) &&
+    isString(value.cancellation) &&
+    isNumber(value.version) &&
+    isNumber(value.accepted_count) &&
+    isNumber(value.completed_count) &&
+    hasValidMyAssignment
+  );
+}
+
+export function isTasksResponse(value: unknown): value is TasksResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.tasks) &&
+    value.tasks.every(isTask) &&
+    isNumber(value.limit) &&
+    isNumber(value.offset)
+  );
+}
+
+export function isTaskResponse(value: unknown): value is TaskResponse {
+  return isRecord(value) && isTask(value.task);
+}
+
+function isClaimTaskResponse(value: unknown): value is ClaimTaskResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isNumber(value.assignment_id)
+  );
+}
+
+function isTaskAgreementResponse(
+  value: unknown,
+): value is TaskAgreementResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isString(value.agreement)
+  );
+}
+
+function isTaskStatusResponse(value: unknown): value is TaskStatusResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isString(value.work_status)
+  );
+}
+
+function isCreateTaskResponse(value: unknown): value is CreateTaskResponse {
+  return (
+    isRecord(value) &&
+    isString(value.approval_state) &&
+    isTask(value.task)
+  );
+}
+
+function isCancelTaskResponse(value: unknown): value is CancelTaskResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isBoolean(value.cancelled)
+  );
+}
+
+export interface AllowedTaskActions {
+  canAccept: boolean;
+  canDeny: boolean;
+  canClaim: boolean;
+  canStart: boolean;
+  canComplete: boolean;
+}
+
+export function allowedTaskActions(task: TaskItem): AllowedTaskActions {
+  if (task.cancellation !== 'ACTIVE') {
+    return {
+      canAccept: false,
+      canDeny: false,
+      canClaim: false,
+      canStart: false,
+      canComplete: false,
+    };
+  }
+  const assignment = task.my_assignment ?? null;
+  const hasCapacity =
+    task.people_needed_unlimited ||
+    task.people_needed === null ||
+    task.accepted_count < task.people_needed;
+  const canClaim =
+    task.assignment_mode === 'OPEN' && assignment === null && hasCapacity;
+  const canAccept = assignment?.agreement === 'AWAITING';
+  const canDeny = assignment?.agreement === 'AWAITING';
+  const canStart =
+    assignment?.agreement === 'ACCEPTED' &&
+    assignment.work_status === 'NOT_STARTED';
+  const canComplete =
+    assignment?.agreement === 'ACCEPTED' &&
+    assignment.work_status === 'IN_PROGRESS';
+
+  return { canAccept, canDeny, canClaim, canStart, canComplete };
+}
+
+export interface TasksApi {
+  list(
+    token: string,
+    params?: { limit?: number; offset?: number },
+  ): Promise<TasksResponse>;
+  get(token: string, taskId: number): Promise<TaskResponse>;
+  claim(
+    token: string,
+    taskId: number,
+    idempotencyKey: string,
+  ): Promise<ClaimTaskResponse>;
+  setAgreement(
+    token: string,
+    taskId: number,
+    agreement: 'ACCEPTED' | 'DENIED',
+    idempotencyKey: string,
+  ): Promise<TaskAgreementResponse>;
+  updateStatus(
+    token: string,
+    taskId: number,
+    status: 'IN_PROGRESS' | 'COMPLETED',
+    idempotencyKey: string,
+  ): Promise<TaskStatusResponse>;
+  create(
+    token: string,
+    body: CreateTaskRequest,
+    idempotencyKey: string,
+  ): Promise<CreateTaskResponse>;
+  cancel(
+    token: string,
+    taskId: number,
+    reason: string,
+    idempotencyKey: string,
+  ): Promise<CancelTaskResponse>;
+}
+
+export class HttpTasksApi implements TasksApi {
+  constructor(private readonly client: ApiClient) {}
+
+  async list(
+    token: string,
+    params?: { limit?: number; offset?: number },
+  ): Promise<TasksResponse> {
+    const endpoint = {
+      ...ENDPOINTS.tasks,
+      path: tasksPath(params),
+    } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isTasksResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async get(token: string, taskId: number): Promise<TaskResponse> {
+    const endpoint = {
+      ...ENDPOINTS.taskDetail,
+      path: taskPath(taskId),
+    } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async claim(
+    token: string,
+    taskId: number,
+    idempotencyKey: string,
+  ): Promise<ClaimTaskResponse> {
+    const endpoint = {
+      ...ENDPOINTS.claimTask,
+      path: taskClaimsPath(taskId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+    });
+    if (!isClaimTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async setAgreement(
+    token: string,
+    taskId: number,
+    agreement: 'ACCEPTED' | 'DENIED',
+    idempotencyKey: string,
+  ): Promise<TaskAgreementResponse> {
+    const endpoint = {
+      ...ENDPOINTS.setTaskAgreement,
+      path: taskAgreementPath(taskId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+      body: { agreement },
+    });
+    if (!isTaskAgreementResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async updateStatus(
+    token: string,
+    taskId: number,
+    status: 'IN_PROGRESS' | 'COMPLETED',
+    idempotencyKey: string,
+  ): Promise<TaskStatusResponse> {
+    const endpoint = {
+      ...ENDPOINTS.updateTaskStatus,
+      path: taskStatusPath(taskId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+      body: { status },
+    });
+    if (!isTaskStatusResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async create(
+    token: string,
+    body: CreateTaskRequest,
+    idempotencyKey: string,
+  ): Promise<CreateTaskResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.createTask, {
+      token,
+      idempotencyKey,
+      body,
+    });
+    if (!isCreateTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async cancel(
+    token: string,
+    taskId: number,
+    reason: string,
+    idempotencyKey: string,
+  ): Promise<CancelTaskResponse> {
+    const endpoint = {
+      ...ENDPOINTS.cancelTask,
+      path: taskCancelPath(taskId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+      body: { reason },
+    });
+    if (!isCancelTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+}

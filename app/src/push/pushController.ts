@@ -1,3 +1,5 @@
+import { parsePushDeepLink, PushRouteIntent } from './deepLink';
+
 /**
  * Push registration state machine.
  *
@@ -31,10 +33,10 @@ export interface PushMessaging {
   getToken(): Promise<string>;
   /** Returns an unsubscribe function. */
   onTokenRefresh(listener: (deviceToken: string) => void): () => void;
-  onForegroundMessage(listener: () => void): () => void;
-  onNotificationOpened(listener: () => void): () => void;
-  /** True when the app was launched by tapping a notification. */
-  getInitialNotification(): Promise<boolean>;
+  onForegroundMessage(listener: (deepLink?: string | null) => void): () => void;
+  onNotificationOpened(listener: (deepLink?: string | null) => void): () => void;
+  /** True or deep_link string when the app was launched by tapping a notification. */
+  getInitialNotification(): Promise<boolean | string | null>;
 }
 
 /** The backend calls, taking the session token from the controller. */
@@ -85,7 +87,7 @@ export class PushController {
   private eventsSubscribed = false;
 
   private readonly listeners = new Set<() => void>();
-  private readonly inboxListeners = new Set<() => void>();
+  private readonly inboxListeners = new Set<(intent: PushRouteIntent) => void>();
 
   constructor(options: PushControllerOptions) {
     this.messaging = options.messaging;
@@ -106,8 +108,8 @@ export class PushController {
     };
   };
 
-  /** Future inbox screen: refresh on a foreground message or a tap. */
-  onInboxIntent = (listener: () => void): (() => void) => {
+  /** Inbox / deep-link routing on a foreground message or a tap. */
+  onInboxIntent = (listener: (intent: PushRouteIntent) => void): (() => void) => {
     this.inboxListeners.add(listener);
     return () => {
       this.inboxListeners.delete(listener);
@@ -284,20 +286,20 @@ export class PushController {
     this.eventsSubscribed = true;
     try {
       this.unsubscribeEvents.push(
-        this.messaging.onForegroundMessage(() => {
-          this.emitInboxIntent();
+        this.messaging.onForegroundMessage((deepLink) => {
+          this.emitInboxIntent(deepLink);
         }),
       );
       this.unsubscribeEvents.push(
-        this.messaging.onNotificationOpened(() => {
-          this.emitInboxIntent();
+        this.messaging.onNotificationOpened((deepLink) => {
+          this.emitInboxIntent(deepLink);
         }),
       );
       this.messaging
         .getInitialNotification()
         .then((opened) => {
           if (opened) {
-            this.emitInboxIntent();
+            this.emitInboxIntent(typeof opened === 'string' ? opened : undefined);
           }
         })
         .catch(() => undefined);
@@ -306,9 +308,10 @@ export class PushController {
     }
   }
 
-  private emitInboxIntent(): void {
-    // No payload and no title cross this boundary: only "open the inbox".
-    this.inboxListeners.forEach((listener) => listener());
+  private emitInboxIntent(deepLink?: unknown): void {
+    // Only the parsed route intent crosses this boundary; never log payloads or tokens.
+    const intent = parsePushDeepLink(deepLink);
+    this.inboxListeners.forEach((listener) => listener(intent));
   }
 
   private scheduleRetry(sessionToken: string): void {

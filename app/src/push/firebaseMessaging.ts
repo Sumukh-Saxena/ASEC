@@ -51,6 +51,11 @@ export function androidApiLevel(): number {
   return Number.isFinite(version) ? version : 0;
 }
 
+function extractDeepLink(remoteMessage: { data?: Record<string, unknown> } | null | undefined): string | null {
+  const raw = remoteMessage?.data?.deep_link;
+  return typeof raw === 'string' ? raw : null;
+}
+
 export const firebasePushMessaging: PushMessaging = {
   async isAvailable(): Promise<boolean> {
     try {
@@ -83,26 +88,32 @@ export const firebasePushMessaging: PushMessaging = {
     }
   },
 
-  onForegroundMessage(listener: () => void): () => void {
+  onForegroundMessage(listener: (deepLink?: string | null) => void): () => void {
     try {
-      // The payload is deliberately dropped: only "a message arrived" crosses.
-      return getMessaging().onMessage(() => listener());
+      // Only the deep_link string crosses; payload and tokens are never logged or stored.
+      return getMessaging().onMessage((msg) => listener(extractDeepLink(msg)));
     } catch {
       return () => undefined;
     }
   },
 
-  onNotificationOpened(listener: () => void): () => void {
+  onNotificationOpened(listener: (deepLink?: string | null) => void): () => void {
     try {
-      return getMessaging().onNotificationOpenedApp(() => listener());
+      return getMessaging().onNotificationOpenedApp((msg) =>
+        listener(extractDeepLink(msg)),
+      );
     } catch {
       return () => undefined;
     }
   },
 
-  async getInitialNotification(): Promise<boolean> {
+  async getInitialNotification(): Promise<boolean | string | null> {
     try {
-      return (await getMessaging().getInitialNotification()) !== null;
+      const msg = await getMessaging().getInitialNotification();
+      if (msg === null) {
+        return false;
+      }
+      return extractDeepLink(msg) ?? true;
     } catch {
       // Not configured is simply "the app was not opened from a notification".
       return false;
