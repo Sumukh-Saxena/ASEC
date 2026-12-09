@@ -52,3 +52,11 @@ files = ["backend"]
 disallow_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+
+# The FCM signer imports `google.*` inside a try/except (backend/fcm_sender.py).
+# Treat the package as optional so the same tree type-checks with and without
+# the `push` extra, instead of carrying a per-line ignore that is unused when
+# the extra is installed (warn_unused_ignores = true).
+[[tool.mypy.overrides]]
+module = ["google", "google.*"]
+ignore_missing_imports = true

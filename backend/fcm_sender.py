@@ -105,8 +105,8 @@ class GoogleServiceAccountTokenProvider:
 
     def token(self, *, service_account_json: str) -> str:
         try:
-            from google.auth.transport.requests import Request  # type: ignore[import-not-found]
-            from google.oauth2 import service_account  # type: ignore[import-not-found]
+            from google.auth.transport.requests import Request
+            from google.oauth2 import service_account
         except ImportError:
             raise PushProviderNotConfigured(
                 "FCM push extra is not installed"
