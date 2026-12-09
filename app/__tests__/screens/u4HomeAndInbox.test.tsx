@@ -1,0 +1,334 @@
+import React from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { ApiError } from '../../src/api/errors';
+import { NotificationItem } from '../../src/api/contract';
+import { NotificationsApi } from '../../src/notifications/notificationsApi';
+import { getRoleHomeConfig, ROLE_LABELS } from '../../src/roles/roleConfig';
+import { HomeScreen } from '../../src/screens/HomeScreen';
+import { NotificationInboxScreen } from '../../src/screens/NotificationInboxScreen';
+import { ScreenState } from '../../src/screens/ScreenState';
+
+function makeNotification(
+  overrides: Partial<NotificationItem> = {},
+): NotificationItem {
+  return {
+    notification_id: 1,
+    event_type: 'TASK_ASSIGNED',
+    title: 'Task assigned',
+    body: 'Set up mics',
+    deep_link: '/tasks/1',
+    created_at: '2026-12-09T10:00:00+00:00',
+    read_at: null,
+    ...overrides,
+  };
+}
+
+describe('U4 role mapping and HomeScreen', () => {
+  it('uses one role mapping for all four roles', () => {
+    expect(Object.keys(ROLE_LABELS).sort()).toEqual([
+      'admin',
+      'ah',
+      'head',
+      'volunteer',
+    ]);
+    expect(getRoleHomeConfig('Volunteer').actions).toEqual([
+      'myTasks',
+      'openTasks',
+      'notifications',
+    ]);
+    expect(getRoleHomeConfig('AH').actions).toEqual([
+      'createdTasks',
+      'createTask',
+      'notifications',
+    ]);
+    expect(getRoleHomeConfig('Head').actions).toEqual(['notifications']);
+    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications']);
+  });
+
+  it('renders Volunteer home actions and unread count on Notifications button', async () => {
+    const onMyTasks = jest.fn();
+    const onOpenTasks = jest.fn();
+    const onNotifications = jest.fn();
+
+    await render(
+      <HomeScreen
+        me={{ id: 7, name: 'Vol One', role: 'Volunteer', vertical_ids: [1] }}
+        onSignOut={jest.fn()}
+        unreadCount={3}
+        onOpenMyTasks={onMyTasks}
+        onOpenOpenTasks={onOpenTasks}
+        onOpenNotifications={onNotifications}
+      />,
+    );
+
+    await fireEvent.press(screen.getByText('My tasks'));
+    await fireEvent.press(screen.getByText('Open tasks'));
+    await fireEvent.press(screen.getByText('Notifications (3)'));
+
+    expect(onMyTasks).toHaveBeenCalledTimes(1);
+    expect(onOpenTasks).toHaveBeenCalledTimes(1);
+    expect(onNotifications).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Created tasks')).toBeNull();
+    expect(screen.queryByText('Create task')).toBeNull();
+  });
+
+  it('renders AH home actions', async () => {
+    const onCreatedTasks = jest.fn();
+    const onCreateTask = jest.fn();
+    const onNotifications = jest.fn();
+
+    await render(
+      <HomeScreen
+        me={{ id: 4, name: 'AH One', role: 'AH', vertical_ids: [1] }}
+        onSignOut={jest.fn()}
+        unreadCount={0}
+        onOpenCreatedTasks={onCreatedTasks}
+        onOpenCreateTask={onCreateTask}
+        onOpenNotifications={onNotifications}
+      />,
+    );
+
+    await fireEvent.press(screen.getByText('Created tasks'));
+    await fireEvent.press(screen.getByText('Create task'));
+    await fireEvent.press(screen.getByText('Notifications'));
+
+    expect(onCreatedTasks).toHaveBeenCalledTimes(1);
+    expect(onCreateTask).toHaveBeenCalledTimes(1);
+    expect(onNotifications).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('My tasks')).toBeNull();
+    expect(screen.queryByText('Open tasks')).toBeNull();
+  });
+
+  it.each(['Head', 'Admin'])(
+    'renders %s home with Notifications, unsupported note, and Sign out',
+    async (role) => {
+      const onNotifications = jest.fn();
+      const onSignOut = jest.fn();
+
+      await render(
+        <HomeScreen
+          me={{ id: 1, name: 'Lead', role, vertical_ids: [1] }}
+          onSignOut={onSignOut}
+          onOpenNotifications={onNotifications}
+        />,
+      );
+
+      expect(screen.getByText(/not in this version/i)).toBeTruthy();
+      await fireEvent.press(screen.getByText('Notifications'));
+      await fireEvent.press(screen.getByText('Sign out'));
+      expect(onNotifications).toHaveBeenCalledTimes(1);
+      expect(onSignOut).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe('U4 shared ScreenState', () => {
+  it('renders loading and empty states', async () => {
+    const { rerender } = await render(<ScreenState status="loading" />);
+    expect(screen.getByText('Loading...')).toBeTruthy();
+
+    await rerender(<ScreenState status="empty" emptyMessage="No items yet." />);
+    expect(screen.getByText('No items yet.')).toBeTruthy();
+  });
+
+  it('shows Retry for offline/network errors and invokes onRetry', async () => {
+    const onRetry = jest.fn();
+    await render(
+      <ScreenState
+        status="error"
+        error={new ApiError('network')}
+        onRetry={onRetry}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        'Could not reach the server. Check your connection and try again.',
+      ),
+    ).toBeTruthy();
+    await fireEvent.press(screen.getByText('Retry'));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('does NOT show Retry for FORBIDDEN or session-expired errors', async () => {
+    const onRetry = jest.fn();
+    const { rerender } = await render(
+      <ScreenState
+        status="error"
+        error={new ApiError('forbidden', 403, 'FORBIDDEN')}
+        onRetry={onRetry}
+      />,
+    );
+
+    expect(
+      screen.getByText('You do not have permission to do that.'),
+    ).toBeTruthy();
+    expect(screen.queryByText('Retry')).toBeNull();
+
+    await rerender(
+      <ScreenState
+        status="error"
+        error={new ApiError('unauthorized', 401, 'UNAUTHENTICATED')}
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.getByText(/session expired/i)).toBeTruthy();
+    expect(screen.queryByText('Retry')).toBeNull();
+  });
+});
+
+describe('U4 NotificationInboxScreen (and APP_SCREENS.md controls)', () => {
+  it('loads notifications, shows unread marker, and handles empty state', async () => {
+    const api: NotificationsApi = {
+      list: jest.fn(async () => ({ notifications: [] })),
+      markRead: jest.fn(),
+    };
+
+    await render(
+      <NotificationInboxScreen
+        api={api}
+        getToken={async () => 'tok'}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('No notifications yet.')).toBeTruthy();
+    });
+    expect(api.list).toHaveBeenCalledWith('tok');
+  });
+
+  it('marks unread notification read on tap, prevents double-tap duplicate request, and reuses key on retry', async () => {
+    let resolveFirst!: (val: { notification_id: number; read: boolean }) => void;
+    let callCount = 0;
+    const keys: string[] = [];
+
+    const api: NotificationsApi = {
+      list: jest.fn(async () => ({
+        notifications: [
+          makeNotification({ notification_id: 42, read_at: null }),
+          makeNotification({
+            notification_id: 43,
+            title: 'Already read',
+            read_at: '2026-12-09T11:00:00+00:00',
+          }),
+        ],
+      })),
+      markRead: jest.fn(async (_tok, _id, key) => {
+        callCount += 1;
+        keys.push(key);
+        if (callCount === 1) {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return { notification_id: 42, read: true };
+      }),
+    };
+
+    await render(
+      <NotificationInboxScreen
+        api={api}
+        getToken={async () => 'tok'}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Task assigned')).toBeTruthy();
+    });
+    expect(screen.getByText('Unread')).toBeTruthy();
+
+    // Double tap while in flight -> only 1 request sent
+    const item = screen.getByTestId('notification-item-42');
+    await fireEvent.press(item);
+    await fireEvent.press(item);
+    expect(api.markRead).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirst({ notification_id: 42, read: true });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Unread')).toBeNull();
+    });
+  });
+
+  it('reuses the exact same idempotency key when retrying a failed mark-read', async () => {
+    let attempt = 0;
+    const keys: string[] = [];
+    const api: NotificationsApi = {
+      list: jest.fn(async () => ({
+        notifications: [makeNotification({ notification_id: 55, read_at: null })],
+      })),
+      markRead: jest.fn(async (_tok, _id, key) => {
+        attempt += 1;
+        keys.push(key);
+        if (attempt === 1) {
+          throw new ApiError('network');
+        }
+        return { notification_id: 55, read: true };
+      }),
+    };
+
+    await render(
+      <NotificationInboxScreen
+        api={api}
+        getToken={async () => 'tok'}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('notification-item-55')).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByTestId('notification-item-55'));
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Could not reach the server. Check your connection and try again.',
+        ),
+      ).toBeTruthy();
+    });
+
+    await fireEvent.press(screen.getByTestId('notification-item-55'));
+    await waitFor(() => {
+      expect(screen.queryByText('Unread')).toBeNull();
+    });
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('supports pull-to-refresh on the notification list', async () => {
+    const api: NotificationsApi = {
+      list: jest
+        .fn()
+        .mockResolvedValueOnce({
+          notifications: [makeNotification({ notification_id: 1, title: 'First' })],
+        })
+        .mockResolvedValueOnce({
+          notifications: [makeNotification({ notification_id: 2, title: 'Refreshed' })],
+        }),
+      markRead: jest.fn(),
+    };
+
+    await render(
+      <NotificationInboxScreen
+        api={api}
+        getToken={async () => 'tok'}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('First')).toBeTruthy();
+    });
+
+    const list = screen.getByTestId('notifications-list');
+    await act(async () => {
+      list.props.refreshControl.props.onRefresh();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Refreshed')).toBeTruthy();
+    });
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+});

@@ -235,8 +235,8 @@ export class ApiClient {
 }
 
 /**
- * A fresh idempotency key for one user action. Reuse the same value when
- * retrying that action; the client never retries a POST on its own.
+ * A fresh idempotency key for one user action: one key per user action, reused on retry.
+ * The client never retries a POST on its own.
  */
 export function newIdempotencyKey(): string {
   const bytes = new Uint8Array(16);

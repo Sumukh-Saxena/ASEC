@@ -55,6 +55,8 @@ export class SessionController {
 
   getState = (): SessionState => this.state;
 
+  getToken = async (): Promise<string | null> => this.store.load();
+
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => {

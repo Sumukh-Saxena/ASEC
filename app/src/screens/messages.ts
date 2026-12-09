@@ -58,6 +58,46 @@ export const NOT_FOUND_MESSAGE =
 export const CONFLICT_MESSAGE =
   'The request conflicts with the current state. Try again.';
 
+export const SESSION_EXPIRED_MESSAGE =
+  'Your session expired. Please sign in again.';
+
+export const LOADING_MESSAGE = 'Loading...';
+
+export const NO_NOTIFICATIONS_MESSAGE = 'No notifications yet.';
+
+export const NO_MY_TASKS_MESSAGE = 'No tasks assigned to you yet.';
+
+export const NO_OPEN_TASKS_MESSAGE = 'No open tasks available right now.';
+
+export const CONFLICT_REFRESHED_MESSAGE =
+  'This task changed on the server. Showing the latest state.';
+
+export const GENERIC_LOAD_ERROR_MESSAGE =
+  'Could not load this screen. Try again.';
+
+export function isRetryableApiError(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.kind !== 'forbidden' && error.kind !== 'unauthorized';
+  }
+  return true;
+}
+
+export function messageForApiError(
+  error: unknown,
+  fallback = GENERIC_LOAD_ERROR_MESSAGE,
+): string {
+  if (error instanceof ApiError) {
+    if (error.kind === 'unauthorized') {
+      return SESSION_EXPIRED_MESSAGE;
+    }
+    const shared = SHARED[error.kind];
+    if (shared) {
+      return shared;
+    }
+  }
+  return fallback;
+}
+
 /**
  * Shown once, before the Android 13+ notification permission prompt. The
  * inbox is the guaranteed channel, so this text promises nothing push-only.
