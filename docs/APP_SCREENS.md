@@ -18,3 +18,7 @@
 | Task detail: Claim | `POST /tasks/{id}/claims` | Volunteer | Refetches task; enables Start | Shows error banner; `CONFLICT` refreshes task; reuses key on retry | Disabled while in flight; 1 request sent |
 | Task detail: Start | `POST /tasks/{id}/status` (`IN_PROGRESS`) | Volunteer | Refetches task; enables Complete | Shows error banner; `CONFLICT` refreshes task; reuses key on retry | Disabled while in flight; 1 request sent |
 | Task detail: Complete | `POST /tasks/{id}/status` (`COMPLETED`) | Volunteer | Refetches task; disables further status actions | Shows error banner; `CONFLICT` refreshes task; reuses key on retry | Disabled while in flight; 1 request sent |
+| Create task: Submit | `POST /tasks` | AH | Validates locally, creates task, navigates to Created task detail | Shows validation or API error; reuses key on retry | Disabled while in flight; 1 request sent |
+| Created tasks: Pull to refresh | `GET /dashboard/ah` | AH | Refreshes `created_tasks` list | Shows error state | Refresh indicator active |
+| Created tasks: Task row | — (navigation) | AH | Opens Created task detail for `taskId` | — | Navigates once |
+| Created task detail: Cancel (Confirm) | `POST /tasks/{id}/cancel` | AH | Prompts reason + confirmation; cancels task and returns | Shows error banner; reuses key on retry | Disabled while in flight; 1 request sent |

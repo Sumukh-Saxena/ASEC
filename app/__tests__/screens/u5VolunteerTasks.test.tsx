@@ -71,6 +71,8 @@ function makeFakeTasksApi(overrides: Partial<TasksApi> = {}): TasksApi {
       task_id: 10,
       work_status: status,
     })),
+    create: jest.fn(),
+    cancel: jest.fn(),
     ...overrides,
   };
 }

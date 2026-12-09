@@ -336,6 +336,29 @@ export function taskStatusPath(taskId: number): string {
   return `/tasks/${taskId}/status`;
 }
 
+export interface CreateTaskRequest {
+  source_vertical_id: number;
+  task_type: 'INTERNAL';
+  assignment_mode: 'EXPLICIT' | 'OPEN';
+  description: string;
+  assignee_person_ids: number[];
+  people_needed?: number;
+}
+
+export interface CreateTaskResponse {
+  approval_state: string;
+  task: TaskItem;
+}
+
+export interface CancelTaskResponse {
+  task_id: number;
+  cancelled: boolean;
+}
+
+export function taskCancelPath(taskId: number): string {
+  return `/tasks/${taskId}/cancel`;
+}
+
 /** Status codes used by the five endpoints in this session. */
 export const STATUS = {
   otpAccepted: 202,
@@ -458,6 +481,18 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/tasks/{task_id}/status',
     operation: 'update_status_tasks__task_id__status_post',
+    sessionBearing: true,
+  },
+  createTask: {
+    method: 'POST',
+    path: '/tasks',
+    operation: 'create_task_tasks_post',
+    sessionBearing: true,
+  },
+  cancelTask: {
+    method: 'POST',
+    path: '/tasks/{task_id}/cancel',
+    operation: 'cancel_task_tasks__task_id__cancel_post',
     sessionBearing: true,
   },
 } as const;

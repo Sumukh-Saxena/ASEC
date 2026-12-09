@@ -1,6 +1,9 @@
 import { ApiClient } from '../api/client';
 import {
+  CancelTaskResponse,
   ClaimTaskResponse,
+  CreateTaskRequest,
+  CreateTaskResponse,
   ENDPOINTS,
   Endpoint,
   MyAssignment,
@@ -10,6 +13,7 @@ import {
   TaskStatusResponse,
   TasksResponse,
   taskAgreementPath,
+  taskCancelPath,
   taskClaimsPath,
   taskPath,
   taskStatusPath,
@@ -100,6 +104,22 @@ function isTaskStatusResponse(value: unknown): value is TaskStatusResponse {
   );
 }
 
+function isCreateTaskResponse(value: unknown): value is CreateTaskResponse {
+  return (
+    isRecord(value) &&
+    isString(value.approval_state) &&
+    isTask(value.task)
+  );
+}
+
+function isCancelTaskResponse(value: unknown): value is CancelTaskResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isBoolean(value.cancelled)
+  );
+}
+
 export interface AllowedTaskActions {
   canAccept: boolean;
   canDeny: boolean;
@@ -160,6 +180,17 @@ export interface TasksApi {
     status: 'IN_PROGRESS' | 'COMPLETED',
     idempotencyKey: string,
   ): Promise<TaskStatusResponse>;
+  create(
+    token: string,
+    body: CreateTaskRequest,
+    idempotencyKey: string,
+  ): Promise<CreateTaskResponse>;
+  cancel(
+    token: string,
+    taskId: number,
+    reason: string,
+    idempotencyKey: string,
+  ): Promise<CancelTaskResponse>;
 }
 
 export class HttpTasksApi implements TasksApi {
@@ -248,6 +279,43 @@ export class HttpTasksApi implements TasksApi {
       body: { status },
     });
     if (!isTaskStatusResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async create(
+    token: string,
+    body: CreateTaskRequest,
+    idempotencyKey: string,
+  ): Promise<CreateTaskResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.createTask, {
+      token,
+      idempotencyKey,
+      body,
+    });
+    if (!isCreateTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async cancel(
+    token: string,
+    taskId: number,
+    reason: string,
+    idempotencyKey: string,
+  ): Promise<CancelTaskResponse> {
+    const endpoint = {
+      ...ENDPOINTS.cancelTask,
+      path: taskCancelPath(taskId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+      body: { reason },
+    });
+    if (!isCancelTaskResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;
