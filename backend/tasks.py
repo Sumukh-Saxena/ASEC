@@ -147,6 +147,14 @@ class TaskEdit:
 
 
 @dataclass(frozen=True)
+class MyAssignment:
+    """Caller's current, non-cancelled assignment on a task."""
+
+    agreement: str
+    work_status: str
+
+
+@dataclass(frozen=True)
 class TaskSummary:
     """One row of the task read model (plan §4.5)."""
 
@@ -165,6 +173,7 @@ class TaskSummary:
     completed_count: int
     proposal_id: int | None
     origin: str
+    my_assignment: MyAssignment | None = None
 
 
 @dataclass(frozen=True)
@@ -299,7 +308,42 @@ _SUMMARY_SELECT = (
 )
 
 
-def _summary(row: sqlite3.Row) -> TaskSummary:
+def _my_assignments_for_caller(
+    connection: sqlite3.Connection, person_id: int
+) -> dict[int, MyAssignment]:
+    rows = connection.execute(
+        "SELECT task_id, agreement, work_status FROM task_assignee"
+        " WHERE person_id = ? AND cancelled = 0",
+        (person_id,),
+    ).fetchall()
+    return {
+        int(row["task_id"]): MyAssignment(
+            agreement=str(row["agreement"]),
+            work_status=str(row["work_status"]),
+        )
+        for row in rows
+    }
+
+
+def _my_assignment_for_caller(
+    connection: sqlite3.Connection, task_id: int, person_id: int
+) -> MyAssignment | None:
+    row = connection.execute(
+        "SELECT agreement, work_status FROM task_assignee"
+        " WHERE task_id = ? AND person_id = ? AND cancelled = 0",
+        (task_id, person_id),
+    ).fetchone()
+    if row is None:
+        return None
+    return MyAssignment(
+        agreement=str(row["agreement"]),
+        work_status=str(row["work_status"]),
+    )
+
+
+def _summary(
+    row: sqlite3.Row, *, my_assignment: MyAssignment | None = None
+) -> TaskSummary:
     return TaskSummary(
         id=int(row["id"]),
         task_type=str(row["task_type"]),
@@ -320,6 +364,7 @@ def _summary(row: sqlite3.Row) -> TaskSummary:
             None if row["proposal_id"] is None else int(row["proposal_id"])
         ),
         origin=str(row["origin"]),
+        my_assignment=my_assignment,
     )
 
 
@@ -361,7 +406,13 @@ def visible_tasks(
         f"{_SUMMARY_SELECT} WHERE {' AND '.join(clauses)} ORDER BY t.id",
         parameters,
     ).fetchall()
-    return tuple(_summary(row) for row in rows)
+    assignments = (
+        _my_assignments_for_caller(connection, viewer_person_id) if rows else {}
+    )
+    return tuple(
+        _summary(row, my_assignment=assignments.get(int(row["id"])))
+        for row in rows
+    )
 
 
 def get_task_summary(
@@ -396,7 +447,12 @@ def get_task_summary(
     ).fetchone()
     if row is None:
         raise TaskNotFoundError(f"task {task_id} not found")
-    return _summary(row)
+    return _summary(
+        row,
+        my_assignment=_my_assignment_for_caller(
+            connection, task_id, viewer_person_id
+        ),
+    )
 
 
 def get_created_task_summary(
@@ -423,7 +479,12 @@ def get_created_task_summary(
     ).fetchone()
     if row is None:
         raise TaskNotFoundError(f"task {task_id} not found")
-    return _summary(row)
+    return _summary(
+        row,
+        my_assignment=_my_assignment_for_caller(
+            connection, task_id, creator_person_id
+        ),
+    )
 
 
 def _live_task_row(

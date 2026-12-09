@@ -83,6 +83,14 @@ def task_payload(task: TaskSummary) -> dict[str, object]:
         "version": task.version,
         "accepted_count": task.accepted_count,
         "completed_count": task.completed_count,
+        "my_assignment": (
+            None
+            if task.my_assignment is None
+            else {
+                "agreement": task.my_assignment.agreement,
+                "work_status": task.my_assignment.work_status,
+            }
+        ),
     }
 
 

@@ -475,7 +475,7 @@ def _render_event(
         return (
             title,
             _assignment_body(_task_description(task), agreement, prefix=prefix),
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type in (EVENT_HEAD_CROSS_VERTICAL_TASK,):
@@ -488,7 +488,7 @@ def _render_event(
                 agreement,
                 prefix="Cross-vertical task assigned to you",
             ),
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_ASSIGNEE_ACCEPTED:
@@ -499,7 +499,7 @@ def _render_event(
         return (
             "Task accepted",
             f"{name} accepted the task: {_task_description(task)}",
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_ASSIGNEE_DENIED:
@@ -510,7 +510,7 @@ def _render_event(
         return (
             "Task denied",
             f"{name} denied the task: {_task_description(task)}",
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_WORK_COMPLETED:
@@ -518,7 +518,7 @@ def _render_event(
         return (
             "Work completed",
             f"Work completed: {_task_description(task)}",
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_TASK_EDITED:
@@ -526,7 +526,7 @@ def _render_event(
         return (
             "Task updated",
             f"Task updated: {_task_description(task)}",
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_TASK_CANCELLED:
@@ -534,7 +534,7 @@ def _render_event(
         return (
             "Task cancelled",
             f"Task cancelled: {_task_description(task)}",
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_OPEN_TASK_AVAILABLE:
@@ -542,7 +542,7 @@ def _render_event(
         return (
             "A place is open",
             f"A place is open on this task: {_task_description(task)}",
-            None,
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_CROSS_VERTICAL_REQUEST:
