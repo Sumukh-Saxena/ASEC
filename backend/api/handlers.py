@@ -35,6 +35,7 @@ from backend import (
     auth,
     dashboards,
     notification_delivery,
+    privacy,
     review,
     system_control,
     visibility,
@@ -96,6 +97,36 @@ class VerifyRequestBody(BaseModel):
 
     roll_number: str = Field(min_length=1, max_length=64)
     code: str = Field(min_length=1, max_length=12)
+
+
+class ConsentRequestBody(BaseModel):
+    """The caller may accept only a version, never choose a person."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    notice_version: str = Field(min_length=1, max_length=128)
+
+
+class PrivacyNoticeResponse(BaseModel):
+    """The exact configured text and version exposed to any caller."""
+
+    version: str
+    text: str
+
+
+class ConsentStatusResponse(BaseModel):
+    """The current required version and the caller's latest acceptance."""
+
+    required_version: str | None
+    accepted_version: str | None
+    accepted_at: str | None
+
+
+class ConsentRecordResponse(BaseModel):
+    """The public acceptance fields returned by a successful POST."""
+
+    accepted_version: str
+    accepted_at: str
 
 
 class AgreementBody(BaseModel):
@@ -606,6 +637,67 @@ def me_manager(
     if manager is None:  # no reporting edge, or the manager is deactivated
         return {"manager": None}
     return {"manager": visible_person_payload(manager, fields)}
+
+
+@router.get("/privacy-notice")
+def get_privacy_notice(request: Request) -> PrivacyNoticeResponse:
+    """Return the configured exact notice text; this endpoint is public."""
+    notice = request.app.state.privacy_notice
+    if notice is None:
+        raise ApiError("NOT_FOUND")
+    return PrivacyNoticeResponse(version=notice.version, text=notice.text)
+
+
+@router.get("/me/consent")
+def me_consent(
+    request: Request,
+    person: PersonDep,
+) -> ConsentStatusResponse:
+    """Read only the authenticated person's latest consent record."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "ME_CONSENT_READ")
+        record = privacy.latest_consent(
+            state.connection, person_id=person.person_id
+        )
+    return ConsentStatusResponse(
+        **privacy.consent_status_payload(request.app.state.privacy_notice, record)
+    )
+
+
+@router.post(
+    "/me/consent",
+    status_code=201,
+    responses={
+        200: {
+            "model": ConsentRecordResponse,
+            "description": "Existing consent record",
+        }
+    },
+)
+def accept_me_consent(
+    body: ConsentRequestBody,
+    request: Request,
+    person: PersonDep,
+    response: Response,
+) -> ConsentRecordResponse:
+    """Append the caller's consent to the current exact notice version."""
+    notice = request.app.state.privacy_notice
+    if notice is None:
+        raise ApiError("NOT_FOUND")
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "ME_CONSENT_ACCEPT")
+        try:
+            record, created = privacy.accept_notice(
+                state.connection,
+                person_id=person.person_id,
+                notice=notice,
+                notice_version=body.notice_version,
+                accepted_at=state.now,
+            )
+        except privacy.StaleNoticeVersionError as error:
+            raise ApiError("CONFLICT") from error
+    response.status_code = 201 if created else 200
+    return ConsentRecordResponse(**privacy.consent_record_payload(record))
 
 
 @router.get("/verticals")

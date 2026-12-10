@@ -10,7 +10,11 @@ import {
 import { TaskItem } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { DashboardApi } from '../dashboard/dashboardApi';
-import { NO_MY_TASKS_MESSAGE, NO_OPEN_TASKS_MESSAGE } from './messages';
+import {
+  FIRST_50_LIMIT_MESSAGE,
+  NO_MY_TASKS_MESSAGE,
+  NO_OPEN_TASKS_MESSAGE,
+} from './messages';
 import { ScreenState } from './ScreenState';
 
 export interface VolunteerTasksScreenProps {
@@ -27,6 +31,7 @@ export function VolunteerTasksScreen({
   onSelectTask,
 }: VolunteerTasksScreenProps) {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -46,6 +51,9 @@ export function VolunteerTasksScreen({
         }
         const res = await api.volunteer(token);
         setTasks(mode === 'myTasks' ? res.tasks : res.open_tasks);
+        setHasMore(
+          mode === 'myTasks' ? res.has_more.tasks : res.has_more.open_tasks,
+        );
       } catch (err) {
         setError(err);
       } finally {
@@ -89,6 +97,11 @@ export function VolunteerTasksScreen({
 
   return (
     <View style={styles.container}>
+      {hasMore ? (
+        <Text testID="list-limit-note" style={styles.limitNote}>
+          {FIRST_50_LIMIT_MESSAGE}
+        </Text>
+      ) : null}
       <FlatList
         testID="volunteer-tasks-list"
         data={tasks}
@@ -125,6 +138,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#ffffff',
+  },
+  limitNote: {
+    color: '#92400e',
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
   },
   row: {
     padding: 16,

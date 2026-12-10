@@ -27,6 +27,7 @@ export function NotificationInboxScreen({
   onUnreadCountChange,
   bannerMessage,
 }: NotificationInboxScreenProps) {
+  const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -55,7 +56,7 @@ export function NotificationInboxScreen({
         if (!token) {
           throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
         }
-        const res = await api.list(token);
+        const res = await api.list(token, filter === 'unread');
         setItems(res.notifications);
         updateUnread(res.notifications);
       } catch (error) {
@@ -65,7 +66,7 @@ export function NotificationInboxScreen({
         setRefreshing(false);
       }
     },
-    [api, getToken, updateUnread],
+    [api, filter, getToken, updateUnread],
   );
 
   useEffect(() => {
@@ -111,30 +112,37 @@ export function NotificationInboxScreen({
     }
   };
 
-  if (loading && items.length === 0) {
-    return <ScreenState status="loading" />;
-  }
-
-  if (loadError && items.length === 0) {
-    return (
-      <ScreenState
-        status="error"
-        error={loadError}
-        onRetry={() => {
-          load(false).catch(() => undefined);
-        }}
-      />
-    );
-  }
-
-  if (items.length === 0) {
-    return <ScreenState status="empty" emptyMessage={NO_NOTIFICATIONS_MESSAGE} />;
-  }
-
   return (
     <View style={styles.container}>
       {bannerMessage ? <Text style={styles.banner}>{bannerMessage}</Text> : null}
       {actionError ? <Text style={styles.actionError}>{actionError}</Text> : null}
+      {loadError && items.length > 0 ? (
+        <Text style={styles.actionError}>{messageForApiError(loadError)}</Text>
+      ) : null}
+      <View accessibilityRole="tablist" style={styles.filters}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: filter === 'all' }}
+          onPress={() => setFilter('all')}
+          style={[styles.filter, filter === 'all' ? styles.filterSelected : null]}
+          testID="notification-filter-all"
+        >
+          <Text style={[styles.filterText, filter === 'all' ? styles.filterTextSelected : null]}>
+            All
+          </Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: filter === 'unread' }}
+          onPress={() => setFilter('unread')}
+          style={[styles.filter, filter === 'unread' ? styles.filterSelected : null]}
+          testID="notification-filter-unread"
+        >
+          <Text style={[styles.filterText, filter === 'unread' ? styles.filterTextSelected : null]}>
+            Unread
+          </Text>
+        </Pressable>
+      </View>
       <FlatList
         testID="notifications-list"
         data={items}
@@ -146,6 +154,19 @@ export function NotificationInboxScreen({
               load(true).catch(() => undefined);
             }}
           />
+        }
+        ListEmptyComponent={
+          loading ? (
+            <ScreenState status="loading" />
+          ) : loadError ? (
+            <ScreenState
+              status="error"
+              error={loadError}
+              onRetry={() => load(false).catch(() => undefined)}
+            />
+          ) : (
+            <ScreenState status="empty" emptyMessage={NO_NOTIFICATIONS_MESSAGE} />
+          )
         }
         renderItem={({ item }) => {
           const unread = item.read_at === null;
@@ -183,6 +204,23 @@ const styles = StyleSheet.create({
     padding: 12,
     fontSize: 13,
   },
+  filters: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5e7eb',
+  },
+  filter: {
+    borderRadius: 16,
+    paddingVertical: 7,
+    paddingHorizontal: 14,
+    backgroundColor: '#f3f4f6',
+  },
+  filterSelected: { backgroundColor: '#1d4ed8' },
+  filterText: { color: '#374151', fontWeight: '600' },
+  filterTextSelected: { color: '#ffffff' },
   actionError: {
     backgroundColor: '#fee2e2',
     color: '#b91c1c',

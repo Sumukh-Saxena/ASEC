@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ApiClient } from './src/api/client';
 import { HttpAuthApi } from './src/auth/authApi';
+import { HttpConsentApi } from './src/privacy/consentApi';
 import {
   SessionController,
   SessionControllerOptions,
@@ -43,12 +44,13 @@ export function createDefaultApp(): DefaultApp {
   const notificationsApi = new HttpNotificationsApi(client);
   const tasksApi = new HttpTasksApi(client);
   const dashboardApi = new HttpDashboardApi(client);
+  const consent = new HttpConsentApi(client);
   const push = new PushController({
     messaging: firebasePushMessaging,
     api: new HttpPushApi(client),
     apiLevel: androidApiLevel,
   });
-  const options: SessionControllerOptions = { api, store, push };
+  const options: SessionControllerOptions = { api, store, push, consent };
   controller = new SessionController(options);
   return { controller, push, notificationsApi, tasksApi, dashboardApi };
 }
@@ -103,7 +105,9 @@ export default function App({
     // Foreground is the deferred retry point for a failed registration.
     const subscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
-        app.push?.onAppForeground().catch(() => undefined);
+        if (app.controller.getState().status === 'signedIn') {
+          app.push?.onAppForeground().catch(() => undefined);
+        }
       }
     });
     return () => subscription.remove();

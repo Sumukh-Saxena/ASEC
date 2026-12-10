@@ -406,8 +406,11 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "AUTH_OTP",
         "AUTH_VERIFY",
         "AUTH_LOGOUT",
+        "PRIVACY_NOTICE",
         "ME",
         "ME_MANAGER",
+        "ME_CONSENT_READ",
+        "ME_CONSENT_ACCEPT",
         "VERTICAL_LIST",
         "NOTIFICATION_LIST",
         "NOTIFICATION_READ",
@@ -423,6 +426,9 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     _public_operation("HEALTH", "any caller; liveness only", SUBJECT_NONE),
     _public_operation("AUTH_OTP", "any caller; sign-in request", SUBJECT_PERSON),
     _public_operation("AUTH_VERIFY", "any caller; code exchange", SUBJECT_PERSON),
+    _public_operation(
+        "PRIVACY_NOTICE", "any caller reads the current privacy notice", SUBJECT_NONE
+    ),
     _role_operation(
         "AUTH_LOGOUT", "any signed-in person revokes their own session",
         SUBJECT_SESSION, ALL_ROLES,
@@ -434,6 +440,14 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     _role_operation(
         "ME_MANAGER",
         "any signed-in person reads their own direct manager (only while active)",
+        SUBJECT_PERSON, ALL_ROLES,
+    ),
+    _role_operation(
+        "ME_CONSENT_READ", "a signed-in person reads their own consent",
+        SUBJECT_PERSON, ALL_ROLES,
+    ),
+    _role_operation(
+        "ME_CONSENT_ACCEPT", "a signed-in person records their own consent",
         SUBJECT_PERSON, ALL_ROLES,
     ),
     _role_operation(
@@ -608,8 +622,11 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/auth/otp"): "AUTH_OTP",
     ("POST", "/auth/verify"): "AUTH_VERIFY",
     ("POST", "/auth/logout"): "AUTH_LOGOUT",
+    ("GET", "/privacy-notice"): "PRIVACY_NOTICE",
     ("GET", "/me"): "ME",
     ("GET", "/me/manager"): "ME_MANAGER",
+    ("GET", "/me/consent"): "ME_CONSENT_READ",
+    ("POST", "/me/consent"): "ME_CONSENT_ACCEPT",
     ("GET", "/verticals"): "VERTICAL_LIST",
     ("POST", "/tasks"): "TASK_CREATE",
     ("GET", "/tasks"): "TASK_LIST",

@@ -30,12 +30,15 @@ from backend.api.errors import (
 )
 from backend.config import (
     Config,
+    ConfigError,
     load_ai_settings,
     load_api_read_settings,
     load_auth_settings,
     load_idempotency_settings,
+    load_production_flag,
 )
 from backend.notification_delivery import OtpSender, OtpSenderNotConfigured
+from backend.privacy import PRIVACY_NOTICE_REVIEW_MARKER, load_privacy_notice
 
 #: The optional extra install command; it is a command, not a secret.
 API_EXTRA_COMMAND = 'python -m pip install -e ".[dev,api]"'
@@ -97,6 +100,14 @@ def create_app(
     app.state.idempotency_settings = idempotency_settings
     app.state.read_settings = read_settings
     app.state.ai_status = ai_status
+    privacy_notice = load_privacy_notice(config)
+    if privacy_notice is not None and load_production_flag(config):
+        if PRIVACY_NOTICE_REVIEW_MARKER in privacy_notice.text:
+            raise ConfigError(
+                f"replace the {PRIVACY_NOTICE_REVIEW_MARKER} marker in PRIVACY_NOTICE_FILE"
+                " before starting production serve-api"
+            )
+    app.state.privacy_notice = privacy_notice
     app.state.otp_sender = (
         _UnconfiguredOtpSender() if otp_sender is None else otp_sender
     )

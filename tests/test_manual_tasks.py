@@ -303,8 +303,8 @@ def test_0027_preserves_every_task_and_child_and_enforces_the_new_checks(
             )
         }
 
-        assert apply_migrations(connection) == [27]
-        assert _versions(connection) == list(range(1, 28))
+        assert apply_migrations(connection) == [27, 28]
+        assert _versions(connection) == list(range(1, 29))
 
         after = {
             table: [

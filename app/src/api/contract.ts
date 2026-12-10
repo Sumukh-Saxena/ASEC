@@ -111,6 +111,27 @@ export interface MeResponse {
   person: Person;
 }
 
+/** `GET /me/manager`; manager is null when no active direct manager exists. */
+export interface ManagerResponse {
+  manager: Person | null;
+}
+
+export interface ConsentStatusResponse {
+  required_version: string | null;
+  accepted_version: string | null;
+  accepted_at: string | null;
+}
+
+export interface PrivacyNoticeResponse {
+  version: string;
+  text: string;
+}
+
+export interface ConsentRecordResponse {
+  accepted_version: string;
+  accepted_at: string;
+}
+
 /**
  * `GET /me` 200 `person` object.
  *
@@ -527,6 +548,30 @@ export const ENDPOINTS = {
     path: '/me',
     operation: 'me_me_get',
     sessionBearing: true,
+  },
+  meManager: {
+    method: 'GET',
+    path: '/me/manager',
+    operation: 'me_manager_me_manager_get',
+    sessionBearing: true,
+  },
+  meConsent: {
+    method: 'GET',
+    path: '/me/consent',
+    operation: 'me_consent_me_consent_get',
+    sessionBearing: true,
+  },
+  acceptConsent: {
+    method: 'POST',
+    path: '/me/consent',
+    operation: 'accept_me_consent_me_consent_post',
+    sessionBearing: true,
+  },
+  privacyNotice: {
+    method: 'GET',
+    path: '/privacy-notice',
+    operation: 'get_privacy_notice_privacy_notice_get',
+    sessionBearing: false,
   },
   verticals: {
     method: 'GET',

@@ -285,7 +285,7 @@ describe('a rejected sign-in code is not a lost session', () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it.each([ENDPOINTS.requestOtp, ENDPOINTS.healthz])(
+  it.each([ENDPOINTS.requestOtp, ENDPOINTS.healthz, ENDPOINTS.privacyNotice])(
     'does not clear the session on a 401 from the public endpoint $path',
     async (endpoint) => {
       const onUnauthorized = jest.fn(async () => {});
@@ -301,7 +301,7 @@ describe('a rejected sign-in code is not a lost session', () => {
     },
   );
 
-  it.each([ENDPOINTS.me, ENDPOINTS.logout])(
+  it.each([ENDPOINTS.me, ENDPOINTS.meConsent, ENDPOINTS.acceptConsent, ENDPOINTS.logout])(
     'clears the session on a 401 from the session endpoint $path',
     async (endpoint) => {
       const onUnauthorized = jest.fn(async () => {});

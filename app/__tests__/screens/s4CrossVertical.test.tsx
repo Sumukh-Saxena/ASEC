@@ -126,6 +126,7 @@ function makeDashboard(overrides: Record<string, unknown> = {}): DashboardApi {
       attention: { pending_review: 0, approvals: 1, active_tasks: 1 },
       has_more: { review_queue: false, tasks: false, people: false, approvals: false, cross_vertical_tasks: false },
     } as DashboardHeadResponse)),
+    manager: jest.fn(async () => ({ manager: null })),
     ...overrides,
   } as unknown as DashboardApi;
 }
@@ -276,8 +277,9 @@ describe('S4 Head overview and home', () => {
       'verticalOverview',
       'approvals',
       'notifications',
+      'settings',
     ]);
-    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications']);
+    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications', 'settings']);
   });
 
   it('loads the Head dashboard tasks, progress, people and cross-vertical work', async () => {

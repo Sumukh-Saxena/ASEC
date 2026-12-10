@@ -3,7 +3,7 @@
 `.agent/HANDOFF.md` is retained as the original historical handoff; use this file for current status.
 
 ## Status
-Current unit: S4 DONE
+Current unit: S7 DONE
 Last updated: 2026-12-10
 
 ## Baseline (first session)
@@ -32,9 +32,9 @@ Last updated: 2026-12-10
 - [x] S2b  App integration: compiled-client create → edit → reassign                    (AUTO) DONE 2026-12-10
 - [x] S3   Backend: GET /verticals (read-only list for pickers)                         (AUTO) DONE 2026-12-10
 - [x] S4   App: cross-vertical create, approvals, Head overview                         (AUTO) DONE 2026-12-10
-- [ ] S5   App: resend code, Settings screen, inbox filter, Load more                   (AUTO)
-- [ ] S6   Backend: consent record and privacy notice endpoints (new migration)         (REVIEW)
-- [ ] S7   App: consent screen gate                                                     (AUTO)
+- [x] S5   App: resend code, Settings screen, inbox filter, first-50 notices            (AUTO) DONE 2026-12-10
+- [x] S6   Backend: consent record and privacy notice endpoints (new migration)         (REVIEW; DONE 2026-12-10)
+- [x] S7   App: consent screen gate                                                     (AUTO; DONE 2026-12-10)
 - [ ] S8   Backend: client-address handling, per-address rate limit, security headers   (REVIEW)
 - [ ] S9   Backend: /readyz and worker/deliver heartbeats                               (AUTO)
 - [ ] S10  Backend: backup, restore, migrate-with-backup commands                       (REVIEW)
@@ -55,7 +55,61 @@ Files for U7:
 Next unit: U8 (Owner: real-phone test checklist and fix pass)
 
 ## Sprint 2 current unit state
-S1 DONE (2026-12-10). S2 DONE (2026-12-10). S2b DONE (2026-12-10). S3 DONE (2026-12-10). S4 DONE (2026-12-10).
+S1 DONE (2026-12-10). S2 DONE (2026-12-10). S2b DONE (2026-12-10). S3 DONE (2026-12-10). S4 DONE (2026-12-10). S5 DONE (2026-12-10). S6 DONE (2026-12-10).
+
+S5 completion evidence:
+- Files: `app/src/screens/SignInFlow.tsx`, new `SettingsScreen.tsx` and `usePushState.ts`, inbox/list screens, API contract/client, RootNavigator, role mapping, tests, integration fixture/script, `docs/APP_SCREENS.md`, `docs/KNOWN_GAPS.md`, and `docs/APP_PROGRESS.md`.
+- `GET /me/manager` accepted through the compiled client; observed shape matched fixture. Settings works for Volunteer, AH, Head and Admin; manager null/error/retry are handled. App version reads `app/package.json`; push status and `Linking.openSettings()` are shown; sign-out is available.
+- Resend uses `POST /auth/otp`, shows a 30-second cooldown and neutral guidance for success and `RATE_LIMITED`; test covers enabling again after cooldown and changing roll number.
+- Inbox All/Unread uses `unread_only`; read row remains visible in Unread until refresh. My tasks, Open tasks and Created tasks show the first-50 note only when their `has_more` flag is true. No Load more or paging was added.
+- `docs/KNOWN_GAPS.md` records the 50-row cap and need for future backend paging/progress route for beyond-50 Created task progress.
+- Gates: `npm.cmd run typecheck` clean; `npm.cmd run lint` clean; `npm.cmd test -- --runInBand` 24 suites / 222 tests passed; targeted restored S5 tests 2 suites / 16 tests passed; `npm.cmd run test:integration` GREEN, all observed shapes matched.
+- Mutations: removed the cooldown disabled condition; `s5SignInAndSettings.test.tsx` failed as expected (expected disabled=true, got false), restored and targeted S5 tests green. Inverted the filter query; both All/Unread assertions failed as expected, restored and targeted S5 tests green.
+- S5 changes remain unstaged; no files staged or committed.
+- 2026-12-10: Updated `docs/APP_PROGRESS.md` with S5 completion and exact gate summary.
+- 2026-12-10: Added S5 controls to `docs/APP_SCREENS.md`; updated role-home and inbox legacy tests for Settings navigation and the visible Unread filter while preserving row/badge assertions.
+- 2026-12-10: Final repository check `git diff --check` clean after removing HomeScreen's trailing blank line; working tree remains unstaged.
+
+## S6 approved decisions and progress
+- Approved scope: general consent record `{person, notice_version, accepted_at, hash of exact served text}`; no IP address or device data. Newer version requires fresh consent; append-only and unique by `(person_id, notice_version)`; no withdrawal in S6.
+- `GET /privacy-notice` is public and returns `{version, text}`. `GET /me/consent` is self-only and returns `{required_version, accepted_version, accepted_at}`. `POST /me/consent {notice_version}` is self-only, idempotent for the same version, and conflicts on a stale version.
+- If either `PRIVACY_NOTICE_VERSION` or `PRIVACY_NOTICE_FILE` is missing, consent is unconfigured: public GET and POST return `NOT_FOUND`; consent GET returns all-null versions/timestamp. No route is gated by consent.
+- Production `serve-api` must refuse the configured placeholder marker. The shipped notice placeholder begins `LEGAL REVIEW REQUIRED`.
+- S6 tests first: added `tests/test_api_consent.py`, `tests/test_migrations_consent.py`, and CLI placeholder-startup tests. Targeted test-first RED observed: missing routes/table and no production placeholder refusal.
+- Added `backend/db/migrations/0028_consent_records.sql`, `backend/privacy.py`, API route/matrix and startup wiring, placeholder notice, and S6 known-gap entries.
+- Added tests for schema integrity, config absent/partial behavior, exact served-text hashing, version rollover, stale-version conflicts, self-only routes, idempotent retries, and production placeholder refusal; updated existing schema-version assertions for migration 0028.
+- Production placeholder validation is in the API app factory so the checked file is loaded once and the same text is hashed/served.
+- Targeted pass: consent API + migration tests, production placeholder acceptance/refusal tests, route coverage and authorization-matrix tests all passed.
+- OpenAPI export generated at `docs/api/openapi.json`; `python -m backend openapi --check` reported up to date. Response schemas document the public notice, consent status, and repeat acceptance payload.
+- Mutations caught: changing the insert to record `person_id + 1` failed the exact owner/hash row assertion; bypassing current-version comparison made the stale request return 201 instead of 409. Both mutations were restored.
+- Restored targeted gates: Ruff clean, mypy clean (50 source files), and targeted consent/migration/CLI/route/OpenAPI test modules passed.
+- First full `pytest` run: 2268 passed, 1 failed, 11 errors; all 11 setup errors shared one stale migration list in `test_migrations_task_schema.py`, and the single failure was its fixture plus `test_api_routes.py`'s exact path list. Updated migration 0028 and the two new route paths; both affected test modules pass targeted.
+- S6 changes touch no `app/` paths. The requested literal `git diff --stat -- app` will still show the pre-existing S5 unstaged app changes; they were present at S6 start and are intentionally left unstaged per the user's instructions.
+- Final S6 gate: `.venv\Scripts\python.exe -m pytest` passed (2280 tests); `.venv\Scripts\python.exe -m ruff check .`, `.venv\Scripts\python.exe -m mypy` (50 source files), `.venv\Scripts\python.exe -m backend openapi --check`, and `git diff --check` passed. OpenAPI was exported to `docs/api/openapi.json`.
+- S6 implementation: new forward-only migration 0028 and `backend/privacy.py`; public exact-text notice endpoint, self-only consent read/write, per-person/version append-only storage and exact UTF-8 SHA-256; startup refuses production when the configured notice contains the placeholder marker. Missing/partial notice config remains unconfigured and does not gate any route.
+- S6 mutation evidence: assigning consent to another person's ID failed the row owner assertion; accepting a stale version failed with 201 rather than expected 409. Both mutations were restored and targeted tests passed after restoration.
+- S6 known gaps recorded: general consent does not itself satisfy FR-REV-08, reviewer must decide notice content, no withdrawal, no enforcement before AI processing, and DR-07 deletion must include `consent_record`.
+- No files staged or committed.
+
+## S7 app consent gate (AUTO; approved 2026-12-10)
+- Added validated clients for `GET /me/consent`, `GET /privacy-notice`, and `POST /me/consent`.
+- Fresh sign-in and session restoration check backend consent before exposing authenticated screens. Missing configuration or current acceptance allows entry; otherwise the exact backend notice is shown. Consent API failures keep the user outside the app and offer Retry / Sign out.
+- Push registration, foreground retry and push-intent navigation wait until consent resolves. No client-side consent flag or copied notice text was added.
+- Tests: `s7Consent.test.ts`, `s7ConsentGate.test.ts`, `s7PrivacyConsentScreen.test.tsx`; targeted RED observed before implementation. Focused S7 / session / API checks passed (5 suites / 46 tests), `npm.cmd run typecheck`, `npm.cmd run lint`, and full Jest (27 suites / 235 tests) passed. No files staged or committed.
+- S6's server-side enforcement gap remains: before enabling AI processing, the backend must enforce consent. The general consent record also does not itself satisfy FR-REV-08, and the notice remains marked for legal review.
+- Next unit: S8 (backend client-address handling, per-address rate limit, security headers; REVIEW).
+
+## S5 mini-plan (AUTO; approved 2026-12-10)
+- Requirements: FR-ROS-03 (OTP sign-in), FR-NOT-07 (in-app notifications), FR-UI-02–04 (role dashboards and notifications). SRS has no Settings-specific requirement; approved scope is read-only name, role, verticals, manager, push status, system settings link, app version, and sign-out. No privacy row (S7).
+- Tests first: resend cooldown/neutral response/different-roll navigation; Settings manager null/error, profile/push/system-settings/version/sign-out; inbox All/Unread, refresh, unread count and stable row after marking read; first-50 notices for My tasks, Open tasks and Created tasks.
+- Resend: 30-second visible cooldown; reuse `POST /auth/otp`; never reveal whether a roll number exists; show “Use a different roll number”. Owner chose identical neutral wait guidance after successful and `RATE_LIMITED` resend outcomes, keeping the UI from exposing the backend's per-roll rate-limit distinction.
+- Settings: new screen for all roles, manager via existing `GET /me/manager` (null/error must not break screen), push status and `Linking.openSettings()`, app version from `app/package.json`, and sign-out.
+- Inbox filter: All/Unread through existing `unread_only`; a row marked read in Unread stays visible until next refresh.
+- No Load more or backend paging in S5. Add the exact “Showing the first 50. More are not shown in this version.” note when `has_more` is true on My tasks, Open tasks and Created tasks. Add `docs/KNOWN_GAPS.md` entry that these lists cap at 50 and Created tasks beyond 50 lack per-volunteer progress without a future paging/progress endpoint.
+- Two requested mutation checks: allow resend during cooldown (test must catch it), and one filter mutation (select a reasonable regression).
+- Proposed files: `app/src/screens/SignInFlow.tsx`, new `app/src/screens/SettingsScreen.tsx`, `app/src/screens/NotificationInboxScreen.tsx`, `app/src/screens/VolunteerTasksScreen.tsx`, `app/src/screens/AhCreatedTasksScreen.tsx`, `app/src/navigation/RootNavigator.tsx`, `app/src/roles/roleConfig.ts`, auth/dashboard API contracts and clients as needed, tests under `app/__tests__/screens/`, `docs/APP_SCREENS.md`, new `docs/KNOWN_GAPS.md` entry, `docs/APP_PROGRESS.md`, this handoff. No backend changes or dependencies.
+- Tests first, then implementation. Two mutation checks: allow resend during cooldown (must fail the cooldown test), and invert the Unread filter query (must fail the filter test).
+- Gate: app typecheck, lint, targeted and full Jest, integration. No backend changes or dependencies.
 
 S4 mini-plan (AUTO; app only):
 - Requirements: FR-XV-01–06, FR-UI-03–05, FR-TSK-09; use existing backend routes and preserve server authority.
@@ -221,3 +275,9 @@ S2 permission rule (plausible UI, server authoritative): Admin, the creator, or 
 - Facts learned: the approval decision's `notified` field is a numeric count; the compiled app contract/validator now matches the backend. Admin can read the AH dashboard, but the `volunteers` query is scoped to `reports_to = Admin`, so the seeded Admin sees no volunteers (its direct reports are Heads).
 - S4 DONE (2026-12-10). Next unit: S5. No files staged or committed.
 - Changed `docs/APP_PROGRESS.md`: recorded S4 completion and gate results.
+- S5 tests first: created `app/__tests__/screens/s5SignInAndSettings.test.tsx`, `app/__tests__/screens/s5InboxAndListLimits.test.tsx`, and `app/__tests__/api/s5Manager.test.ts` before implementation; tests cover resend privacy/cooldown, Settings, inbox filtering and list-cap notices.
+- S5 test-first RED: targeted S5 Jest failed as expected (missing SettingsScreen, manager endpoint/method, inbox filter calls, and first-50 notices).
+- S5 implemented manager API/settings foundation, shared push-state hook, resend privacy guidance, inbox All/Unread filter, list-limit notice and KNOWN_GAPS entry.
+- S5: added validated `GET /me/manager` to the app API and compiled-client integration shape; routed Settings for all roles and added a shared push-state hook.
+- S5 targeted pass update: inbox filter/list-cap and manager API tests now pass; adjusted resend timer assertions to advance each one-second tick under Jest fake timers.
+- S5 targeted tests: resend/Settings, inbox filter/list limits, and manager API now pass, including all-role Settings navigation; integration fixture pending observed `/me/manager` shape.

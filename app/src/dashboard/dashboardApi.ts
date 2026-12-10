@@ -12,6 +12,7 @@ import {
   DashboardHeadResponse,
   ENDPOINTS,
   Endpoint,
+  ManagerResponse,
   TaskProgress,
   VerticalListResponse,
   VolunteerDashboardResponse,
@@ -79,6 +80,13 @@ function isVerticalListResponse(value: unknown): value is VerticalListResponse {
     value.verticals.every(
       (item) => isRecord(item) && isNumber(item.id) && isString(item.name),
     )
+  );
+}
+
+function isManagerResponse(value: unknown): value is ManagerResponse {
+  return (
+    isRecord(value) &&
+    (value.manager === null || isPerson(value.manager))
   );
 }
 
@@ -215,6 +223,7 @@ export interface DashboardApi {
     idempotencyKey: string,
   ): Promise<ApprovalDecisionResponse>;
   head(token: string): Promise<DashboardHeadResponse>;
+  manager(token: string): Promise<ManagerResponse>;
 }
 
 export class HttpDashboardApi implements DashboardApi {
@@ -295,6 +304,16 @@ export class HttpDashboardApi implements DashboardApi {
       token,
     });
     if (!isDashboardHeadResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async manager(token: string): Promise<ManagerResponse> {
+    const response = await this.client.get<unknown>(ENDPOINTS.meManager, {
+      token,
+    });
+    if (!isManagerResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

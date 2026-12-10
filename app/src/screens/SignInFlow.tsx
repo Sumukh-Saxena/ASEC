@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -10,9 +10,11 @@ import {
 import {
   EMPTY_ROLL_MESSAGE,
   NEUTRAL_CODE_MESSAGE,
+  RESEND_NEUTRAL_GUIDANCE,
   messageForRequestFailure,
   messageForVerifyFailure,
 } from './messages';
+import { ApiError } from '../api/errors';
 
 export { NEUTRAL_CODE_MESSAGE } from './messages';
 
@@ -94,12 +96,32 @@ function RollNumberStep({ requestCode, onSent }: RollNumberStepProps) {
 interface CodeStepProps {
   rollNumber: string;
   verifyCode: SignInFlowProps['verifyCode'];
+  requestCode: SignInFlowProps['requestCode'];
+  onDifferentRollNumber: () => void;
 }
 
-function CodeStep({ rollNumber, verifyCode }: CodeStepProps) {
+function CodeStep({
+  rollNumber,
+  verifyCode,
+  requestCode,
+  onDifferentRollNumber,
+}: CodeStepProps) {
   const [code, setCode] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [resendSeconds, setResendSeconds] = useState(30);
+
+  useEffect(() => {
+    if (resendSeconds <= 0) {
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => setResendSeconds((seconds) => Math.max(0, seconds - 1)),
+      1_000,
+    );
+    return () => clearTimeout(timer);
+  }, [resendSeconds]);
 
   const canSubmit = code.length === 6 && !busy;
 
@@ -118,6 +140,29 @@ function CodeStep({ rollNumber, verifyCode }: CodeStepProps) {
       await verifyCode(rollNumber, code);
     } catch (error) {
       setMessage(messageForVerifyFailure(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    if (busy || resendSeconds > 0) {
+      return;
+    }
+    setBusy(true);
+    setResendSeconds(30);
+    setResendMessage(null);
+    try {
+      await requestCode(rollNumber);
+      setResendMessage(RESEND_NEUTRAL_GUIDANCE);
+    } catch (error) {
+      // RATE_LIMITED is specific to an active roster entry in the current API.
+      // Render the same neutral guidance as success to preserve FR-ROS-03.
+      setResendMessage(
+        error instanceof ApiError && error.kind === 'rate_limited'
+          ? RESEND_NEUTRAL_GUIDANCE
+          : messageForRequestFailure(error),
+      );
     } finally {
       setBusy(false);
     }
@@ -162,6 +207,40 @@ function CodeStep({ rollNumber, verifyCode }: CodeStepProps) {
           <Text style={styles.buttonText}>Verify code</Text>
         )}
       </Pressable>
+
+      {resendMessage ? (
+        <Text accessibilityRole="alert" style={styles.meta}>
+          {resendMessage}
+        </Text>
+      ) : null}
+      {resendSeconds > 0 ? (
+        <Text testID="resend-cooldown" style={styles.meta}>
+          Resend available in {resendSeconds} seconds
+        </Text>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ disabled: busy || resendSeconds > 0 }}
+        disabled={busy || resendSeconds > 0}
+        onPress={() => resend().catch(() => undefined)}
+        testID="resend-code"
+        style={[
+          styles.linkButton,
+          busy || resendSeconds > 0 ? styles.buttonDisabled : null,
+        ]}
+      >
+        <Text style={styles.linkText}>
+          {resendSeconds > 0 ? `Resend code (${resendSeconds}s)` : 'Resend code'}
+        </Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={onDifferentRollNumber}
+        style={styles.linkButton}
+      >
+        <Text style={styles.linkText}>Use a different roll number</Text>
+      </Pressable>
     </View>
   );
 }
@@ -182,7 +261,14 @@ export function SignInFlow({ requestCode, verifyCode }: SignInFlowProps) {
     );
   }
 
-  return <CodeStep rollNumber={rollNumber} verifyCode={verifyCode} />;
+  return (
+    <CodeStep
+      rollNumber={rollNumber}
+      requestCode={requestCode}
+      verifyCode={verifyCode}
+      onDifferentRollNumber={() => setRollNumber(null)}
+    />
+  );
 }
 
 const styles = StyleSheet.create({
@@ -237,4 +323,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  linkButton: { alignSelf: 'center', padding: 10, marginTop: 4 },
+  linkText: { color: '#1d4ed8', fontSize: 14, fontWeight: '600' },
 });

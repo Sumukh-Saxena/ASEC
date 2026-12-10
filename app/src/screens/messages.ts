@@ -31,6 +31,9 @@ import { ApiError, ApiErrorKind } from '../api/errors';
 export const NEUTRAL_CODE_MESSAGE =
   'If this roll number is registered, a code was sent on Discord.';
 
+export const RESEND_NEUTRAL_GUIDANCE =
+  'If a code was sent, check Discord. Wait for the timer before requesting another.';
+
 export const NETWORK_MESSAGE =
   'Could not reach the server. Check your connection and try again.';
 
@@ -64,6 +67,9 @@ export const SESSION_EXPIRED_MESSAGE =
 export const LOADING_MESSAGE = 'Loading...';
 
 export const NO_NOTIFICATIONS_MESSAGE = 'No notifications yet.';
+
+export const FIRST_50_LIMIT_MESSAGE =
+  'Showing the first 50. More are not shown in this version.';
 
 export const NO_MY_TASKS_MESSAGE = 'No tasks assigned to you yet.';
 

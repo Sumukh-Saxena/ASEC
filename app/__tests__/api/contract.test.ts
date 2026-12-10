@@ -70,6 +70,9 @@ describe('contract endpoints', () => {
       path: '/me',
       operation: 'me_me_get',
     });
+    expect(ENDPOINTS.meConsent).toMatchObject({ method: 'GET', path: '/me/consent', operation: 'me_consent_me_consent_get' });
+    expect(ENDPOINTS.acceptConsent).toMatchObject({ method: 'POST', path: '/me/consent', operation: 'accept_me_consent_me_consent_post' });
+    expect(ENDPOINTS.privacyNotice).toMatchObject({ method: 'GET', path: '/privacy-notice', operation: 'get_privacy_notice_privacy_notice_get' });
     expect(ENDPOINTS.healthz).toMatchObject({
       method: 'GET',
       path: '/healthz',
@@ -83,6 +86,9 @@ describe('contract endpoints', () => {
     expect(ENDPOINTS.healthz.sessionBearing).toBe(false);
     expect(ENDPOINTS.me.sessionBearing).toBe(true);
     expect(ENDPOINTS.logout.sessionBearing).toBe(true);
+    expect(ENDPOINTS.meConsent.sessionBearing).toBe(true);
+    expect(ENDPOINTS.acceptConsent.sessionBearing).toBe(true);
+    expect(ENDPOINTS.privacyNotice.sessionBearing).toBe(false);
   });
 });
 

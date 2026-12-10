@@ -579,6 +579,13 @@ async function main() {
     } else {
       checkShape('GET /verticals', verticals.value, fixture.responses['GET /verticals'].body);
     }
+    const manager = await attempt(() => dashboardApi.manager(token));
+    if (!manager.ok) {
+      fail(`compiled-client GET /me/manager failed: ${JSON.stringify(describeError(manager.error))}`);
+    } else {
+      log(`compiled-client GET /me/manager -> accepted, manager_present=${manager.value.manager !== null}`);
+      checkShape('GET /me/manager', manager.value, fixture.responses['GET /me/manager'].body);
+    }
 
     const emptyNotifs = await attempt(() => notificationsApi.list(token));
     if (!emptyNotifs.ok) {

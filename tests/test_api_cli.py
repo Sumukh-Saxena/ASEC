@@ -215,6 +215,57 @@ def test_without_a_bot_token_sign_in_still_answers_and_records_the_gap(
     assert reasons == ["SENDER_UNCONFIGURED"]
 
 
+def test_production_serve_api_refuses_the_legal_review_notice_placeholder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database = _database(tmp_path)
+    notice_file = tmp_path / "placeholder-notice.txt"
+    notice_file.write_text(
+        "LEGAL REVIEW REQUIRED\nPlaceholder only.\n", encoding="utf-8"
+    )
+    recorder = _Recorder()
+    code, _out, err = _run(
+        capsys,
+        ["serve-api"],
+        _config(
+            database,
+            ASEC_PRODUCTION="true",
+            PRIVACY_NOTICE_VERSION="notice-v1",
+            PRIVACY_NOTICE_FILE=str(notice_file),
+        ),
+        recorder,
+    )
+
+    assert code == 2
+    assert recorder.calls == []
+    assert "LEGAL REVIEW REQUIRED" in err
+    assert "PRIVACY_NOTICE_FILE" in err
+
+
+def test_production_serve_api_accepts_a_notice_without_the_placeholder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database = _database(tmp_path)
+    notice_file = tmp_path / "reviewed-notice.txt"
+    notice_file.write_text("Reviewed notice text.\n", encoding="utf-8")
+    recorder = _Recorder()
+    code, _out, err = _run(
+        capsys,
+        ["serve-api"],
+        _config(
+            database,
+            ASEC_PRODUCTION="true",
+            PRIVACY_NOTICE_VERSION="notice-v1",
+            PRIVACY_NOTICE_FILE=str(notice_file),
+        ),
+        recorder,
+    )
+
+    assert code == 0
+    assert len(recorder.calls) == 1
+    assert "LEGAL REVIEW REQUIRED" not in err
+
+
 def test_dev_otp_serves_a_fake_roster_and_prints_the_code(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -1,6 +1,10 @@
 import { MeResponse, Person, SessionResponse } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { SessionStore } from '../session/sessionStore';
+import { ConsentApi } from '../privacy/consentApi';
+import { PrivacyNoticeResponse } from '../api/contract';
+
+export type { ConsentApi } from '../privacy/consentApi';
 
 export interface SessionApi {
   requestOtp(rollNumber: string): Promise<void>;
@@ -24,13 +28,18 @@ export type SessionState =
   | { status: 'loading' }
   | { status: 'signedOut' }
   | { status: 'signedIn'; me: Person }
-  | { status: 'restoreError' };
+  | { status: 'restoreError' }
+  | { status: 'consentRequired'; me: Person; notice: PrivacyNoticeResponse }
+  | { status: 'consentError' };
+
+type SessionEntry = 'restore' | 'signIn';
 
 export interface SessionControllerOptions {
   api: SessionApi;
   store: SessionStore;
-  /** Push registration runs only after a successful sign-in or restore. */
+  /** Push registration runs only after consent is resolved for sign-in or restore. */
   push?: PushSession;
+  consent?: ConsentApi;
 }
 
 /**
@@ -43,14 +52,17 @@ export class SessionController {
   private readonly api: SessionApi;
   private readonly store: SessionStore;
   private readonly push?: PushSession;
+  private readonly consent?: ConsentApi;
   private state: SessionState = { status: 'loading' };
   private readonly listeners = new Set<() => void>();
   private restoring = false;
+  private pendingConsent: { token: string; me: Person; entry: SessionEntry } | null = null;
 
   constructor(options: SessionControllerOptions) {
     this.api = options.api;
     this.store = options.store;
     this.push = options.push;
+    this.consent = options.consent;
   }
 
   getState = (): SessionState => this.state;
@@ -78,15 +90,16 @@ export class SessionController {
 
       try {
         const me = await this.api.me(token);
-        this.setState({ status: 'signedIn', me: me.person });
-        await this.runPush(() => this.push?.startAfterRestore(token));
+        await this.resolveConsent(token, me.person, 'restore');
       } catch (error) {
         if (error instanceof ApiError && error.kind === 'unauthorized') {
           await this.clearQuietly();
           this.setState({ status: 'signedOut' });
           return;
         }
-        this.setState({ status: 'restoreError' });
+        if (this.state.status !== 'consentError') {
+          this.setState({ status: 'restoreError' });
+        }
       }
     } finally {
       this.restoring = false;
@@ -113,14 +126,15 @@ export class SessionController {
 
     try {
       const me = await this.api.me(session.token);
-      this.setState({ status: 'signedIn', me: me.person });
-      await this.runPush(() => this.push?.startAfterSignIn(session.token));
+      await this.resolveConsent(session.token, me.person, 'signIn');
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'unauthorized') {
         await this.clearQuietly();
         this.setState({ status: 'signedOut' });
       } else {
-        this.setState({ status: 'restoreError' });
+        if (this.state.status !== 'consentError') {
+          this.setState({ status: 'restoreError' });
+        }
       }
       throw error;
     }
@@ -145,7 +159,38 @@ export class SessionController {
     }
 
     await this.clearQuietly();
+    this.pendingConsent = null;
     this.setState({ status: 'signedOut' });
+  };
+
+  retryConsent = async (): Promise<void> => {
+    const pending = this.pendingConsent;
+    if (!pending) {
+      await this.signOut();
+      return;
+    }
+    await this.resolveConsent(pending.token, pending.me, pending.entry);
+  };
+
+  acceptConsent = async (): Promise<void> => {
+    const state = this.state;
+    const pending = this.pendingConsent;
+    if (state.status !== 'consentRequired' || !pending || !this.consent) {
+      return;
+    }
+    try {
+      const accepted = await this.consent.accept(pending.token, state.notice.version);
+      if (accepted.accepted_version !== state.notice.version) {
+        throw new Error('consent_version_mismatch');
+      }
+      this.pendingConsent = null;
+      this.setState({ status: 'signedIn', me: pending.me });
+      await this.startPush(pending.token, pending.entry);
+    } catch {
+      if (this.state.status !== 'signedOut') {
+        this.setState({ status: 'consentError' });
+      }
+    }
   };
 
   /** The client's single central 401 hook. */
@@ -159,7 +204,47 @@ export class SessionController {
     this.listeners.forEach((listener) => listener());
   }
 
+  private async resolveConsent(
+    token: string,
+    me: Person,
+    entry: SessionEntry,
+  ): Promise<void> {
+    if (!this.consent) {
+      this.setState({ status: 'signedIn', me });
+      await this.startPush(token, entry);
+      return;
+    }
+    this.pendingConsent = { token, me, entry };
+    try {
+      const status = await this.consent.status(token);
+      if (status.required_version === null || status.accepted_version === status.required_version) {
+        this.pendingConsent = null;
+        this.setState({ status: 'signedIn', me });
+        await this.startPush(token, entry);
+        return;
+      }
+      const notice = await this.consent.notice();
+      if (notice.version !== status.required_version) {
+        throw new Error('consent_notice_version_mismatch');
+      }
+      this.setState({ status: 'consentRequired', me, notice });
+    } catch {
+      if (this.state.status !== 'signedOut') {
+        this.setState({ status: 'consentError' });
+      }
+    }
+  }
+
+  private async startPush(token: string, entry: SessionEntry): Promise<void> {
+    await this.runPush(() =>
+      entry === 'restore'
+        ? this.push?.startAfterRestore(token)
+        : this.push?.startAfterSignIn(token),
+    );
+  }
+
   private async clearQuietly(): Promise<void> {
+    this.pendingConsent = null;
     try {
       await this.store.clear();
     } catch {

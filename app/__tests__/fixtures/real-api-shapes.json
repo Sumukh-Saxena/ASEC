@@ -3,6 +3,18 @@
   "recordedAt": "2026-12-07",
   "backendCommand": "python -m backend seed-fake --db <temp>/seed.db; ASEC_DB_PATH=<temp>/seed.db python -m backend serve-api --dev-otp",
   "responses": {
+    "GET /me/manager": {
+      "status": 200,
+      "body": {
+        "manager": {
+          "id": 4,
+          "name": "Synthetic Name",
+          "role": "AH",
+          "vertical_ids": [1],
+          "phone": "+15550100000"
+        }
+      }
+    },
     "GET /verticals": {
       "status": 200,
       "body": { "verticals": [{ "id": 1, "name": "Synthetic vertical" }] }

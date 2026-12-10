@@ -15,6 +15,7 @@ export type HomeActionKey =
   | 'createTask'
   | 'verticalOverview'
   | 'approvals'
+  | 'settings'
   | 'notifications';
 
 export interface RoleHomeConfig {
@@ -25,7 +26,7 @@ export interface RoleHomeConfig {
 }
 
 const UNSUPPORTED_ROLE_NOTE =
-  'Screens for this role are not in this version.';
+  'Additional screens for this role are not in this version.';
 
 export function normalizeRole(role: string): RoleKey | null {
   const key = role.trim().toLowerCase();
@@ -46,7 +47,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.volunteer,
-      actions: ['myTasks', 'openTasks', 'notifications'],
+      actions: ['myTasks', 'openTasks', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -54,7 +55,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.ah,
-      actions: ['createdTasks', 'createTask', 'approvals', 'notifications'],
+      actions: ['createdTasks', 'createTask', 'approvals', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -62,7 +63,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.head,
-      actions: ['verticalOverview', 'approvals', 'notifications'],
+      actions: ['verticalOverview', 'approvals', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -70,7 +71,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.admin,
-      actions: ['notifications'],
+      actions: ['notifications', 'settings'],
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };
   }

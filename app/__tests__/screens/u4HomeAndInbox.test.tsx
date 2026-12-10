@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { ApiError } from '../../src/api/errors';
 import { NotificationItem } from '../../src/api/contract';
 import { NotificationsApi } from '../../src/notifications/notificationsApi';
@@ -35,19 +35,22 @@ describe('U4 role mapping and HomeScreen', () => {
       'myTasks',
       'openTasks',
       'notifications',
+      'settings',
     ]);
     expect(getRoleHomeConfig('AH').actions).toEqual([
       'createdTasks',
       'createTask',
       'approvals',
       'notifications',
+      'settings',
     ]);
     expect(getRoleHomeConfig('Head').actions).toEqual([
       'verticalOverview',
       'approvals',
       'notifications',
+      'settings',
     ]);
-    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications']);
+    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications', 'settings']);
   });
 
   it('renders Volunteer home actions and unread count on Notifications button', async () => {
@@ -223,7 +226,7 @@ describe('U4 NotificationInboxScreen (and APP_SCREENS.md controls)', () => {
     await waitFor(() => {
       expect(screen.getByText('No notifications yet.')).toBeTruthy();
     });
-    expect(api.list).toHaveBeenCalledWith('tok');
+    expect(api.list).toHaveBeenCalledWith('tok', false);
   });
 
   it('marks unread notification read on tap, prevents double-tap duplicate request, and reuses key on retry', async () => {
@@ -264,10 +267,10 @@ describe('U4 NotificationInboxScreen (and APP_SCREENS.md controls)', () => {
     await waitFor(() => {
       expect(screen.getByText('Task assigned')).toBeTruthy();
     });
-    expect(screen.getByText('Unread')).toBeTruthy();
+    const item = screen.getByTestId('notification-item-42');
+    expect(within(item).getByText('Unread')).toBeTruthy();
 
     // Double tap while in flight -> only 1 request sent
-    const item = screen.getByTestId('notification-item-42');
     await fireEvent.press(item);
     await fireEvent.press(item);
     expect(api.markRead).toHaveBeenCalledTimes(1);
@@ -277,7 +280,8 @@ describe('U4 NotificationInboxScreen (and APP_SCREENS.md controls)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.queryByText('Unread')).toBeNull();
+      expect(screen.getByTestId('notification-item-42')).toBeTruthy();
+      expect(within(screen.getByTestId('notification-item-42')).queryByText('Unread')).toBeNull();
     });
   });
 
@@ -320,7 +324,7 @@ describe('U4 NotificationInboxScreen (and APP_SCREENS.md controls)', () => {
 
     await fireEvent.press(screen.getByTestId('notification-item-55'));
     await waitFor(() => {
-      expect(screen.queryByText('Unread')).toBeNull();
+      expect(within(screen.getByTestId('notification-item-55')).queryByText('Unread')).toBeNull();
     });
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);

@@ -129,6 +129,87 @@
         "title": "CancelBody",
         "type": "object"
       },
+      "ConsentRecordResponse": {
+        "description": "The public acceptance fields returned by a successful POST.",
+        "properties": {
+          "accepted_at": {
+            "title": "Accepted At",
+            "type": "string"
+          },
+          "accepted_version": {
+            "title": "Accepted Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted_version",
+          "accepted_at"
+        ],
+        "title": "ConsentRecordResponse",
+        "type": "object"
+      },
+      "ConsentRequestBody": {
+        "additionalProperties": false,
+        "description": "The caller may accept only a version, never choose a person.",
+        "properties": {
+          "notice_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Notice Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "notice_version"
+        ],
+        "title": "ConsentRequestBody",
+        "type": "object"
+      },
+      "ConsentStatusResponse": {
+        "description": "The current required version and the caller's latest acceptance.",
+        "properties": {
+          "accepted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted At"
+          },
+          "accepted_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted Version"
+          },
+          "required_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Version"
+          }
+        },
+        "required": [
+          "required_version",
+          "accepted_version",
+          "accepted_at"
+        ],
+        "title": "ConsentStatusResponse",
+        "type": "object"
+      },
       "CreateTaskBody": {
         "additionalProperties": false,
         "description": "``POST /tasks``: direct creation by an AH or Head (owner 2026-12-04).",
@@ -323,6 +404,25 @@
           "roll_number"
         ],
         "title": "OtpRequestBody",
+        "type": "object"
+      },
+      "PrivacyNoticeResponse": {
+        "description": "The exact configured text and version exposed to any caller.",
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "text"
+        ],
+        "title": "PrivacyNoticeResponse",
         "type": "object"
       },
       "ProposalEditBody": {
@@ -1312,6 +1412,72 @@
         "summary": "Me"
       }
     },
+    "/me/consent": {
+      "get": {
+        "description": "Read only the authenticated person's latest consent record.",
+        "operationId": "me_consent_me_consent_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me Consent"
+      },
+      "post": {
+        "description": "Append the caller's consent to the current exact notice version.",
+        "operationId": "accept_me_consent_me_consent_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRecordResponse"
+                }
+              }
+            },
+            "description": "Existing consent record"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentRecordResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Me Consent"
+      }
+    },
     "/me/manager": {
       "get": {
         "description": "The caller's direct manager, or ``null`` while none is active.\n\nRole-agnostic by design: the reporting line, not the role, decides whether\nthere is a manager. Exception (d) of NFR-SEC-03 lets the payload carry the\nmanager's contact details; the row is emitted only while it is active.",
@@ -1412,6 +1578,25 @@
           }
         },
         "summary": "Mark Notification Read"
+      }
+    },
+    "/privacy-notice": {
+      "get": {
+        "description": "Return the configured exact notice text; this endpoint is public.",
+        "operationId": "get_privacy_notice_privacy_notice_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyNoticeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Privacy Notice"
       }
     },
     "/proposals/{proposal_id}": {

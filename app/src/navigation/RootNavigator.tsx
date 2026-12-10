@@ -20,6 +20,8 @@ import { LoadingScreen } from '../screens/LoadingScreen';
 import { NotificationInboxScreen } from '../screens/NotificationInboxScreen';
 import { RestoreErrorScreen } from '../screens/RestoreErrorScreen';
 import { SignInFlow } from '../screens/SignInFlow';
+import { PrivacyConsentScreen } from '../screens/PrivacyConsentScreen';
+import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskDetailScreen } from '../screens/TaskDetailScreen';
 import { VolunteerTasksScreen } from '../screens/VolunteerTasksScreen';
 import { TasksApi } from '../tasks/tasksApi';
@@ -27,6 +29,7 @@ import { TasksApi } from '../tasks/tasksApi';
 export type RootStackParamList = {
   SignIn: undefined;
   Home: undefined;
+  Settings: undefined;
   Notifications: { bannerMessage?: string } | undefined;
   MyTasks: undefined;
   OpenTasks: undefined;
@@ -38,6 +41,8 @@ export type RootStackParamList = {
   ApprovalDetail: { requestId: number };
   HeadOverview: undefined;
   RestoreError: undefined;
+  PrivacyConsent: undefined;
+  PrivacyConsentError: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -221,6 +226,7 @@ export function RootNavigator({
                       ? () => navigation.navigate('Approvals')
                       : undefined
                   }
+                  onOpenSettings={() => navigation.navigate('Settings')}
                 />
               )}
             </Stack.Screen>
@@ -241,6 +247,20 @@ export function RootNavigator({
             ) : null}
             {dashboardApi ? (
               <>
+                <Stack.Screen
+                  name="Settings"
+                  options={{ headerShown: true, title: 'Settings' }}
+                >
+                  {() => (
+                    <SettingsScreen
+                      me={state.me}
+                      api={dashboardApi}
+                      getToken={controller.getToken}
+                      push={push}
+                      onSignOut={controller.signOut}
+                    />
+                  )}
+                </Stack.Screen>
                 <Stack.Screen
                   name="Approvals"
                   options={{ headerShown: true, title: 'Approvals' }}
@@ -389,6 +409,26 @@ export function RootNavigator({
               </>
             ) : null}
           </>
+        ) : state.status === 'consentRequired' ? (
+          <Stack.Screen name="PrivacyConsent">
+            {() => (
+              <PrivacyConsentScreen
+                notice={state.notice}
+                onAccept={controller.acceptConsent}
+                onSignOut={controller.signOut}
+              />
+            )}
+          </Stack.Screen>
+        ) : state.status === 'consentError' ? (
+          <Stack.Screen name="PrivacyConsentError">
+            {() => (
+              <PrivacyConsentScreen
+                error
+                onRetry={controller.retryConsent}
+                onSignOut={controller.signOut}
+              />
+            )}
+          </Stack.Screen>
         ) : state.status === 'restoreError' ? (
           <Stack.Screen name="RestoreError">
             {() => (

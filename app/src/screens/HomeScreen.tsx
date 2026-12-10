@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { Person } from '../api/contract';
 import { PushController } from '../push/pushController';
+import { usePushState } from '../push/usePushState';
 import { getRoleHomeConfig, HomeActionKey } from '../roles/roleConfig';
 import { PUSH_EXPLANATION_MESSAGE, pushStatusLabel } from './messages';
 
@@ -24,6 +25,7 @@ export interface HomeScreenProps {
   onOpenCreateTask?: () => void;
   onOpenVerticalOverview?: () => void;
   onOpenApprovals?: () => void;
+  onOpenSettings?: () => void;
   onOpenNotifications?: () => void;
 }
 
@@ -43,6 +45,7 @@ export function HomeScreen({
   onOpenCreateTask,
   onOpenVerticalOverview,
   onOpenApprovals,
+  onOpenSettings,
   onOpenNotifications,
 }: HomeScreenProps) {
   const pushState = usePushState(push);
@@ -76,6 +79,8 @@ export function HomeScreen({
         return approvalCount > 0
           ? `Approvals (${approvalCount})`
           : 'Approvals';
+      case 'settings':
+        return 'Settings';
       case 'notifications':
         return unreadCount > 0
           ? `Notifications (${unreadCount})`
@@ -97,6 +102,8 @@ export function HomeScreen({
         return onOpenVerticalOverview;
       case 'approvals':
         return onOpenApprovals;
+      case 'settings':
+        return onOpenSettings;
       case 'notifications':
         return onOpenNotifications;
     }
@@ -233,17 +240,3 @@ const styles = StyleSheet.create({
     color: '#6b7280',
   },
 });
-
-function usePushState(push?: PushController) {
-  const [state, setState] = useState(() => push?.getState());
-  React.useEffect(() => {
-    if (!push) {
-      return undefined;
-    }
-    setState(push.getState());
-    return push.subscribe(() => {
-      setState(push.getState());
-    });
-  }, [push]);
-  return state;
-}

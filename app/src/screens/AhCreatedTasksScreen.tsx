@@ -10,6 +10,7 @@ import {
 import { TaskProgress } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { DashboardApi } from '../dashboard/dashboardApi';
+import { FIRST_50_LIMIT_MESSAGE } from './messages';
 import { ScreenState } from './ScreenState';
 
 export interface AhCreatedTasksScreenProps {
@@ -24,6 +25,7 @@ export function AhCreatedTasksScreen({
   onSelectTask,
 }: AhCreatedTasksScreenProps) {
   const [items, setItems] = useState<TaskProgress[]>([]);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -43,6 +45,7 @@ export function AhCreatedTasksScreen({
         }
         const res = await api.ah(token);
         setItems(res.created_tasks);
+        setHasMore(res.has_more.created_tasks);
       } catch (err) {
         setError(err);
       } finally {
@@ -79,6 +82,11 @@ export function AhCreatedTasksScreen({
 
   return (
     <View style={styles.container}>
+      {hasMore ? (
+        <Text testID="list-limit-note" style={styles.limitNote}>
+          {FIRST_50_LIMIT_MESSAGE}
+        </Text>
+      ) : null}
       <FlatList
         testID="created-tasks-list"
         data={items}
@@ -114,6 +122,13 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#ffffff',
+  },
+  limitNote: {
+    color: '#92400e',
+    backgroundColor: '#fef3c7',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
   },
   row: {
     padding: 16,
