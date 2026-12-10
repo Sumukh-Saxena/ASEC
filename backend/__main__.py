@@ -196,7 +196,10 @@ def _build_openapi_spec() -> dict[str, Any]:
     app = create_app(
         connection_factory=_openapi_connection_factory,
         now=lambda: _OPENAPI_NOW,
-        config=Config({}),
+        # Schema generation never serves requests. Supply a fixed, clearly
+        # non-production value because app construction validates the runtime
+        # limiter configuration even when the generated app is never started.
+        config=Config({"API_RATE_LIMIT_HMAC_KEY": "openapi-schema-only-key-not-for-runtime"}),
         otp_sender=None,
     )
     spec: dict[str, Any] = app.openapi()

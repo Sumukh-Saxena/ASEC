@@ -11,6 +11,7 @@ implement any domain configuration.
 from __future__ import annotations
 
 import calendar
+import ipaddress
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -637,6 +638,80 @@ def load_auth_settings(config: Config) -> AuthSettings:
             config, AUTH_RATE_WINDOW_KEY, defaults.rate_window_seconds
         ),
     )
+
+
+API_RATE_LIMIT_HMAC_KEY = "API_RATE_LIMIT_HMAC_KEY"
+API_TRUSTED_PROXY_CIDRS = "API_TRUSTED_PROXY_CIDRS"
+AUTH_OTP_SOURCE_LIMIT = "AUTH_OTP_SOURCE_LIMIT"
+AUTH_VERIFY_SOURCE_LIMIT = "AUTH_VERIFY_SOURCE_LIMIT"
+AUTH_SOURCE_RATE_WINDOW_SECONDS = "AUTH_SOURCE_RATE_WINDOW_SECONDS"
+API_SOURCE_RATE_MAX_RECORDS = "API_SOURCE_RATE_MAX_RECORDS"
+DEFAULT_AUTH_OTP_SOURCE_LIMIT = 100
+DEFAULT_AUTH_VERIFY_SOURCE_LIMIT = 300
+DEFAULT_AUTH_SOURCE_RATE_WINDOW_SECONDS = 15 * 60
+DEFAULT_API_SOURCE_RATE_MAX_RECORDS = 100_000
+
+
+@dataclass(frozen=True)
+class SourceRateLimitSettings:
+    """Validated source-address limits; the key is excluded from repr/logging."""
+
+    hmac_key: str = field(repr=False)
+    otp_limit: int = DEFAULT_AUTH_OTP_SOURCE_LIMIT
+    verify_limit: int = DEFAULT_AUTH_VERIFY_SOURCE_LIMIT
+    window_seconds: int = DEFAULT_AUTH_SOURCE_RATE_WINDOW_SECONDS
+    max_active_records: int = DEFAULT_API_SOURCE_RATE_MAX_RECORDS
+
+
+def load_source_rate_limit_settings(config: Config) -> SourceRateLimitSettings:
+    """Load source limits; a stable, operator-supplied HMAC key is mandatory."""
+    key = config.require(API_RATE_LIMIT_HMAC_KEY)
+    if len(key.encode("utf-8")) < 32:
+        raise ConfigError(f"{API_RATE_LIMIT_HMAC_KEY} must contain at least 32 bytes")
+    return SourceRateLimitSettings(
+        hmac_key=key,
+        otp_limit=_positive_int(
+            config, AUTH_OTP_SOURCE_LIMIT, DEFAULT_AUTH_OTP_SOURCE_LIMIT
+        ),
+        verify_limit=_positive_int(
+            config, AUTH_VERIFY_SOURCE_LIMIT, DEFAULT_AUTH_VERIFY_SOURCE_LIMIT
+        ),
+        window_seconds=_positive_int(
+            config,
+            AUTH_SOURCE_RATE_WINDOW_SECONDS,
+            DEFAULT_AUTH_SOURCE_RATE_WINDOW_SECONDS,
+        ),
+        max_active_records=_positive_int(
+            config,
+            API_SOURCE_RATE_MAX_RECORDS,
+            DEFAULT_API_SOURCE_RATE_MAX_RECORDS,
+        ),
+    )
+
+
+def load_trusted_proxy_cidrs(
+    config: Config,
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse explicitly trusted proxy peers; empty config means trust none."""
+    raw = config.get(API_TRUSTED_PROXY_CIDRS)
+    if raw is None or raw.strip() == "":
+        return ()
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    parts = raw.split(",")
+    if any(part.strip() == "" for part in parts):
+        raise ConfigError(f"{API_TRUSTED_PROXY_CIDRS} contains an empty entry")
+    for part in parts:
+        try:
+            network = ipaddress.ip_network(part.strip(), strict=False)
+        except ValueError as error:
+            raise ConfigError(
+                f"{API_TRUSTED_PROXY_CIDRS} must contain valid IPv4/IPv6 CIDRs"
+            ) from error
+        if network.prefixlen == 0:
+            raise ConfigError(f"{API_TRUSTED_PROXY_CIDRS} cannot trust all addresses")
+        if network not in networks:
+            networks.append(network)
+    return tuple(networks)
 
 
 #: W2: the API bind address is configuration. The default is loopback and a

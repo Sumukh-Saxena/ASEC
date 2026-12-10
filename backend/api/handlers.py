@@ -42,6 +42,11 @@ from backend import (
 )
 from backend import tasks as task_service
 from backend.api import idempotency, read_models
+from backend.api.client_address import (
+    ClientAddressError,
+    address_hmac,
+    resolve_client_address,
+)
 from backend.api.errors import ApiError
 from backend.api.matrix import (
     RouteAuthorizationError,
@@ -69,6 +74,7 @@ from backend.api.serializers import (
     task_payload,
     visible_person_payload,
 )
+from backend.api.source_rate_limit import consume_source_attempt
 from backend.auth import AuthenticatedPerson
 from backend.review import AssigneeSelection, ProposalEdit
 from backend.tasks import TaskEdit
@@ -313,6 +319,32 @@ def auth_error(error: auth.AuthError) -> ApiError:
     return ApiError("UNAUTHENTICATED")
 
 
+def _consume_source_attempt(
+    request: Request, state: RequestState, *, kind: str
+) -> bool:
+    """Rate-limit an auth request using the resolved direct/proxy client IP."""
+    settings = request.app.state.source_rate_limit_settings
+    client = request.client
+    try:
+        address = resolve_client_address(
+            None if client is None else client.host,
+            request.headers.get("x-forwarded-for"),
+            trusted_proxies=request.app.state.trusted_proxy_cidrs,
+        )
+    except ClientAddressError as error:
+        raise ApiError("INVALID_REQUEST") from error
+    limit = settings.otp_limit if kind == "OTP_REQUEST" else settings.verify_limit
+    return consume_source_attempt(
+        state.connection,
+        address_hash=address_hmac(address, settings.hmac_key),
+        kind=kind,
+        attempted_at=state.now,
+        limit=limit,
+        window_seconds=settings.window_seconds,
+        max_active_records=settings.max_active_records,
+    )
+
+
 def require_person(request: Request) -> AuthenticatedPerson:
     """Bearer token -> ``authenticate`` -> the current roster person, or a 401.
 
@@ -540,6 +572,8 @@ def request_otp(
     decision is the service's, not the handler's.
     """
     with _request_state(request) as state:
+        if not _consume_source_attempt(request, state, kind="OTP_REQUEST"):
+            return {"status": "accepted"}
         try:
             auth.request_otp(
                 state.connection,
@@ -560,6 +594,8 @@ def verify_otp(
 ) -> dict[str, object]:
     """Exchange a valid code for one session token (returned only here)."""
     with _request_state(request) as state:
+        if not _consume_source_attempt(request, state, kind="VERIFY"):
+            raise ApiError("RATE_LIMITED")
         try:
             session = auth.verify_otp(
                 state.connection,

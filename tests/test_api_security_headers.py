@@ -1,0 +1,71 @@
+"""S8 API hardening headers apply to success, errors and early responses."""
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from tests.api_fixtures import build_harness  # noqa: E402
+
+
+@pytest.fixture()
+def harness(tmp_path):
+    return build_harness(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body", "expected"),
+    [
+        ("GET", "/healthz", None, 200),
+        ("GET", "/missing", None, 404),
+        ("POST", "/auth/otp", {"roll_number": "R-NOBODY"}, 202),
+        ("POST", "/auth/otp", {"unexpected": "field"}, 422),
+    ],
+)
+def test_api_responses_have_security_headers_and_keep_request_id(
+    harness, method, path, body, expected
+) -> None:
+    response = harness.call(method, path, json_body=body)
+    assert response.status == expected
+    assert response.header("x-content-type-options") == "nosniff"
+    assert response.header("cache-control") == "no-store"
+    assert response.header("referrer-policy") == "no-referrer"
+    assert response.header("x-request-id")
+    assert response.header("strict-transport-security") is None
+
+
+def test_untrusted_forwarded_proto_does_not_cause_hsts(harness) -> None:
+    response = harness.call(
+        "GET", "/healthz", headers={"x-forwarded-proto": "https"}
+    )
+    assert response.header("strict-transport-security") is None
+
+
+def test_oversized_body_response_has_security_headers(harness) -> None:
+    from backend.api.errors import MAX_BODY_BYTES
+
+    response = harness.call(
+        "POST",
+        "/auth/otp",
+        json_body={"roll_number": "R-VOL"},
+        content_length=MAX_BODY_BYTES + 1,
+    )
+    assert response.status == 422
+    assert response.header("x-content-type-options") == "nosniff"
+    assert response.header("cache-control") == "no-store"
+    assert response.header("referrer-policy") == "no-referrer"
+
+
+def test_internal_error_response_has_security_headers(
+    harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.api import handlers
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic backend failure")
+
+    monkeypatch.setattr(handlers.auth, "request_otp", fail)
+    response = harness.request_code()
+    assert response.status == 500
+    assert response.header("x-content-type-options") == "nosniff"
+    assert response.header("cache-control") == "no-store"
+    assert response.header("referrer-policy") == "no-referrer"

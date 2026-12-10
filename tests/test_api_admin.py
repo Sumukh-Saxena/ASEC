@@ -13,12 +13,12 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from backend.config import Config  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
+    api_config,
     build_harness,
     make_proposal,
     make_task,
@@ -115,7 +115,7 @@ def test_an_admin_reads_the_processing_attempts(harness: ApiHarness) -> None:
 
 
 def test_config_is_redacted_and_never_leaks_a_value(tmp_path: Path) -> None:
-    built = build_harness(tmp_path, config=Config({"DISCORD_BOT_TOKEN": SECRET_VALUE}))
+    built = build_harness(tmp_path, config=api_config({"DISCORD_BOT_TOKEN": SECRET_VALUE}))
     seed_world(built.database)
 
     response = built.call(

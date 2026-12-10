@@ -21,7 +21,6 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from backend.config import Config  # noqa: E402
 from backend.db.connection import connect  # noqa: E402
 from backend.notification_delivery import RecordingOtpSender  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
@@ -29,6 +28,7 @@ from tests.api_fixtures import (  # noqa: E402
     VOLUNTEER_DISCORD,
     VOLUNTEER_ROLL,
     Clock,
+    api_config,
     build_app,
     call,
     seed_database,
@@ -120,7 +120,7 @@ def _app(
         database,
         clock=Clock(),
         sender=sender,
-        config=Config({}),
+        config=api_config(),
         connection_factory=factory,
     )
     return app, opened, database

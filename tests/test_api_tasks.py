@@ -21,6 +21,7 @@ from tests.api_fixtures import (  # noqa: E402
     VOLUNTEER2_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
+    api_config,
     assign,
     build_harness,
     count,
@@ -85,11 +86,10 @@ def test_a_bad_page_request_is_a_422(harness: ApiHarness,
 
 
 def test_page_size_is_capped_by_configuration(tmp_path: Path) -> None:
-    from backend.config import Config
 
     built = build_harness(
         tmp_path,
-        config=Config({"API_TASKS_PAGE_DEFAULT": "5", "API_TASKS_PAGE_MAX": "7"}),
+        config=api_config({"API_TASKS_PAGE_DEFAULT": "5", "API_TASKS_PAGE_MAX": "7"}),
     )
     seed_world(built.database)
     headers = _headers(built, VOLUNTEER_ROLL)

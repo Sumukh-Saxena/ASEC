@@ -16,9 +16,17 @@ import pytest
 pytest.importorskip("fastapi")
 
 from backend import __version__  # noqa: E402
-from backend.__main__ import main  # noqa: E402
+from backend.__main__ import (
+    _build_openapi_spec,  # noqa: E402
+    main,  # noqa: E402
+)
 from backend.config import Config  # noqa: E402
-from tests.api_fixtures import VOLUNTEER_ROLL, call, seed_database  # noqa: E402
+from tests.api_fixtures import (
+    TEST_API_RATE_LIMIT_HMAC_KEY,
+    VOLUNTEER_ROLL,
+    call,
+    seed_database,
+)  # noqa: E402
 
 
 class _Recorder:
@@ -37,8 +45,18 @@ def _database(tmp_path: Path) -> Path:
     return path
 
 
+def test_openapi_export_build_uses_an_explicit_nonproduction_limiter_key() -> None:
+    """Generating the contract needs no environment secret or live deployment key."""
+    spec = _build_openapi_spec()
+
+    assert spec["info"]["title"] == "ASEC API"
+
+
 def _config(database: Path, **extra: str) -> Config:
-    values = {"ASEC_DB_PATH": str(database)}
+    values = {
+        "ASEC_DB_PATH": str(database),
+        "API_RATE_LIMIT_HMAC_KEY": TEST_API_RATE_LIMIT_HMAC_KEY,
+    }
     values.update(extra)
     return Config(values)
 

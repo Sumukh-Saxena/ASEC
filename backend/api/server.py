@@ -36,6 +36,8 @@ from backend.config import (
     load_auth_settings,
     load_idempotency_settings,
     load_production_flag,
+    load_source_rate_limit_settings,
+    load_trusted_proxy_cidrs,
 )
 from backend.notification_delivery import OtpSender, OtpSenderNotConfigured
 from backend.privacy import PRIVACY_NOTICE_REVIEW_MARKER, load_privacy_notice
@@ -59,6 +61,12 @@ except ImportError as error:  # pragma: no cover - exercised by a blocked import
 from backend.api.handlers import router  # noqa: E402
 
 logger = logging.getLogger("asec.api")
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 class _UnconfiguredOtpSender:
@@ -84,6 +92,8 @@ def create_app(
 ) -> FastAPI:
     """Build the API app. Invalid configuration fails here, before any bind."""
     auth_settings = load_auth_settings(config)
+    source_rate_limit_settings = load_source_rate_limit_settings(config)
+    trusted_proxy_cidrs = load_trusted_proxy_cidrs(config)
     idempotency_settings = load_idempotency_settings(config)
     read_settings = load_api_read_settings(config)
     ai_status = describe_ai_status(load_ai_settings(config))
@@ -97,6 +107,8 @@ def create_app(
     app.state.now = now
     app.state.config = config
     app.state.auth_settings = auth_settings
+    app.state.source_rate_limit_settings = source_rate_limit_settings
+    app.state.trusted_proxy_cidrs = trusted_proxy_cidrs
     app.state.idempotency_settings = idempotency_settings
     app.state.read_settings = read_settings
     app.state.ai_status = ai_status
@@ -122,7 +134,15 @@ def run_server(app: FastAPI, *, host: str, port: int) -> None:
     """Run the app with uvicorn; the only uvicorn import in the backend."""
     import uvicorn
 
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    # Client identity is resolved in our API layer against an explicit CIDR
+    # allowlist; Uvicorn must not rewrite the socket peer from forwarded headers.
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        log_level="info",
+        proxy_headers=False,
+    )
 
 
 def _register_request_guard(app: FastAPI) -> None:
@@ -149,6 +169,7 @@ def _register_request_guard(app: FastAPI) -> None:
         request.state.raw_body = await request.body()
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
+        response.headers.update(SECURITY_HEADERS)
         _log_request(request, response.status_code, request_id, started)
         return response
 
@@ -214,5 +235,5 @@ def _error_response(
     return JSONResponse(
         status_code=status_for(code),
         content=error_body(code, request_id, payload),
-        headers={"X-Request-ID": request_id},
+        headers={"X-Request-ID": request_id, **SECURITY_HEADERS},
     )

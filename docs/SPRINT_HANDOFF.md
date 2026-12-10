@@ -3,8 +3,8 @@
 `.agent/HANDOFF.md` is retained as the original historical handoff; use this file for current status.
 
 ## Status
-Current unit: S7 DONE
-Last updated: 2026-12-10
+Current unit: S8 DONE
+Last updated: 2026-12-11
 
 ## Baseline (first session)
 - `git log --oneline -n 5`: HEAD `9c0fc78 chore(types): make mypy pass with and without the push extra`
@@ -35,7 +35,7 @@ Last updated: 2026-12-10
 - [x] S5   App: resend code, Settings screen, inbox filter, first-50 notices            (AUTO) DONE 2026-12-10
 - [x] S6   Backend: consent record and privacy notice endpoints (new migration)         (REVIEW; DONE 2026-12-10)
 - [x] S7   App: consent screen gate                                                     (AUTO; DONE 2026-12-10)
-- [ ] S8   Backend: client-address handling, per-address rate limit, security headers   (REVIEW)
+- [x] S8   Backend: client-address handling, per-address rate limit, security headers   (REVIEW; DONE 2026-12-11)
 - [ ] S9   Backend: /readyz and worker/deliver heartbeats                               (AUTO)
 - [ ] S10  Backend: backup, restore, migrate-with-backup commands                       (REVIEW)
 - [ ] S11  App/native: release signing from outside the repo, versioning, RELEASE.md    (REVIEW)
@@ -97,7 +97,16 @@ S5 completion evidence:
 - Push registration, foreground retry and push-intent navigation wait until consent resolves. No client-side consent flag or copied notice text was added.
 - Tests: `s7Consent.test.ts`, `s7ConsentGate.test.ts`, `s7PrivacyConsentScreen.test.tsx`; targeted RED observed before implementation. Focused S7 / session / API checks passed (5 suites / 46 tests), `npm.cmd run typecheck`, `npm.cmd run lint`, and full Jest (27 suites / 235 tests) passed. No files staged or committed.
 - S6's server-side enforcement gap remains: before enabling AI processing, the backend must enforce consent. The general consent record also does not itself satisfy FR-REV-08, and the notice remains marked for legal review.
-- Next unit: S8 (backend client-address handling, per-address rate limit, security headers; REVIEW).
+- Next unit: S9 (backend /readyz and worker/deliver heartbeats; AUTO).
+
+S8 completion evidence (2026-12-11):
+- Requirement: NFR-SEC-06 (per-person and per-source-address authentication limits; HTTPS deployment requirement). Proxy trust, durable shared limiting and response headers are operational safeguards supporting NFR-SEC-06.
+- Added `backend/api/client_address.py`: socket-peer identity by default; X-Forwarded-For only when the direct peer is in explicit `API_TRUSTED_PROXY_CIDRS` (empty by default); strict right-to-left trusted-chain parsing; IPv4/IPv6 and IPv4-mapped canonicalization; HMAC-SHA256 address identity.
+- Added `backend/api/source_rate_limit.py` and migration `0029_auth_source_attempts.sql`: atomic `BEGIN IMMEDIATE` SQLite reservation shared across processes/restarts; defaults 100 OTP and 300 verify attempts per 900 seconds; strict expiry cleanup, bounded table, rejected attempts do not grow storage, database errors fail closed. Existing per-person limits remain in place.
+- API startup requires stable `API_RATE_LIMIT_HMAC_KEY` (minimum 32 UTF-8 bytes), never generates one; Uvicorn proxy rewriting is disabled. App adds `nosniff`, `no-store` and `no-referrer`; it does not emit HSTS. `docs/API_SECURITY.md` documents key generation/rotation, proxy configuration, venue-NAT implications and HSTS at the TLS proxy; `docs/KNOWN_GAPS.md` records operational risks.
+- Tests first: new client-address, source-limit, response-header and migration tests; initial focused run was RED on missing S8 modules. A later OpenAPI regression test was RED because schema generation lacked the required key, then passed after the schema-only configuration fix. Focused S8 suite: 33 passed.
+- Final gates: `.venv\Scripts\python.exe -m pytest` → 2312 passed in 486.78s; `.venv\Scripts\python.exe -m ruff check .` → all checks passed; `.venv\Scripts\python.exe -m mypy` → success, 52 source files; `.venv\Scripts\python.exe -m backend openapi --check` → up to date; `git diff --check` → clean.
+- No app changes, staging or commits.
 
 ## S5 mini-plan (AUTO; approved 2026-12-10)
 - Requirements: FR-ROS-03 (OTP sign-in), FR-NOT-07 (in-app notifications), FR-UI-02–04 (role dashboards and notifications). SRS has no Settings-specific requirement; approved scope is read-only name, role, verticals, manager, push status, system settings link, app version, and sign-out. No privacy row (S7).

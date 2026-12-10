@@ -104,8 +104,21 @@ def test_run_server_uses_the_loopback_app_it_was_given(
 
     class FakeUvicorn:
         @staticmethod
-        def run(app: Any, *, host: str, port: int, log_level: str) -> None:
-            seen.update(app=app, host=host, port=port, log_level=log_level)
+        def run(
+            app: Any,
+            *,
+            host: str,
+            port: int,
+            log_level: str,
+            proxy_headers: bool,
+        ) -> None:
+            seen.update(
+                app=app,
+                host=host,
+                port=port,
+                log_level=log_level,
+                proxy_headers=proxy_headers,
+            )
 
     monkeypatch.setitem(sys.modules, "uvicorn", FakeUvicorn)
     api_server.run_server(harness.app, host="127.0.0.1", port=8123)
@@ -114,4 +127,5 @@ def test_run_server_uses_the_loopback_app_it_was_given(
         "host": "127.0.0.1",
         "port": 8123,
         "log_level": "info",
+        "proxy_headers": False,
     }

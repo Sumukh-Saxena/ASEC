@@ -11,12 +11,12 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from backend.config import Config  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
     ApiResponse,
+    api_config,
     build_app,
     build_harness,
 )
@@ -34,7 +34,7 @@ def _configured_harness(tmp_path: Path, *, version: str = NOTICE_VERSION) -> Api
     notice_file.write_bytes(NOTICE_TEXT.encode("utf-8"))
     return build_harness(
         tmp_path,
-        config=Config(
+        config=api_config(
             {
                 "PRIVACY_NOTICE_VERSION": version,
                 "PRIVACY_NOTICE_FILE": str(notice_file),
@@ -62,7 +62,7 @@ def test_newer_notice_requires_a_fresh_consent_and_keeps_the_previous_record(
         first.database,
         clock=first.clock,
         sender=first.sender,
-        config=Config(
+        config=api_config(
             {
                 "PRIVACY_NOTICE_VERSION": "notice-v2",
                 "PRIVACY_NOTICE_FILE": str(second_notice),
@@ -247,7 +247,7 @@ def test_each_signed_in_person_reads_only_their_own_consent(
 def test_missing_notice_configuration_is_not_configured_and_does_not_gate_routes(
     tmp_path: Path, values: dict[str, str]
 ) -> None:
-    harness = build_harness(tmp_path, config=Config(values))
+    harness = build_harness(tmp_path, config=api_config(values))
 
     assert harness.call("GET", "/privacy-notice").status == 404
     headers = _headers(harness)
@@ -284,7 +284,7 @@ def test_unconfigured_status_is_all_null_even_if_an_older_record_exists(
         configured.database,
         clock=configured.clock,
         sender=configured.sender,
-        config=Config({}),
+        config=api_config(),
     )
     status = configured.call("GET", "/me/consent", headers=headers)
 

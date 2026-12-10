@@ -22,7 +22,6 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from backend.config import Config  # noqa: E402
 from backend.notification_delivery import RecordingOtpSender  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     INACTIVE_ROLL,
@@ -32,6 +31,7 @@ from tests.api_fixtures import (  # noqa: E402
     VOLUNTEER_ROLL,
     ApiHarness,
     Clock,
+    api_config,
     build_app,
     build_harness,
     call,
@@ -314,7 +314,7 @@ def test_a_new_request_invalidates_the_previous_code(
 def test_verify_rate_limit_returns_429(tmp_path: Path) -> None:
     """Too many failures in the window is the one public 429."""
     harness = build_harness(
-        tmp_path, config=Config({"AUTH_VERIFY_FAILURE_LIMIT": "2"})
+        tmp_path, config=api_config({"AUTH_VERIFY_FAILURE_LIMIT": "2"})
     )
     harness.request_code(VOLUNTEER_ROLL)
     correct = harness.last_code()

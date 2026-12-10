@@ -13,7 +13,6 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from backend.config import Config  # noqa: E402
 from backend.system_control import (  # noqa: E402
     DELIVERY,
     PROCESSING,
@@ -25,6 +24,7 @@ from tests.api_fixtures import (  # noqa: E402
     HEAD_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
+    api_config,
     build_harness,
     query,
 )
@@ -200,7 +200,7 @@ def test_pausing_delivery_skips_the_hook_but_ingestion_still_polls(
 def test_system_read_reports_the_configured_ai_mode(tmp_path: Path) -> None:
     harness = build_harness(
         tmp_path,
-        config=Config(
+        config=api_config(
             {
                 "AI_BASE_URL": "http://127.0.0.1:9/model",
                 "AI_MODEL_ID": "shared-model",
@@ -234,7 +234,7 @@ def test_the_api_key_never_appears_in_admin_responses(tmp_path: Path) -> None:
     key = "sk-test-0123456789abcdefghij"
     harness = build_harness(
         tmp_path,
-        config=Config(
+        config=api_config(
             {
                 "AI_BASE_URL": "http://127.0.0.1:9/model",
                 "AI_API_KEY": key,

@@ -17,7 +17,6 @@ import pytest
 
 pytest.importorskip("fastapi")
 
-from backend.config import Config  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH_ROLL,
@@ -26,6 +25,7 @@ from tests.api_fixtures import (  # noqa: E402
     VOLUNTEER_ROLL,
     WORLD_AT,
     ApiHarness,
+    api_config,
     assign,
     build_harness,
     make_approval,
@@ -37,7 +37,7 @@ from tests.api_fixtures import (  # noqa: E402
 )
 
 CONFIG_VALUE = "synthetic-config-value-xyz"
-CONFIG = Config({"API_PORT": CONFIG_VALUE, "DISCORD_BOT_TOKEN": CONFIG_VALUE})
+CONFIG = api_config({"API_PORT": CONFIG_VALUE, "DISCORD_BOT_TOKEN": CONFIG_VALUE})
 
 
 @pytest.fixture()
@@ -674,7 +674,7 @@ def test_the_dashboard_cap_limits_each_list_and_keeps_the_totals(
     tmp_path: Path,
 ) -> None:
     built = build_harness(
-        tmp_path, config=Config({"API_DASHBOARD_LIST_LIMIT": "1"})
+        tmp_path, config=api_config({"API_DASHBOARD_LIST_LIMIT": "1"})
     )
     seed_world(built.database)
     seed_team(built.database)

@@ -850,7 +850,10 @@ def _serve(
     dev_otp: bool = True,
 ) -> tuple[int, _Recorder, str, str]:
     recorder = _Recorder()
-    values = {"ASEC_DB_PATH": str(database)}
+    values = {
+        "ASEC_DB_PATH": str(database),
+        "API_RATE_LIMIT_HMAC_KEY": "synthetic-api-test-hmac-key-never-for-production-123456",
+    }
     if production:
         values["ASEC_PRODUCTION"] = "true"
     args = ["serve-api"]

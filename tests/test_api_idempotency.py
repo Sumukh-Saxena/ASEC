@@ -16,13 +16,14 @@ import pytest
 pytest.importorskip("fastapi")
 
 from backend.api import idempotency  # noqa: E402
-from backend.config import Config, IdempotencySettings  # noqa: E402
+from backend.config import IdempotencySettings  # noqa: E402
 from backend.db.connection import connect  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     AH_ROLL,
     VOLUNTEER2_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
+    api_config,
     assign,
     build_harness,
     count,
@@ -317,7 +318,7 @@ def test_store_never_writes_a_non_2xx_row(harness: ApiHarness) -> None:
 def test_a_custom_key_length_window_is_configuration(tmp_path: Path) -> None:
     built = build_harness(
         tmp_path,
-        config=Config(
+        config=api_config(
             {
                 "API_IDEMPOTENCY_KEY_MIN_LENGTH": "20",
                 "API_IDEMPOTENCY_KEY_MAX_LENGTH": "30",

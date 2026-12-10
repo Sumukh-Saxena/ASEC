@@ -29,7 +29,7 @@ def _columns(connection: sqlite3.Connection) -> set[str]:
 def test_0028_applies_once_and_only_adds_the_approved_consent_fields(
     conn: sqlite3.Connection,
 ) -> None:
-    assert apply_migrations(conn) == list(range(1, 29))
+    assert apply_migrations(conn) == list(range(1, 30))
     assert _columns(conn) == {
         "person_id",
         "notice_version",

@@ -10,8 +10,8 @@ would see.
 Two things are never exported, masked or not, because they are credentials and
 not records:
 
-* the auth stores — ``auth_attempt``, ``auth_session``, ``otp_challenge`` and
-  ``idempotency_key``;
+* the auth stores — ``auth_attempt``, ``auth_session``, ``otp_challenge``,
+  ``auth_source_attempt`` and ``idempotency_key``;
 * push tokens — the ``push_endpoint`` table is excluded as a whole, and
   ``person.roll_number`` (the login credential) is not selected.
 
@@ -63,8 +63,9 @@ class ExportResult:
 
 
 #: Every domain table an operator needs, in a stable order. Credential stores
-#: (``auth_attempt``, ``auth_session``, ``otp_challenge``, ``idempotency_key``,
-#: ``push_endpoint``) are deliberately absent; ``person`` lists its columns so
+#: (``auth_attempt``, ``auth_session``, ``otp_challenge``,
+#: ``auth_source_attempt``, ``idempotency_key``, ``push_endpoint``) are
+#: deliberately absent; ``person`` lists its columns so
 #: ``roll_number`` is never selected.
 _DATASETS: tuple[Dataset, ...] = (
     Dataset("verticals", "SELECT id, name FROM vertical ORDER BY id"),

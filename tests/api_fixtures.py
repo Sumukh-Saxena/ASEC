@@ -40,6 +40,7 @@ NO_DISCORD_ROLL = "R-NODIS"
 UNKNOWN_ROLL = "R-NOBODY"
 
 VOLUNTEER_DISCORD = "100000000000000004"
+TEST_API_RATE_LIMIT_HMAC_KEY = "synthetic-api-test-hmac-key-never-for-production-123456"
 
 #: The second vertical's people, added by :func:`seed_team` on top of the
 #: fixed roster (W5/W6 tests only; ``seed_database`` is unchanged).
@@ -98,6 +99,7 @@ def call(
     body: bytes | None = None,
     query: str = "",
     content_length: int | None = None,
+    client: tuple[str, int] = ("127.0.0.1", 54321),
 ) -> ApiResponse:
     """Drive one request through the ASGI app without a network socket."""
     if "?" in path:
@@ -132,7 +134,7 @@ def call(
             (key.encode("latin-1"), value.encode("latin-1"))
             for key, value in raw.items()
         ],
-        "client": ("127.0.0.1", 54321),
+        "client": client,
         "server": ("testserver", 80),
     }
     return asyncio.run(_asgi_call(app, scope, b"" if payload is None else payload))
@@ -393,9 +395,21 @@ def build_app(
     return create_app(
         connection_factory=factory,
         now=clock,
-        config=Config({}) if config is None else config,
+        config=(
+            api_config()
+            if config is None
+            else config
+        ),
         otp_sender=sender,
     )
+
+
+def api_config(values: Mapping[str, str] | None = None) -> Config:
+    """Build synthetic API config with its required stable test HMAC key."""
+    merged = {"API_RATE_LIMIT_HMAC_KEY": TEST_API_RATE_LIMIT_HMAC_KEY}
+    if values is not None:
+        merged.update(values)
+    return Config(merged)
 
 
 @dataclass
@@ -410,9 +424,19 @@ class ApiHarness:
     def call(self, method: str, path: str, **kwargs: Any) -> ApiResponse:
         return call(self.app, method, path, **kwargs)
 
-    def request_code(self, roll_number: str = VOLUNTEER_ROLL) -> ApiResponse:
+    def request_code(
+        self,
+        roll_number: str = VOLUNTEER_ROLL,
+        *,
+        client: tuple[str, int] = ("127.0.0.1", 54321),
+    ) -> ApiResponse:
         """Ask for a code through the route and return the 202 response."""
-        return self.call("POST", "/auth/otp", json_body={"roll_number": roll_number})
+        return self.call(
+            "POST",
+            "/auth/otp",
+            json_body={"roll_number": roll_number},
+            client=client,
+        )
 
     def last_code(self) -> str:
         """The code the recording sender just received (in memory only)."""
@@ -420,11 +444,18 @@ class ApiHarness:
             raise AssertionError("no OTP was handed to the sender")
         return self.sender.sent[-1][1]
 
-    def verify(self, code: str, roll_number: str = VOLUNTEER_ROLL) -> ApiResponse:
+    def verify(
+        self,
+        code: str,
+        roll_number: str = VOLUNTEER_ROLL,
+        *,
+        client: tuple[str, int] = ("127.0.0.1", 54321),
+    ) -> ApiResponse:
         return self.call(
             "POST",
             "/auth/verify",
             json_body={"roll_number": roll_number, "code": code},
+            client=client,
         )
 
     def sign_in(self, roll_number: str = VOLUNTEER_ROLL) -> str:
