@@ -283,6 +283,86 @@ export interface AhDashboardResponse {
   };
 }
 
+export interface VerticalSummary {
+  id: number;
+  name: string;
+}
+
+export interface VerticalListResponse {
+  verticals: VerticalSummary[];
+}
+
+export interface ApprovalRequest {
+  request_id: number;
+  task_id: number;
+  requester_person_id: number;
+  requester_name: string;
+  request_message: string | null;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  task_description: string;
+  task_type: string;
+  assignment_mode: string;
+  people_needed: number | null;
+  people_needed_unlimited: boolean;
+  created_at: string;
+  decision: string | null;
+  decision_message: string | null;
+}
+
+export interface ApprovalsResponse {
+  approvals: ApprovalRequest[];
+}
+
+export interface ApprovalResponse {
+  approval: ApprovalRequest;
+}
+
+export interface ApprovalDecisionRequest {
+  decision: 'APPROVED' | 'DENIED';
+  message?: string;
+}
+
+export interface ApprovalDecisionResponse {
+  request_id: number;
+  task_id: number;
+  decision: string;
+  message: string | null;
+  decided_by: number;
+  decided_at: string;
+  changed: boolean;
+  notified: number;
+}
+
+export interface DashboardHeadResponse {
+  review_queue: unknown[];
+  tasks: TaskProgress[];
+  people: Person[];
+  approvals: ApprovalRequest[];
+  cross_vertical_tasks: TaskItem[];
+  counts: {
+    review_queue: number;
+    tasks: number;
+    people: number;
+    approvals: number;
+    cross_vertical_tasks: number;
+  };
+  attention: {
+    pending_review: number;
+    approvals: number;
+    active_tasks: number;
+  };
+  has_more: {
+    review_queue: boolean;
+    tasks: boolean;
+    people: boolean;
+    approvals: boolean;
+    cross_vertical_tasks: boolean;
+  };
+}
+
 export function notificationsPath(unreadOnly?: boolean): string {
   if (unreadOnly === undefined) {
     return '/notifications';
@@ -307,6 +387,14 @@ export function tasksPath(params?: { limit?: number; offset?: number }): string 
 
 export function taskPath(taskId: number): string {
   return `/tasks/${taskId}`;
+}
+
+export function approvalPath(requestId: number): string {
+  return `/approvals/${requestId}`;
+}
+
+export function approvalDecisionPath(requestId: number): string {
+  return `/approvals/${requestId}/decision`;
 }
 
 export interface ClaimTaskResponse {
@@ -338,11 +426,13 @@ export function taskStatusPath(taskId: number): string {
 
 export interface CreateTaskRequest {
   source_vertical_id: number;
-  task_type: 'INTERNAL';
+  task_type: 'INTERNAL' | 'CROSS_VERTICAL';
   assignment_mode: 'EXPLICIT' | 'OPEN';
   description: string;
   assignee_person_ids: number[];
   people_needed?: number;
+  responsible_vertical_id?: number;
+  request_message?: string;
 }
 
 export interface CreateTaskResponse {
@@ -357,6 +447,39 @@ export interface CancelTaskResponse {
 
 export function taskCancelPath(taskId: number): string {
   return `/tasks/${taskId}/cancel`;
+}
+
+/**
+ * `PATCH /tasks/{id}` (`TaskEditBody` in `backend/api/handlers.py`). The app
+ * sends only fields the user changed plus the version it loaded. `attributes`
+ * exists on the route but no screen edits it in this sprint.
+ */
+export interface TaskEditRequest {
+  expected_version: number;
+  description?: string;
+  people_needed?: number;
+}
+
+export interface TaskEditResponse {
+  task: TaskItem;
+}
+
+/**
+ * `POST /tasks/{id}/reassign` (`ReassignBody`): both lists are person ids.
+ * The replacement is one `remove` plus one `add` in the same optimistic call.
+ */
+export interface ReassignTaskRequest {
+  expected_version: number;
+  add?: number[];
+  remove?: number[];
+}
+
+export interface ReassignTaskResponse {
+  task: TaskItem;
+}
+
+export function taskReassignPath(taskId: number): string {
+  return `/tasks/${taskId}/reassign`;
 }
 
 /** Status codes used by the five endpoints in this session. */
@@ -403,6 +526,12 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/me',
     operation: 'me_me_get',
+    sessionBearing: true,
+  },
+  verticals: {
+    method: 'GET',
+    path: '/verticals',
+    operation: 'list_verticals_verticals_get',
     sessionBearing: true,
   },
   healthz: {
@@ -493,6 +622,42 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/tasks/{task_id}/cancel',
     operation: 'cancel_task_tasks__task_id__cancel_post',
+    sessionBearing: true,
+  },
+  editTask: {
+    method: 'PATCH',
+    path: '/tasks/{task_id}',
+    operation: 'edit_task_tasks__task_id__patch',
+    sessionBearing: true,
+  },
+  reassignTask: {
+    method: 'POST',
+    path: '/tasks/{task_id}/reassign',
+    operation: 'reassign_task_tasks__task_id__reassign_post',
+    sessionBearing: true,
+  },
+  approvalList: {
+    method: 'GET',
+    path: '/approvals',
+    operation: 'list_approvals_approvals_get',
+    sessionBearing: true,
+  },
+  approvalRead: {
+    method: 'GET',
+    path: '/approvals/{request_id}',
+    operation: 'get_approval_approvals__request_id__get',
+    sessionBearing: true,
+  },
+  approvalDecision: {
+    method: 'POST',
+    path: '/approvals/{request_id}/decision',
+    operation: 'decide_approval_approvals__request_id__decision_post',
+    sessionBearing: true,
+  },
+  headDashboard: {
+    method: 'GET',
+    path: '/dashboard/head',
+    operation: 'head_dashboard_dashboard_head_get',
     sessionBearing: true,
   },
 } as const;

@@ -72,6 +72,19 @@ export const NO_OPEN_TASKS_MESSAGE = 'No open tasks available right now.';
 export const CONFLICT_REFRESHED_MESSAGE =
   'This task changed on the server. Showing the latest state.';
 
+export const STALE_EDIT_MESSAGE =
+  'This task changed. Your changes were not saved.';
+
+export const DISCARD_EDIT_CONFIRM = 'Discard your changes?';
+
+export const REASSIGN_CHOOSE_REMOVE = 'Choose the person to replace.';
+
+export const REASSIGN_CHOOSE_ADD = 'Choose a replacement volunteer.';
+
+export const EMPTY_TASK_DESCRIPTION_MESSAGE = 'Enter a task description.';
+
+export const INVALID_PEOPLE_MESSAGE = 'Enter a whole number of people.';
+
 export const GENERIC_LOAD_ERROR_MESSAGE =
   'Could not load this screen. Try again.';
 

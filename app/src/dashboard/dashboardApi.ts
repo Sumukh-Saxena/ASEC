@@ -1,15 +1,27 @@
 import { ApiClient } from '../api/client';
 import {
   AhDashboardResponse,
+  ApprovalDecisionRequest,
+  ApprovalDecisionResponse,
+  ApprovalRequest,
+  ApprovalResponse,
+  ApprovalsResponse,
+  approvalDecisionPath,
+  approvalPath,
   AssigneeView,
+  DashboardHeadResponse,
   ENDPOINTS,
+  Endpoint,
   TaskProgress,
+  VerticalListResponse,
   VolunteerDashboardResponse,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
 import {
   hasRecordFields,
   isBoolean,
+  isNullableNumber,
+  isNullableString,
   isNumber,
   isPerson,
   isRecord,
@@ -34,6 +46,101 @@ function isTaskProgress(value: unknown): value is TaskProgress {
     isTask(value.task) &&
     Array.isArray(value.assignees) &&
     value.assignees.every(isAssigneeView)
+  );
+}
+
+function isApprovalRequest(value: unknown): value is ApprovalRequest {
+  return (
+    isRecord(value) &&
+    isNumber(value.request_id) &&
+    isNumber(value.task_id) &&
+    isNumber(value.requester_person_id) &&
+    isString(value.requester_name) &&
+    isNullableString(value.request_message) &&
+    isNumber(value.responsible_vertical_id) &&
+    isString(value.responsible_vertical_name) &&
+    isNumber(value.source_vertical_id) &&
+    isString(value.source_vertical_name) &&
+    isString(value.task_description) &&
+    isString(value.task_type) &&
+    isString(value.assignment_mode) &&
+    isNullableNumber(value.people_needed) &&
+    isBoolean(value.people_needed_unlimited) &&
+    isString(value.created_at) &&
+    isNullableString(value.decision) &&
+    isNullableString(value.decision_message)
+  );
+}
+
+function isVerticalListResponse(value: unknown): value is VerticalListResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.verticals) &&
+    value.verticals.every(
+      (item) => isRecord(item) && isNumber(item.id) && isString(item.name),
+    )
+  );
+}
+
+function isApprovalsResponse(value: unknown): value is ApprovalsResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.approvals) &&
+    value.approvals.every(isApprovalRequest)
+  );
+}
+
+function isApprovalResponse(value: unknown): value is ApprovalResponse {
+  return isRecord(value) && isApprovalRequest(value.approval);
+}
+
+function isApprovalDecisionResponse(
+  value: unknown,
+): value is ApprovalDecisionResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.request_id) &&
+    isNumber(value.task_id) &&
+    isString(value.decision) &&
+    isNullableString(value.message) &&
+    isNumber(value.decided_by) &&
+    isString(value.decided_at) &&
+    isBoolean(value.changed) &&
+    isNumber(value.notified)
+  );
+}
+
+function isDashboardHeadResponse(
+  value: unknown,
+): value is DashboardHeadResponse {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    Array.isArray(value.review_queue) &&
+    Array.isArray(value.tasks) &&
+    value.tasks.every(isTaskProgress) &&
+    Array.isArray(value.people) &&
+    value.people.every(isPerson) &&
+    Array.isArray(value.approvals) &&
+    value.approvals.every(isApprovalRequest) &&
+    Array.isArray(value.cross_vertical_tasks) &&
+    value.cross_vertical_tasks.every(isTask) &&
+    hasRecordFields(
+      value.counts,
+      ['review_queue', 'tasks', 'people', 'approvals', 'cross_vertical_tasks'],
+      isNumber,
+    ) &&
+    hasRecordFields(
+      value.attention,
+      ['pending_review', 'approvals', 'active_tasks'],
+      isNumber,
+    ) &&
+    hasRecordFields(
+      value.has_more,
+      ['review_queue', 'tasks', 'people', 'approvals', 'cross_vertical_tasks'],
+      isBoolean,
+    )
   );
 }
 
@@ -98,6 +205,16 @@ export function isAhDashboardResponse(
 export interface DashboardApi {
   volunteer(token: string): Promise<VolunteerDashboardResponse>;
   ah(token: string): Promise<AhDashboardResponse>;
+  verticals(token: string): Promise<VerticalListResponse>;
+  approvals(token: string): Promise<ApprovalsResponse>;
+  approval(token: string, requestId: number): Promise<ApprovalResponse>;
+  decideApproval(
+    token: string,
+    requestId: number,
+    body: ApprovalDecisionRequest,
+    idempotencyKey: string,
+  ): Promise<ApprovalDecisionResponse>;
+  head(token: string): Promise<DashboardHeadResponse>;
 }
 
 export class HttpDashboardApi implements DashboardApi {
@@ -119,6 +236,65 @@ export class HttpDashboardApi implements DashboardApi {
       token,
     });
     if (!isAhDashboardResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async verticals(token: string): Promise<VerticalListResponse> {
+    const response = await this.client.get<unknown>(ENDPOINTS.verticals, { token });
+    if (!isVerticalListResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async approvals(token: string): Promise<ApprovalsResponse> {
+    const response = await this.client.get<unknown>(ENDPOINTS.approvalList, { token });
+    if (!isApprovalsResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async approval(token: string, requestId: number): Promise<ApprovalResponse> {
+    const endpoint = {
+      ...ENDPOINTS.approvalRead,
+      path: approvalPath(requestId),
+    } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isApprovalResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async decideApproval(
+    token: string,
+    requestId: number,
+    body: ApprovalDecisionRequest,
+    idempotencyKey: string,
+  ): Promise<ApprovalDecisionResponse> {
+    const endpoint = {
+      ...ENDPOINTS.approvalDecision,
+      path: approvalDecisionPath(requestId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      body,
+      idempotencyKey,
+    });
+    if (!isApprovalDecisionResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async head(token: string): Promise<DashboardHeadResponse> {
+    const response = await this.client.get<unknown>(ENDPOINTS.headDashboard, {
+      token,
+    });
+    if (!isDashboardHeadResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

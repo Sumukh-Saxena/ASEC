@@ -12,7 +12,10 @@ import { PushController } from '../push/pushController';
 import { HomeScreen } from '../screens/HomeScreen';
 import { AhCreatedTaskDetailScreen } from '../screens/AhCreatedTaskDetailScreen';
 import { AhCreatedTasksScreen } from '../screens/AhCreatedTasksScreen';
+import { ApprovalDetailScreen } from '../screens/ApprovalDetailScreen';
+import { ApprovalsScreen } from '../screens/ApprovalsScreen';
 import { CreateTaskScreen } from '../screens/CreateTaskScreen';
+import { HeadOverviewScreen } from '../screens/HeadOverviewScreen';
 import { LoadingScreen } from '../screens/LoadingScreen';
 import { NotificationInboxScreen } from '../screens/NotificationInboxScreen';
 import { RestoreErrorScreen } from '../screens/RestoreErrorScreen';
@@ -31,6 +34,9 @@ export type RootStackParamList = {
   CreatedTasks: undefined;
   CreateTask: undefined;
   CreatedTaskDetail: { taskId: number };
+  Approvals: undefined;
+  ApprovalDetail: { requestId: number };
+  HeadOverview: undefined;
   RestoreError: undefined;
 };
 
@@ -55,6 +61,7 @@ export function RootNavigator({
   dashboardApi,
 }: RootNavigatorProps) {
   const [unreadCount, setUnreadCount] = useState(0);
+  const [approvalCount, setApprovalCount] = useState(0);
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
 
@@ -119,6 +126,39 @@ export function RootNavigator({
     };
   }, [state.status, controller, notificationsApi]);
 
+  useEffect(() => {
+    if (state.status !== 'signedIn' || !dashboardApi) {
+      setApprovalCount(0);
+      return;
+    }
+    const role = state.me.role.trim().toLowerCase();
+    if (role !== 'ah' && role !== 'head') {
+      setApprovalCount(0);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await controller.getToken();
+        if (!token || cancelled) {
+          return;
+        }
+        const response =
+          role === 'head'
+            ? await dashboardApi.head(token)
+            : await dashboardApi.ah(token);
+        if (!cancelled) {
+          setApprovalCount(response.attention.approvals);
+        }
+      } catch {
+        // The approval list remains the authoritative place to load the queue.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state, controller, dashboardApi]);
+
   if (state.status === 'loading') {
     return <LoadingScreen />;
   }
@@ -144,6 +184,7 @@ export function RootNavigator({
                   onSignOut={controller.signOut}
                   push={push}
                   unreadCount={unreadCount}
+                  approvalCount={approvalCount}
                   onOpenNotifications={
                     notificationsApi
                       ? () => navigation.navigate('Notifications')
@@ -169,6 +210,17 @@ export function RootNavigator({
                       ? () => navigation.navigate('CreateTask')
                       : undefined
                   }
+                  onOpenVerticalOverview={
+                    dashboardApi && state.me.role.trim().toLowerCase() === 'head'
+                      ? () => navigation.navigate('HeadOverview')
+                      : undefined
+                  }
+                  onOpenApprovals={
+                    dashboardApi &&
+                    ['ah', 'head'].includes(state.me.role.trim().toLowerCase())
+                      ? () => navigation.navigate('Approvals')
+                      : undefined
+                  }
                 />
               )}
             </Stack.Screen>
@@ -186,6 +238,57 @@ export function RootNavigator({
                   />
                 )}
               </Stack.Screen>
+            ) : null}
+            {dashboardApi ? (
+              <>
+                <Stack.Screen
+                  name="Approvals"
+                  options={{ headerShown: true, title: 'Approvals' }}
+                >
+                  {({ navigation }) => (
+                    <ApprovalsScreen
+                      api={dashboardApi}
+                      getToken={controller.getToken}
+                      onSelectApproval={(requestId) =>
+                        navigation.navigate('ApprovalDetail', { requestId })
+                      }
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen
+                  name="ApprovalDetail"
+                  options={{ headerShown: true, title: 'Approval' }}
+                >
+                  {({ route }) => (
+                    <ApprovalDetailScreen
+                      requestId={route.params.requestId}
+                      api={dashboardApi}
+                      getToken={controller.getToken}
+                      onDecisionSaved={(changed) => {
+                        if (changed) {
+                          setApprovalCount((count) => Math.max(0, count - 1));
+                        }
+                      }}
+                    />
+                  )}
+                </Stack.Screen>
+                {state.me.role.trim().toLowerCase() === 'head' ? (
+                  <Stack.Screen
+                    name="HeadOverview"
+                    options={{ headerShown: true, title: 'Vertical overview' }}
+                  >
+                    {({ navigation }) => (
+                      <HeadOverviewScreen
+                        api={dashboardApi}
+                        getToken={controller.getToken}
+                        onSelectTask={(taskId) =>
+                          navigation.navigate('CreatedTaskDetail', { taskId })
+                        }
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
+              </>
             ) : null}
             {dashboardApi ? (
               <>
@@ -275,6 +378,7 @@ export function RootNavigator({
                   {({ route, navigation }) => (
                     <AhCreatedTaskDetailScreen
                       taskId={route.params.taskId}
+                      me={state.me}
                       dashboardApi={dashboardApi}
                       tasksApi={tasksApi}
                       getToken={controller.getToken}

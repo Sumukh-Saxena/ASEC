@@ -7,7 +7,12 @@ import {
   ENDPOINTS,
   Endpoint,
   MyAssignment,
+  Person,
+  ReassignTaskRequest,
+  ReassignTaskResponse,
   TaskAgreementResponse,
+  TaskEditRequest,
+  TaskEditResponse,
   TaskItem,
   TaskResponse,
   TaskStatusResponse,
@@ -16,6 +21,7 @@ import {
   taskCancelPath,
   taskClaimsPath,
   taskPath,
+  taskReassignPath,
   taskStatusPath,
   tasksPath,
 } from '../api/contract';
@@ -157,6 +163,27 @@ export function allowedTaskActions(task: TaskItem): AllowedTaskActions {
   return { canAccept, canDeny, canClaim, canStart, canComplete };
 }
 
+/**
+ * Mirrors the server's `_require_task_owner` (FR-TSK-16): Admin, the creator,
+ * or a Head who belongs to the task's responsible vertical. Only for deciding
+ * whether to offer editing controls; the backend still decides every request.
+ */
+export function canManageTask(me: Person | null, task: TaskItem): boolean {
+  if (me === null || task.cancellation !== 'ACTIVE') {
+    return false;
+  }
+  const role = me.role.trim().toLowerCase();
+  if (role === 'admin') {
+    return true;
+  }
+  if (me.id === task.creator_id) {
+    return true;
+  }
+  return (
+    role === 'head' && me.vertical_ids.includes(task.responsible_vertical_id)
+  );
+}
+
 export interface TasksApi {
   list(
     token: string,
@@ -191,6 +218,18 @@ export interface TasksApi {
     reason: string,
     idempotencyKey: string,
   ): Promise<CancelTaskResponse>;
+  edit(
+    token: string,
+    taskId: number,
+    body: TaskEditRequest,
+    idempotencyKey: string,
+  ): Promise<TaskEditResponse>;
+  reassign(
+    token: string,
+    taskId: number,
+    body: ReassignTaskRequest,
+    idempotencyKey: string,
+  ): Promise<ReassignTaskResponse>;
 }
 
 export class HttpTasksApi implements TasksApi {
@@ -316,6 +355,48 @@ export class HttpTasksApi implements TasksApi {
       body: { reason },
     });
     if (!isCancelTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async edit(
+    token: string,
+    taskId: number,
+    body: TaskEditRequest,
+    idempotencyKey: string,
+  ): Promise<TaskEditResponse> {
+    const endpoint = {
+      ...ENDPOINTS.editTask,
+      path: taskPath(taskId),
+    } as Endpoint;
+    const response = await this.client.request<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+      body,
+    });
+    if (!isTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async reassign(
+    token: string,
+    taskId: number,
+    body: ReassignTaskRequest,
+    idempotencyKey: string,
+  ): Promise<ReassignTaskResponse> {
+    const endpoint = {
+      ...ENDPOINTS.reassignTask,
+      path: taskReassignPath(taskId),
+    } as Endpoint;
+    const response = await this.client.request<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+      body,
+    });
+    if (!isTaskResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

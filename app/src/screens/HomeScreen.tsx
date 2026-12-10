@@ -17,10 +17,13 @@ export interface HomeScreenProps {
   /** Optional: the signed-in screen shows one quiet push line only. */
   push?: PushController;
   unreadCount?: number;
+  approvalCount?: number;
   onOpenMyTasks?: () => void;
   onOpenOpenTasks?: () => void;
   onOpenCreatedTasks?: () => void;
   onOpenCreateTask?: () => void;
+  onOpenVerticalOverview?: () => void;
+  onOpenApprovals?: () => void;
   onOpenNotifications?: () => void;
 }
 
@@ -33,10 +36,13 @@ export function HomeScreen({
   onSignOut,
   push,
   unreadCount = 0,
+  approvalCount = 0,
   onOpenMyTasks,
   onOpenOpenTasks,
   onOpenCreatedTasks,
   onOpenCreateTask,
+  onOpenVerticalOverview,
+  onOpenApprovals,
   onOpenNotifications,
 }: HomeScreenProps) {
   const pushState = usePushState(push);
@@ -64,6 +70,12 @@ export function HomeScreen({
         return 'Created tasks';
       case 'createTask':
         return 'Create task';
+      case 'verticalOverview':
+        return 'Vertical overview';
+      case 'approvals':
+        return approvalCount > 0
+          ? `Approvals (${approvalCount})`
+          : 'Approvals';
       case 'notifications':
         return unreadCount > 0
           ? `Notifications (${unreadCount})`
@@ -81,6 +93,10 @@ export function HomeScreen({
         return onOpenCreatedTasks;
       case 'createTask':
         return onOpenCreateTask;
+      case 'verticalOverview':
+        return onOpenVerticalOverview;
+      case 'approvals':
+        return onOpenApprovals;
       case 'notifications':
         return onOpenNotifications;
     }

@@ -39,9 +39,14 @@ describe('U4 role mapping and HomeScreen', () => {
     expect(getRoleHomeConfig('AH').actions).toEqual([
       'createdTasks',
       'createTask',
+      'approvals',
       'notifications',
     ]);
-    expect(getRoleHomeConfig('Head').actions).toEqual(['notifications']);
+    expect(getRoleHomeConfig('Head').actions).toEqual([
+      'verticalOverview',
+      'approvals',
+      'notifications',
+    ]);
     expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications']);
   });
 
@@ -99,9 +104,34 @@ describe('U4 role mapping and HomeScreen', () => {
     expect(screen.queryByText('Open tasks')).toBeNull();
   });
 
-  it.each(['Head', 'Admin'])(
-    'renders %s home with Notifications, unsupported note, and Sign out',
-    async (role) => {
+  it('renders Head home with overview, approvals, notifications and Sign out', async () => {
+    const onOverview = jest.fn();
+    const onApprovals = jest.fn();
+    const onNotifications = jest.fn();
+    const onSignOut = jest.fn();
+
+    await render(
+      <HomeScreen
+        me={{ id: 1, name: 'Lead', role: 'Head', vertical_ids: [1] }}
+        onSignOut={onSignOut}
+        onOpenVerticalOverview={onOverview}
+        onOpenApprovals={onApprovals}
+        onOpenNotifications={onNotifications}
+      />,
+    );
+    expect(screen.queryByText(/not in this version/i)).toBeNull();
+    await fireEvent.press(screen.getByText('Vertical overview'));
+    await fireEvent.press(screen.getByText('Approvals'));
+    await fireEvent.press(screen.getByText('Notifications'));
+    await fireEvent.press(screen.getByText('Sign out'));
+    expect(onOverview).toHaveBeenCalledTimes(1);
+    expect(onApprovals).toHaveBeenCalledTimes(1);
+    expect(onNotifications).toHaveBeenCalledTimes(1);
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders Admin home with Notifications, unsupported note, and Sign out', async () => {
+      const role = 'Admin';
       const onNotifications = jest.fn();
       const onSignOut = jest.fn();
 
@@ -118,8 +148,7 @@ describe('U4 role mapping and HomeScreen', () => {
       await fireEvent.press(screen.getByText('Sign out'));
       expect(onNotifications).toHaveBeenCalledTimes(1);
       expect(onSignOut).toHaveBeenCalledTimes(1);
-    },
-  );
+  });
 });
 
 describe('U4 shared ScreenState', () => {

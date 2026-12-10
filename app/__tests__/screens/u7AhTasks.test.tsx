@@ -98,6 +98,8 @@ function makeFakeTasksApi(overrides: Partial<TasksApi> = {}): TasksApi {
       task: makeTask({ id: 99 }),
     })),
     cancel: jest.fn(async () => ({ task_id: 21, cancelled: true })),
+    edit: jest.fn(),
+    reassign: jest.fn(),
     ...overrides,
   };
 }
@@ -108,6 +110,11 @@ function makeFakeDashboardApi(
   return {
     volunteer: jest.fn(),
     ah: jest.fn(async () => response),
+    verticals: jest.fn(async () => ({ verticals: [] })),
+    approvals: jest.fn(async () => ({ approvals: [] })),
+    approval: jest.fn(),
+    decideApproval: jest.fn(),
+    head: jest.fn(),
   };
 }
 

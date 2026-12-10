@@ -83,6 +83,7 @@ def test_route_table_is_exactly_the_classified_routes(
         f"{BASE}/logout": ("post",),
         "/me": ("get",),
         "/me/manager": ("get",),
+        "/verticals": ("get",),
         "/tasks": ("get", "post"),
         "/tasks/{task_id}": ("get", "patch"),
         "/tasks/{task_id}/claims": ("post",),

@@ -20,17 +20,24 @@ No key, request body or response body is ever logged here.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from backend.api.errors import ApiError
 from backend.config import IdempotencySettings
 from backend.db.connection import transaction
 
+logger = logging.getLogger("asec.api.idempotency")
+
 #: The one header name the API reads for this contract.
 KEY_HEADER = "Idempotency-Key"
+
+#: Cleanup runs at most once per hour per process; it is a housekeeping task,
+#: never a delivery dependency.
+CLEANUP_INTERVAL_SECONDS = 3600
 
 #: The table's CHECK uses the same character class and window.
 _KEY_PATTERN = re.compile(r"[A-Za-z0-9._:-]+")
@@ -163,3 +170,48 @@ def cleanup_expired(
             (now, batch_limit),
         )
         return int(cursor.rowcount)
+
+
+@dataclass
+class CleanupThrottle:
+    """The once-per-hour gate for :func:`cleanup_due` (one per process).
+
+    The wall-clock instant is injected like every other clock in the backend,
+    so tests move time explicitly and nothing sleeps. The attempt is marked
+    *before* the delete runs, which is what keeps a failing cleanup from
+    retrying on every tick.
+    """
+
+    interval_seconds: float = CLEANUP_INTERVAL_SECONDS
+    last_attempt: str | None = field(default=None, repr=False)
+
+    def due(self, now: str) -> bool:
+        if self.last_attempt is None:
+            return True
+        elapsed = datetime.fromisoformat(now) - datetime.fromisoformat(
+            self.last_attempt
+        )
+        return elapsed.total_seconds() >= self.interval_seconds
+
+
+def cleanup_due(
+    connection: sqlite3.Connection,
+    *,
+    now: str,
+    throttle: CleanupThrottle,
+    batch_limit: int,
+) -> int:
+    """Run one bounded cleanup at most once per throttle interval.
+
+    Returns the number of expired rows deleted (0 when throttled or failed).
+    A failure is logged by exception type only: cleanup is housekeeping and
+    must never affect a delivery or live tick (FR-NOT-04/05, NFR-REL-04/05).
+    """
+    if not throttle.due(now):
+        return 0
+    throttle.last_attempt = now
+    try:
+        return cleanup_expired(connection, now=now, batch_limit=batch_limit)
+    except Exception as error:  # noqa: BLE001 - housekeeping must not raise
+        logger.error("idempotency cleanup failed: %s", type(error).__name__)
+        return 0

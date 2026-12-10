@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
-import { CreateTaskRequest, Person } from '../api/contract';
+import { CreateTaskRequest, Person, VerticalSummary } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { TasksApi } from '../tasks/tasksApi';
@@ -32,6 +32,7 @@ export function CreateTaskScreen({
   onCreated,
 }: CreateTaskScreenProps) {
   const [volunteers, setVolunteers] = useState<Person[]>([]);
+  const [verticals, setVerticals] = useState<VerticalSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
 
@@ -39,11 +40,17 @@ export function CreateTaskScreen({
     me.vertical_ids[0] ?? null,
   );
   const [mode, setMode] = useState<'EXPLICIT' | 'OPEN'>('EXPLICIT');
+  const [taskType, setTaskType] = useState<'INTERNAL' | 'CROSS_VERTICAL'>(
+    'INTERNAL',
+  );
+  const [responsibleVerticalId, setResponsibleVerticalId] =
+    useState<number | null>(null);
   const [description, setDescription] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [peopleNeeded, setPeopleNeeded] = useState('1');
   const [validationError, setValidationError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const inFlightRef = useRef(false);
@@ -57,14 +64,24 @@ export function CreateTaskScreen({
       if (!token) {
         throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
       }
-      const res = await dashboardApi.ah(token);
+      const [res, verticalList] = await Promise.all([
+        dashboardApi.ah(token),
+        dashboardApi.verticals(token),
+      ]);
       setVolunteers(res.volunteers);
+      setVerticals(verticalList.verticals);
+      setResponsibleVerticalId(
+        verticalList.verticals.find(
+          (item) => item.id !== (me.vertical_ids[0] ?? null),
+        )?.id ??
+          null,
+      );
     } catch (error) {
       setLoadError(error);
     } finally {
       setLoading(false);
     }
-  }, [dashboardApi, getToken]);
+  }, [dashboardApi, getToken, me]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -90,6 +107,13 @@ export function CreateTaskScreen({
       setValidationError('Select a vertical.');
       return;
     }
+    if (
+      taskType === 'CROSS_VERTICAL' &&
+      (responsibleVerticalId === null || responsibleVerticalId === verticalId)
+    ) {
+      setValidationError('Select a different responsible vertical.');
+      return;
+    }
     if (mode === 'EXPLICIT' && selectedIds.length === 0) {
       setValidationError('Select at least one volunteer.');
       return;
@@ -99,10 +123,13 @@ export function CreateTaskScreen({
     if (mode === 'EXPLICIT') {
       body = {
         source_vertical_id: verticalId,
-        task_type: 'INTERNAL',
+        task_type: taskType,
         assignment_mode: 'EXPLICIT',
         description: trimmed,
         assignee_person_ids: [...selectedIds].sort((a, b) => a - b),
+        ...(taskType === 'CROSS_VERTICAL'
+          ? { responsible_vertical_id: responsibleVerticalId ?? undefined }
+          : {}),
       };
     } else {
       const needed = Number(peopleNeeded.trim());
@@ -112,16 +139,20 @@ export function CreateTaskScreen({
       }
       body = {
         source_vertical_id: verticalId,
-        task_type: 'INTERNAL',
+        task_type: taskType,
         assignment_mode: 'OPEN',
         description: trimmed,
         assignee_person_ids: [],
         people_needed: needed,
+        ...(taskType === 'CROSS_VERTICAL'
+          ? { responsible_vertical_id: responsibleVerticalId ?? undefined }
+          : {}),
       };
     }
 
     setValidationError(null);
     setSubmitError(null);
+    setSuccessMessage(null);
     inFlightRef.current = true;
     setSubmitting(true);
 
@@ -138,6 +169,10 @@ export function CreateTaskScreen({
       }
       const res = await tasksApi.create(token, body, idempotencyKey);
       pendingRef.current = null;
+      if (res.approval_state === 'PENDING') {
+        setSuccessMessage('Sent for approval');
+        return;
+      }
       onCreated(res.task.id);
     } catch (error) {
       setSubmitError(messageForApiError(error));
@@ -174,7 +209,14 @@ export function CreateTaskScreen({
               key={vid}
               testID={`vertical-chip-${vid}`}
               accessibilityRole="button"
-              onPress={() => setVerticalId(vid)}
+              onPress={() => {
+                setVerticalId(vid);
+                if (responsibleVerticalId === vid) {
+                  setResponsibleVerticalId(
+                    verticals.find((item) => item.id !== vid)?.id ?? null,
+                  );
+                }
+              }}
               style={[styles.chip, selected ? styles.chipSelected : null]}
             >
               <Text
@@ -186,6 +228,58 @@ export function CreateTaskScreen({
           );
         })}
       </View>
+
+      <Text style={styles.label}>Task type</Text>
+      <View style={styles.chipRow}>
+        <Pressable
+          testID="task-type-same-vertical"
+          accessibilityRole="button"
+          onPress={() => setTaskType('INTERNAL')}
+          style={[styles.chip, taskType === 'INTERNAL' ? styles.chipSelected : null]}
+        >
+          <Text style={[styles.chipText, taskType === 'INTERNAL' ? styles.chipTextSelected : null]}>
+            Same vertical
+          </Text>
+        </Pressable>
+        <Pressable
+          testID="task-type-another-vertical"
+          accessibilityRole="button"
+          onPress={() => setTaskType('CROSS_VERTICAL')}
+          style={[styles.chip, taskType === 'CROSS_VERTICAL' ? styles.chipSelected : null]}
+        >
+          <Text style={[styles.chipText, taskType === 'CROSS_VERTICAL' ? styles.chipTextSelected : null]}>
+            Another vertical
+          </Text>
+        </Pressable>
+      </View>
+      {taskType === 'CROSS_VERTICAL' ? (
+        <>
+          <Text style={styles.label}>Responsible vertical</Text>
+          <View style={styles.chipRow}>
+            {verticals
+              .filter((item) => item.id !== verticalId)
+              .map((item) => {
+                const selected = responsibleVerticalId === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    testID={`responsible-vertical-${item.id}`}
+                    accessibilityRole="button"
+                    onPress={() => setResponsibleVerticalId(item.id)}
+                    style={[styles.chip, selected ? styles.chipSelected : null]}
+                  >
+                    <Text style={[styles.chipText, selected ? styles.chipTextSelected : null]}>
+                      {item.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            {verticals.filter((item) => item.id !== verticalId).length === 0 ? (
+              <Text style={styles.errorText}>No other verticals available.</Text>
+            ) : null}
+          </View>
+        </>
+      ) : null}
 
       <Text style={styles.label}>Assignment mode</Text>
       <View style={styles.chipRow}>
@@ -272,6 +366,7 @@ export function CreateTaskScreen({
         <Text style={styles.errorText}>{validationError}</Text>
       ) : null}
       {submitError ? <Text style={styles.errorText}>{submitError}</Text> : null}
+      {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
 
       <Pressable
         testID="create-task-submit"
@@ -343,6 +438,12 @@ const styles = StyleSheet.create({
     color: '#b91c1c',
     marginTop: 12,
     fontSize: 14,
+  },
+  successText: {
+    color: '#166534',
+    marginTop: 12,
+    fontSize: 15,
+    fontWeight: '600',
   },
   submitButton: {
     backgroundColor: '#1f2937',

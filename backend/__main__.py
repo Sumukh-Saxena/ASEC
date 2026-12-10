@@ -38,6 +38,7 @@ from backend.config import (
     load_api_settings,
     load_config,
     load_discord_settings,
+    load_idempotency_settings,
     load_notification_settings,
     load_production_flag,
     load_sqlite_settings,
@@ -480,6 +481,7 @@ def _run_live(
         discord_settings = load_discord_settings(config)
         worker_settings = load_worker_settings(config)
         sqlite_settings = load_sqlite_settings(config)
+        idempotency_settings = load_idempotency_settings(config)
         ai = build_ai_adapters(load_ai_settings(config))
     except ConfigError as error:
         print(str(error), file=sys.stderr)
@@ -510,9 +512,14 @@ def _run_live(
             check_live_start(source, channel_id=channel_id)
         failures: dict[int, int] = {}
         sender = LogAlertSender()
+        # The API package is imported lazily by the composition root (see
+        # tests/test_api_imports.py), exactly once per process.
+        from backend.api.idempotency import CleanupThrottle, cleanup_due
+
+        cleanup_throttle = CleanupThrottle()
 
         def run_cycle() -> LiveTickResult:
-            return run_live_tick(
+            result = run_live_tick(
                 connection,
                 source=source,
                 now=now,
@@ -527,6 +534,15 @@ def _run_live(
                 classifier=ai.classifier,
                 generator=ai.generator,
             )
+            # Housekeeping only: bounded and throttled, and it never surfaces
+            # an error into the tick (see backend.api.idempotency.cleanup_due).
+            cleanup_due(
+                connection,
+                now=now(),
+                throttle=cleanup_throttle,
+                batch_limit=idempotency_settings.cleanup_batch,
+            )
+            return result
 
         if once:
             _print_live_counts(run_cycle())
@@ -638,6 +654,7 @@ def _run_deliver(
         worker_settings = load_worker_settings(config)
         notification_settings = load_notification_settings(config)
         sqlite_settings = load_sqlite_settings(config)
+        idempotency_settings = load_idempotency_settings(config)
         # Checked before the sender factory so a fake sender cannot hide a
         # missing service account in tests or in a misconfigured deployment.
         config.require(FCM_SERVICE_ACCOUNT_JSON_KEY)
@@ -673,17 +690,30 @@ def _run_deliver(
                     print(_provider_refusal(error), file=sys.stderr)
                     return 2
 
+                # Lazy composition-root import; see tests/test_api_imports.py.
+                from backend.api.idempotency import CleanupThrottle, cleanup_due
+
+                cleanup_throttle = CleanupThrottle()
+
                 def tick(instant: str) -> None:
                     if is_delivery_paused(connection):
                         _print_delivery_counts(DeliveryBatch(0, 0, 0, 0))
-                        return
-                    _print_delivery_counts(
-                        run_delivery_tick(
-                            connection,
-                            push=sender,
-                            now=instant,
-                            settings=notification_settings,
+                    else:
+                        _print_delivery_counts(
+                            run_delivery_tick(
+                                connection,
+                                push=sender,
+                                now=instant,
+                                settings=notification_settings,
+                            )
                         )
+                    # Housekeeping only: bounded and throttled, and it never
+                    # surfaces an error into the tick (NFR-REL-04/05).
+                    cleanup_due(
+                        connection,
+                        now=instant,
+                        throttle=cleanup_throttle,
+                        batch_limit=idempotency_settings.cleanup_batch,
                     )
 
                 if once:

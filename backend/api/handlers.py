@@ -608,6 +608,24 @@ def me_manager(
     return {"manager": visible_person_payload(manager, fields)}
 
 
+@router.get("/verticals")
+def list_verticals(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Read-only picker data: vertical ids and names only (all roles)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VERTICAL_LIST")
+        rows = state.connection.execute(
+            "SELECT id, name FROM vertical ORDER BY id"
+        ).fetchall()
+    return {
+        "verticals": [
+            {"id": int(row["id"]), "name": str(row["name"])} for row in rows
+        ]
+    }
+
+
 # ---------------------------------------------------------------------------
 # Tasks (FR-TSK-*)
 # ---------------------------------------------------------------------------
@@ -807,8 +825,7 @@ def edit_task(
             )
             return 200, {"task": task_payload(summary)}
 
-        status, payload = _execute(work)
-    return _json_response(payload, status)
+        return _run_mutation(request, state, person, "TASK_EDIT", work)
 
 
 @router.post("/tasks/{task_id}/reassign")
@@ -918,22 +935,19 @@ def edit_proposal(
     changes = _proposal_edit(body)
     with _request_state(request) as state:
         _authorize(state.connection, person, "PROPOSAL_EDIT", proposal_id)
-        status, payload = _execute(
-            lambda: (
-                200,
-                edit_result_payload(
-                    review.save_proposal_edit(
-                        state.connection,
-                        proposal_id,
-                        actor_person_id=person.person_id,
-                        expected_revision_number=body.expected_revision_number,
-                        changes=changes,
-                        config=request.app.state.config,
-                    )
-                ),
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = review.save_proposal_edit(
+                state.connection,
+                proposal_id,
+                actor_person_id=person.person_id,
+                expected_revision_number=body.expected_revision_number,
+                changes=changes,
+                config=request.app.state.config,
             )
-        )
-    return _json_response(payload, status)
+            return 200, edit_result_payload(result)
+
+        return _run_mutation(request, state, person, "PROPOSAL_EDIT", work)
 
 
 @router.post("/proposals/{proposal_id}/accept")

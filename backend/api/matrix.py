@@ -408,6 +408,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "AUTH_LOGOUT",
         "ME",
         "ME_MANAGER",
+        "VERTICAL_LIST",
         "NOTIFICATION_LIST",
         "NOTIFICATION_READ",
         "PUSH_ENDPOINT_REGISTER",
@@ -434,6 +435,12 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "ME_MANAGER",
         "any signed-in person reads their own direct manager (only while active)",
         SUBJECT_PERSON, ALL_ROLES,
+    ),
+    _role_operation(
+        "VERTICAL_LIST",
+        "any signed-in role reads vertical ids and names for pickers",
+        SUBJECT_NONE,
+        ALL_ROLES,
     ),
     _role_operation(
         "TASK_CREATE",
@@ -603,6 +610,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/auth/logout"): "AUTH_LOGOUT",
     ("GET", "/me"): "ME",
     ("GET", "/me/manager"): "ME_MANAGER",
+    ("GET", "/verticals"): "VERTICAL_LIST",
     ("POST", "/tasks"): "TASK_CREATE",
     ("GET", "/tasks"): "TASK_LIST",
     ("GET", "/tasks/{task_id}"): "TASK_VIEW",

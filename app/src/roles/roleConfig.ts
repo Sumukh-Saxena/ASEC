@@ -13,6 +13,8 @@ export type HomeActionKey =
   | 'openTasks'
   | 'createdTasks'
   | 'createTask'
+  | 'verticalOverview'
+  | 'approvals'
   | 'notifications';
 
 export interface RoleHomeConfig {
@@ -52,14 +54,22 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.ah,
-      actions: ['createdTasks', 'createTask', 'notifications'],
+      actions: ['createdTasks', 'createTask', 'approvals', 'notifications'],
       unsupportedNote: null,
     };
   }
-  if (roleKey === 'head' || roleKey === 'admin') {
+  if (roleKey === 'head') {
     return {
       roleKey,
-      label: ROLE_LABELS[roleKey],
+      label: ROLE_LABELS.head,
+      actions: ['verticalOverview', 'approvals', 'notifications'],
+      unsupportedNote: null,
+    };
+  }
+  if (roleKey === 'admin') {
+    return {
+      roleKey,
+      label: ROLE_LABELS.admin,
       actions: ['notifications'],
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };

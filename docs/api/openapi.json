@@ -2082,6 +2082,27 @@
         },
         "summary": "Update Status"
       }
+    },
+    "/verticals": {
+      "get": {
+        "description": "Read-only picker data: vertical ids and names only (all roles).",
+        "operationId": "list_verticals_verticals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Verticals Verticals Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Verticals"
+      }
     }
   },
   "x-asec-error-codes": {

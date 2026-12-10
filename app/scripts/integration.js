@@ -45,10 +45,12 @@ const FIXTURE_PATH = path.join(
 
 /** Roll numbers from `seed-fake`'s deterministic roster. Synthetic values. */
 const KNOWN_VOLUNTEER = 'FAKE-VOL-01';
-const OTHER_VOLUNTEER = 'FAKE-VOL-02';
+const OTHER_VOLUNTEER = 'FAKE-VOL-03';
 const OTHER_AH = 'FAKE-AH-01';
 const OTHER_HEAD = 'FAKE-HEAD-01';
-const RATE_LIMIT_ROLL = 'FAKE-VOL-03';
+const RESPONSIBLE_HEAD = 'FAKE-HEAD-02';
+const ADMIN = 'FAKE-ADMIN-01';
+const RATE_LIMIT_ROLL = 'FAKE-VOL-05';
 const UNKNOWN_ROLL = 'FAKE-NOBODY-99';
 
 const SERVER_START_TIMEOUT_MS = 60_000;
@@ -568,7 +570,15 @@ async function main() {
       sessionClient,
     );
     const tasksApi = new real.tasksApi.HttpTasksApi(sessionClient);
+    const taskApi = tasksApi;
     const dashboardApi = new real.dashboardApi.HttpDashboardApi(sessionClient);
+
+    const verticals = await attempt(() => dashboardApi.verticals(token));
+    if (!verticals.ok) {
+      fail(`compiled-client GET /verticals failed: ${JSON.stringify(describeError(verticals.error))}`);
+    } else {
+      checkShape('GET /verticals', verticals.value, fixture.responses['GET /verticals'].body);
+    }
 
     const emptyNotifs = await attempt(() => notificationsApi.list(token));
     if (!emptyNotifs.ok) {
@@ -594,7 +604,8 @@ async function main() {
       );
     }
 
-    // Sign in as FAKE-AH-01 to create one task (setup only via rawJson)
+    // Sign in as the AH and both volunteers to exercise create/edit/reassign
+    // through the compiled app client, not raw HTTP.
     const ahBefore = consoleReader.countFor(OTHER_AH);
     const ahOtp = await attempt(() => api.requestOtp(OTHER_AH));
     if (!ahOtp.ok) {
@@ -615,25 +626,146 @@ async function main() {
             ? ahMe.value.person.vertical_ids[0]
             : 1;
 
-        const createdTask = await rawJson(
-          baseUrl,
-          'POST',
-          '/tasks',
-          {
-            source_vertical_id: verticalId,
-            task_type: 'INTERNAL',
-            assignment_mode: 'EXPLICIT',
-            description: 'Integration stage check',
-            assignee_person_ids: [me.value.person.id],
-          },
-          ahToken,
-          real.client.newIdempotencyKey(),
-        );
-        if (createdTask.status !== 201 || !createdTask.body?.task?.id) {
-          fail(`raw POST /tasks failed: status=${createdTask.status}`);
+        // S4: create a cross-vertical task, then review it as the Head of the
+        // responsible vertical using only the compiled application clients.
+        const targetVertical = verticals.ok
+          ? verticals.value.verticals.find((item) => item.id !== verticalId)
+          : null;
+        const headOtpFrom = consoleReader.countFor(RESPONSIBLE_HEAD);
+        const headOtp = await attempt(() => api.requestOtp(RESPONSIBLE_HEAD));
+        if (!headOtp.ok || !targetVertical) {
+          fail(`S4 approval setup failed: ${headOtp.ok ? 'no responsible vertical found' : JSON.stringify(describeError(headOtp.error))}`);
         } else {
-          const taskId = createdTask.body.task.id;
-          log(`raw POST /tasks -> 201 task id=${taskId}`);
+          const headCode = await consoleReader.waitFor(RESPONSIBLE_HEAD, headOtpFrom);
+          const headSession = await attempt(() => sessionApi.verifyOtp(RESPONSIBLE_HEAD, headCode.code));
+          if (!headSession.ok) {
+            fail(`POST /auth/verify (responsible Head) failed: ${JSON.stringify(describeError(headSession.error))}`);
+          } else {
+            const headToken = headSession.value.token;
+            const crossTask = await attempt(() => taskApi.create(ahToken, {
+              source_vertical_id: verticalId,
+              task_type: 'CROSS_VERTICAL',
+              responsible_vertical_id: targetVertical.id,
+              assignment_mode: 'OPEN',
+              description: 'Integration cross vertical approval',
+              assignee_person_ids: [],
+              people_needed: 2,
+            }, real.client.newIdempotencyKey()));
+            if (!crossTask.ok) {
+              fail(`compiled-client POST /tasks (cross-vertical) rejected: ${JSON.stringify(describeError(crossTask.error))}`);
+            } else {
+              log(`compiled-client POST /tasks (cross-vertical) -> accepted, approval=${crossTask.value.approval_state}`);
+              checkShape('POST /tasks (cross-vertical)', crossTask.value, fixture.responses['POST /tasks (cross-vertical)'].body);
+              const approvals = await attempt(() => dashboardApi.approvals(headToken));
+              if (!approvals.ok) {
+                fail(`compiled-client GET /approvals failed: ${JSON.stringify(describeError(approvals.error))}`);
+              } else {
+                checkShape('GET /approvals', approvals.value, fixture.responses['GET /approvals'].body);
+                const request = approvals.value.approvals.find((item) => item.task_id === crossTask.value.task.id);
+                if (!request) {
+                  fail('S4 approval request not present for responsible Head');
+                } else {
+                  const approvalDetail = await attempt(() => dashboardApi.approval(headToken, request.request_id));
+                  if (!approvalDetail.ok) {
+                    fail(`compiled-client GET /approvals/{id} failed: ${JSON.stringify(describeError(approvalDetail.error))}`);
+                  } else {
+                    checkShape('GET /approvals/{id}', approvalDetail.value, fixture.responses['GET /approvals/{id}'].body);
+                  }
+                  const decision = await attempt(() => dashboardApi.decideApproval(
+                    headToken,
+                    request.request_id,
+                    { decision: 'APPROVED' },
+                    real.client.newIdempotencyKey(),
+                  ));
+                  if (!decision.ok) {
+                    fail(`compiled-client POST /approvals/{id}/decision rejected: ${JSON.stringify(describeError(decision.error))}`);
+                  } else {
+                    log(`compiled-client POST /approvals/{id}/decision -> accepted, decision=${decision.value.decision}`);
+                    checkShape('POST /approvals/{id}/decision', decision.value, fixture.responses['POST /approvals/{id}/decision'].body);
+                  }
+                  const headDash = await attempt(() => dashboardApi.head(headToken));
+                  if (!headDash.ok) {
+                    fail(`compiled-client GET /dashboard/head failed: ${JSON.stringify(describeError(headDash.error))}`);
+                  } else {
+                    checkShape('GET /dashboard/head', headDash.value, fixture.responses['GET /dashboard/head'].body);
+                  }
+                }
+              }
+            }
+            await attempt(() => sessionApi.logout(headToken));
+          }
+        }
+
+        const adminOtpFrom = consoleReader.countFor(ADMIN);
+        const adminOtp = await attempt(() => api.requestOtp(ADMIN));
+        if (!adminOtp.ok) {
+          fail(`POST /auth/otp (Admin) failed: ${JSON.stringify(describeError(adminOtp.error))}`);
+        } else {
+          const adminCode = await consoleReader.waitFor(ADMIN, adminOtpFrom);
+          const adminSession = await attempt(() => sessionApi.verifyOtp(ADMIN, adminCode.code));
+          if (!adminSession.ok) {
+            fail(`POST /auth/verify (Admin) failed: ${JSON.stringify(describeError(adminSession.error))}`);
+          } else {
+            const adminDash = await attempt(() => dashboardApi.ah(adminSession.value.token));
+            if (!adminDash.ok) {
+              fail(`compiled-client GET /dashboard/ah (Admin) failed: ${JSON.stringify(describeError(adminDash.error))}`);
+            } else {
+              log(`compiled-client GET /dashboard/ah (Admin) -> accepted, direct-report volunteers=${adminDash.value.volunteers.length}`);
+              if (adminDash.value.volunteers.length !== 0) {
+                fail('Admin AH dashboard returned volunteers despite Admin having no direct-report volunteers in the fake roster');
+              }
+            }
+            await attempt(() => sessionApi.logout(adminSession.value.token));
+          }
+        }
+
+        const otherVolBefore = consoleReader.countFor(OTHER_VOLUNTEER, 0);
+        const otherVolOtp = await attempt(() => api.requestOtp(OTHER_VOLUNTEER));
+        if (!otherVolOtp.ok) {
+          fail(`POST /auth/otp (replacement volunteer) failed: ${JSON.stringify(describeError(otherVolOtp.error))}`);
+        }
+        const otherVolCode = otherVolOtp.ok
+          ? await consoleReader.waitFor(OTHER_VOLUNTEER, otherVolBefore)
+          : null;
+        const otherVolSession = otherVolCode
+          ? await attempt(() => sessionApi.verifyOtp(OTHER_VOLUNTEER, otherVolCode.code))
+          : { ok: false, error: new Error('OTP request failed') };
+        if (!otherVolSession.ok) {
+          fail(`POST /auth/verify (replacement volunteer) failed: ${JSON.stringify(describeError(otherVolSession.error))}`);
+        }
+        const otherVolMe = otherVolSession.ok
+          ? await attempt(() => sessionApi.me(otherVolSession.value.token))
+          : { ok: false, error: new Error('sign-in failed') };
+        if (!otherVolMe.ok) {
+          fail(`GET /me (replacement volunteer) failed: ${JSON.stringify(describeError(otherVolMe.error))}`);
+        }
+
+        const createdTask = ahMe.ok
+          ? await attempt(() => taskApi.create(ahToken, {
+              source_vertical_id: verticalId,
+              task_type: 'INTERNAL',
+              assignment_mode: 'EXPLICIT',
+              description: 'Integration stage check',
+              assignee_person_ids: [me.value.person.id],
+            }, real.client.newIdempotencyKey()))
+          : { ok: false, error: new Error('AH profile failed') };
+        if (!createdTask.ok || !createdTask.value.task?.id) {
+          fail(`compiled-client POST /tasks failed: ${JSON.stringify(describeError(createdTask.error))}`);
+        } else {
+          const taskId = createdTask.value.task.id;
+          log(`compiled-client POST /tasks -> accepted, task id=${taskId}`);
+          checkShape('POST /tasks', createdTask.value, fixture.responses['POST /tasks'].body);
+
+          const editedTask = await attempt(() => taskApi.edit(ahToken, taskId, {
+            expected_version: createdTask.value.task.version,
+            description: 'Integration stage check edited',
+          }, real.client.newIdempotencyKey()));
+          if (!editedTask.ok) {
+            fail(`compiled-client PATCH /tasks/{id} rejected: ${JSON.stringify(describeError(editedTask.error))}`);
+          } else {
+            log(`compiled-client PATCH /tasks/{id} -> accepted, version=${editedTask.value.task.version}`);
+            checkShape('PATCH /tasks/{id}', editedTask.value, fixture.responses['PATCH /tasks/{id}'].body);
+          }
 
           const tasksList = await attempt(() => tasksApi.list(token));
           if (!tasksList.ok) {
@@ -683,6 +815,20 @@ async function main() {
             );
           }
 
+          if (editedTask.ok && otherVolMe.ok) {
+            const reassignedTask = await attempt(() => taskApi.reassign(ahToken, taskId, {
+              expected_version: editedTask.value.task.version,
+              remove: [me.value.person.id],
+              add: [otherVolMe.value.person.id],
+            }, real.client.newIdempotencyKey()));
+            if (!reassignedTask.ok) {
+              fail(`compiled-client POST /tasks/{id}/reassign rejected: ${JSON.stringify(describeError(reassignedTask.error))}`);
+            } else {
+              log(`compiled-client POST /tasks/{id}/reassign -> accepted, version=${reassignedTask.value.task.version}`);
+              checkShape('POST /tasks/{id}/reassign', reassignedTask.value, fixture.responses['POST /tasks/{id}/reassign'].body);
+            }
+          }
+
           if (notifs.ok && notifs.value.notifications.length > 0) {
             const notifId = notifs.value.notifications[0].notification_id;
             const marked = await attempt(() =>
@@ -720,6 +866,9 @@ async function main() {
         }
 
         await attempt(() => sessionApi.logout(ahToken));
+        if (otherVolSession.ok) {
+          await attempt(() => sessionApi.logout(otherVolSession.value.token));
+        }
       }
     }
 
