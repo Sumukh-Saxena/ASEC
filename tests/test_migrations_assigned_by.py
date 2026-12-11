@@ -14,8 +14,6 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-import pytest
-
 from backend.db.connection import connect
 from backend.db.migrations import MIGRATIONS_DIR, apply_migrations
 from tests.api_fixtures import WORLD_AT, assign, make_task

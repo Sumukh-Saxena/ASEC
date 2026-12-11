@@ -18,8 +18,8 @@ from backend.api.matrix import OPERATIONS, ROUTE_OPERATIONS  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     AH_ROLL,
     HEAD_ROLL,
-    VOLUNTEER_ROLL,
     VOLUNTEER2_ROLL,
+    VOLUNTEER_ROLL,
     ApiHarness,
     build_harness,
     count,

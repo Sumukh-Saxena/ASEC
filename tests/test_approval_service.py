@@ -958,7 +958,7 @@ def test_head_cross_vertical_accept_has_no_request_history(
     assert conn.execute("SELECT COUNT(*) FROM approval_request").fetchone()[0] == 0
 
 # ---------------------------------------------------------------------------
-# Feature 1 — "Assigned by" (owner decision 2026-12-11)
+# Feature 1 â€” "Assigned by" (owner decision 2026-12-11)
 # ---------------------------------------------------------------------------
 
 
