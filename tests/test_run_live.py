@@ -23,6 +23,7 @@ from backend.config import Config
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
 from backend.discord_adapter import HttpResponse
+from backend.heartbeat import read_heartbeat
 
 TS = "2026-01-01T00:00:00+00:00"
 TOKEN = "test-token-not-a-secret"
@@ -55,8 +56,8 @@ class InterruptingSleep:
         raise KeyboardInterrupt
 
 
-def _http(body: bytes = b"[]") -> HttpResponse:
-    return HttpResponse(status=200, headers={}, body=body)
+def _http(body: bytes = b"[]", *, status: int = 200) -> HttpResponse:
+    return HttpResponse(status=status, headers={}, body=body)
 
 
 def _entry(message_id: str, content: str) -> dict[str, Any]:
@@ -112,9 +113,10 @@ def test_run_live_once_uses_asec_db_path_and_prints_counts_only(
     transport = FakeTransport([_http(body), _http(body)])
 
     code = main(
-        ["run-live", "--once"],
+        ["run-live", "--interval-seconds", "7", "--once"],
         config=_config(database),
         transport=transport,
+        now=lambda: TS,
     )
 
     captured = capsys.readouterr()
@@ -134,6 +136,46 @@ def test_run_live_once_uses_asec_db_path_and_prints_counts_only(
     finally:
         connection.close()
     assert count == 1
+    heartbeat = read_heartbeat(database, process="worker")
+    assert heartbeat.timestamp == TS
+    assert heartbeat.interval_seconds == 7
+
+
+def test_failed_run_live_tick_does_not_write_heartbeat(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database = _seeded_database(tmp_path)
+    transport = FakeTransport([_http(), _http(status=503)])
+
+    code = main(
+        ["run-live", "--interval-seconds", "11", "--once"],
+        config=_config(database),
+        transport=transport,
+        now=lambda: TS,
+    )
+
+    assert code == 0
+    assert not Path(f"{database}.worker.heartbeat").exists()
+    capsys.readouterr()
+
+
+def test_continuous_run_live_writes_after_successful_tick(
+    tmp_path: Path,
+) -> None:
+    database = _seeded_database(tmp_path)
+    transport = FakeTransport([_http(), _http()])
+    sleep = InterruptingSleep()
+
+    code = main(
+        ["run-live", "--interval-seconds", "6"],
+        config=_config(database),
+        transport=transport,
+        sleep=sleep,
+        now=lambda: TS,
+    )
+
+    assert code == 0
+    assert read_heartbeat(database, process="worker").interval_seconds == 6
 
 
 def test_run_live_refuses_the_production_database_path_after_resolving(

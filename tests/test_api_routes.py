@@ -78,6 +78,7 @@ def test_route_table_is_exactly_the_classified_routes(
     schema = _schema_routes(harness.app)
     assert {
         "/healthz": ("get",),
+        "/readyz": ("get",),
         f"{BASE}/otp": ("post",),
         f"{BASE}/verify": ("post",),
         f"{BASE}/logout": ("post",),

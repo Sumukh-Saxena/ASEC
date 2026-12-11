@@ -1,0 +1,28 @@
+[Unit]
+Description=ASEC notification delivery worker
+Wants=network-online.target
+After=network-online.target asec-api.service
+
+[Service]
+Type=simple
+User=asec
+Group=asec
+EnvironmentFile=/etc/asec/asec.env
+Environment=READYZ_EXPECT_WORKER=true
+Environment=READYZ_EXPECT_DELIVERY=true
+LoadCredential=FCM_SERVICE_ACCOUNT_JSON:/etc/asec/firebase-service-account.json
+Environment=FCM_SERVICE_ACCOUNT_FILE=%d/FCM_SERVICE_ACCOUNT_JSON
+ExecStart=/opt/asec/deploy/linux/with-fcm-service-account /opt/asec/.venv/bin/python -m backend deliver
+Restart=on-failure
+RestartSec=5s
+StateDirectory=asec
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/asec /var/backups/asec
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -3,7 +3,7 @@
 `.agent/HANDOFF.md` is retained as the original historical handoff; use this file for current status.
 
 ## Status
-Current unit: S8 DONE
+Current unit: S13 checklist implemented; owner validation pending
 Last updated: 2026-12-11
 
 ## Baseline (first session)
@@ -36,23 +36,64 @@ Last updated: 2026-12-11
 - [x] S6   Backend: consent record and privacy notice endpoints (new migration)         (REVIEW; DONE 2026-12-10)
 - [x] S7   App: consent screen gate                                                     (AUTO; DONE 2026-12-10)
 - [x] S8   Backend: client-address handling, per-address rate limit, security headers   (REVIEW; DONE 2026-12-11)
-- [ ] S9   Backend: /readyz and worker/deliver heartbeats                               (AUTO)
-- [ ] S10  Backend: backup, restore, migrate-with-backup commands                       (REVIEW)
-- [ ] S11  App/native: release signing from outside the repo, versioning, RELEASE.md    (REVIEW)
-- [ ] S12  Ops files: deploy templates, RUNBOOK.md, CI hardening                        (REVIEW)
+- [x] S9   Backend: /readyz and worker/deliver heartbeats                               (AUTO; DONE 2026-12-11)
+- [x] S10  Backend: backup, restore, migrate-with-backup commands                       (REVIEW; DONE 2026-12-11)
+- [x] S11  App/native: release signing from outside the repo, versioning, RELEASE.md    (REVIEW; DONE 2026-12-11)
+- [x] S12  Ops files: deploy templates, RUNBOOK.md, CI hardening                        (REVIEW; DONE 2026-12-11)
 - [ ] S13  Owner: second phone test, failure drill, release freeze checklist            (OWNER)
 
 ## Facts learned (save anything that took effort to find: paths, names, conventions)
 - Node/npm on this machine is via fnm: `C:\Users\sumuk\AppData\Roaming\fnm\node-versions\v24.16.0\installation` must be prepended to `$env:PATH` in non-interactive shells.
 - `_render_event` in `backend/notification_delivery.py` renders all 9 task events with `deep_link=None` currently.
+
+## S11 completion (REVIEW; approved 2026-12-11)
+- Release signing reads only external Gradle user properties or `ASEC_RELEASE_*` environment variables; missing release configuration fails with an actionable message and debug builds continue using the debug signer. Android version `1.0` / code `1` has one source in `app/android/release-version.properties`.
+- Added `docs/RELEASE.md`, including prompted key generation, external storage, the key-loss uninstall/reinstall warning, version bumping, short-path build, signature/version checks and distribution guidance. Metro canonicalizes the project root and watches the alias so builds work from a Windows drive alias.
+- Tests: initial S11 configuration tests were RED before implementation; final targeted tests passed (2 suites / 7 tests). Full app Jest passed (29 suites / 242 tests); typecheck, lint and `git diff --check` passed.
+- Android verification from the short alias: debug and release builds succeeded. Release used only a throwaway temporary PKCS12 keystore; `apksigner verify --print-certs` succeeded; APK metadata was `com.asec.app`, version `1.0` / code `1`; merged release manifest had `usesCleartextTraffic=false`. The temporary key and credentials were removed. The ignored release APK remains signed with that throwaway key and must not be distributed.
+- No owner signing material was accessed. No files staged or committed.
+- Next unit: S12 (ops files, RUNBOOK.md, CI hardening; REVIEW).
+
+## S12 mini-plan (REVIEW; approved 2026-12-11)
+- Scope: original Sprint 2 S12 only — Linux systemd/API-worker-delivery units and FCM wrapper; Windows scheduled tasks; Caddy and key-name-only environment examples; `docs/RUNBOOK.md`; CI pins, app checks and secret scanning.
+- Requirements supported: NFR-REL-04, NFR-SEC-01 and NFR-SEC-06. S12 is operational readiness work, not a new direct SRS requirement.
+- Tests first: `tests/test_s12_ops.py` checks deployment assets, restart/hardening, secret handling, runbook coverage, full-SHA pins, app checks and redacted secret-scanning configuration.
+- RED observed: `.venv\Scripts\python.exe -m pytest tests\test_s12_ops.py -q` → 9 failed because the S12 deployment/runbook files and CI requirements are absent.
+- Implementation keeps database/WAL and backup paths writable, enables readiness expectations for supervised processes, and never includes secret values in the environment example or scanner reports.
+- Windows verification will parse the task-registration script without registering tasks. Linux systemd and Caddy validation will be reported unavailable on this Windows host if their validators remain absent.
+- Mutation checks: remove a service restart directive; add a value to the environment example. Each must fail the contract test, then be restored and pass.
+- Gate: focused S12 tests, full backend pytest once, Ruff, mypy, OpenAPI freshness, app typecheck/lint/tests, and `git diff --check`.
+- Files expected: `deploy/linux/*`, `deploy/windows/*`, `deploy/Caddyfile.example`, `deploy/asec.env.example`, `docs/RUNBOOK.md`, `.github/workflows/ci.yml`, `tests/test_s12_ops.py`, `docs/SPRINT_HANDOFF.md`, and the S11 progress reconciliation in `docs/APP_PROGRESS.md`.
+- No new application/runtime dependency, no host task registration, no real credentials, no destructive production drill, no staging or commit.
+- Changed: `tests/test_s12_ops.py` — added S12 contract checks first; RED observed (9 failed).
+- Changed: `docs/APP_PROGRESS.md` — reconciled S11 completion from the observed S11 verification report; S11 is now checked in the queue.
+- Changed during S12 implementation: Linux systemd units and FCM wrapper; Windows scheduled-task registration and runner; Caddy and key-name-only env templates; runbook; pinned CI backend/app/secret-scan jobs; S12 tests; deployment-readiness update.
+- Focused checks: `.venv\Scripts\python.exe -m pytest tests\test_s12_ops.py tests\test_api_imports.py -q` → 16 passed. Both Windows deployment scripts parsed successfully with `System.Management.Automation.Language.Parser`; tasks were not registered.
+- S12 mutation 1: changed API unit `Restart=on-failure` to `Restart=always`; `test_linux_units_restart_harden_and_keep_sqlite_paths_writable` failed as expected. Restored the original unit; SHA-256 matches `3F70B44DE5411CEF99EEAB05BCA41C4108DD6C81C09B6C130DE12A7775D31C9E`.
+- S12 mutation 2: temporarily assigned a dummy value in `asec.env.example`; `test_environment_example_contains_keys_only` failed as expected. Restored the file; SHA-256 matches `A60F7C8BC3AF1BD6729CC91BCF1D07407C8C835792DF5146B6FEEEA398FEB40E`. Reran `tests/test_s12_ops.py` → 9 passed.
+- Reconciliation: the first full-suite attempt exposed the existing CI extra contract and a test collected before the S12 environment-template update. CI now installs `.[dev,api]`; the later full-suite run is the final result of record.
+- Final backend run: 2,362 passed, one unrelated `tests/test_demo_pipeline.py::test_trace_never_prints_a_phone_number` failure where the generated trace matched a phone-shaped digit sequence; rerunning that test alone passed. No demo/test behavior was changed because it is outside S12. Total collected: 2,363.
+- Final gates: Ruff passed; mypy succeeded on 54 backend source files; OpenAPI export was current; `git diff --check` passed; app typecheck/lint passed and Jest passed (29 suites / 242 tests); focused S12/API-import checks passed (16 tests), then S12 contracts passed again (9 tests). Windows PowerShell syntax parsed. Systemd and Caddy validators are unavailable on this Windows host; no task was registered and no Gitleaks history scan ran locally (CLI absent).
+- CI action-age check (2026-12-11): pinned checkout v7.0.1 (released 2026-07-20), setup-python v7.1.0 (2026-10-22), setup-node v7.1.0 (2026-10-08), and gitleaks-action v3.0.0 (2026-05-30); each release is older than 14 days. Pins are full verified commit SHAs in `.github/workflows/ci.yml`. The Gitleaks job scans full history with redaction and disables comments, artifacts, and summaries; an organization-owned repository may need the GITLEAKS_LICENSE secret configured in GitHub Actions.
+- S12 files: `.github/workflows/ci.yml`, `deploy/asec.env.example`, `deploy/Caddyfile.example`, `deploy/linux/asec-api.service`, `deploy/linux/asec-worker.service`, `deploy/linux/asec-deliver.service`, `deploy/linux/with-fcm-service-account`, `deploy/windows/Register-AsecTasks.ps1`, `deploy/windows/Run-AsecProcess.ps1`, `docs/RUNBOOK.md`, `docs/ASEC_Deployment_Readiness.md`, `tests/test_s12_ops.py`, plus this handoff and the S11 reconciliation in `docs/APP_PROGRESS.md`.
+- S12 done; no stage/commit. S13 checklist is now implemented; all owner-run phone, restore-drill, deployment, credential, contact, and freeze checks remain pending.
+- 2026-12-11 S13 implementation started: added `tests/test_s13_freeze_checklist.py` first; RED result pending. U8 remains a separate unchecked owner item.
+- S13 test-first RED: `.venv\Scripts\python.exe -m pytest tests\test_s13_freeze_checklist.py -q` → 6 failed as expected because `docs/FREEZE_CHECKLIST.md` did not exist.
+- S13 implementation: created `docs/FREEZE_CHECKLIST.md`. It records the exact APK identity/SHA for the second-phone dry run, disposable backup/restore safety, production hostname/certificate/`/readyz`, untouched-credential confirmation without values, the additive API compatibility rule, actual contact slots, evidence/date/owner/status fields, release freeze, and pending S12 qualifications. No owner check is marked passed.
+- S13 focused-test correction: first GREEN attempt found the checklist omitted several exact contract phrases; clarified owner-signed APK, same-process stop and compatibility language, and made each S12 prerequisite explicitly `PENDING`. Rerunning focused tests remains required.
+- S13 checklist wording correction: explicitly records Android version code as part of final APK verification.
+- S13 verification: `.venv\Scripts\python.exe -m pytest tests\test_s13_freeze_checklist.py -q` → 6 passed. Mutation 1 weakened the exact-APK identity wording; `test_checklist_covers_final_owner_signed_apk_and_exact_second_phone_dry_run` failed. Mutation 2 removed the prohibition on restoring over the live database; `test_checklist_requires_disposable_backup_restore_and_protects_live_data` failed. Both mutations were restored; original checklist SHA-256 before/after is `0C74F6017388CECC17EF29601433996C5D87A235E8FDC085CA9A1018C984CEBF`.
+- S13 precommit lint follow-up: Ruff's `--diff` showed one extra blank line after the test import; removed it. Final Ruff and full test gate rerun pending.
+- S13 implementation scope: documentation and its contract test only. No APK was built/signed; no phone, production host, credential, backup, restore, failure drill, systemd/Caddy validation, or Gitleaks scan was performed. Checklist items remain `PENDING`; S13 is not operational release-ready.
+- U7 remains done. U8 remains separate and unchecked; S13 does not close it implicitly.
 - `TaskSummary` in `backend/tasks.py` and `task_payload` in `backend/api/serializers.py` are the single read-model path for `GET /tasks`, `GET /tasks/{id}`, and volunteer dashboard `tasks`/`open_tasks`.
 
-## Current unit state
+## Earlier app-unit history (reconciled 2026-12-11)
 U7 DONE.
 Files for U7:
 - Created: `app/src/screens/CreateTaskScreen.tsx`, `app/src/screens/AhCreatedTasksScreen.tsx`, `app/src/screens/AhCreatedTaskDetailScreen.tsx`, `app/__tests__/screens/u7AhTasks.test.tsx`
 - Changed: `app/src/api/contract.ts`, `app/src/tasks/tasksApi.ts`, `app/src/navigation/RootNavigator.tsx`, `app/__tests__/screens/u5VolunteerTasks.test.tsx`, `docs/APP_SCREENS.md`, `docs/APP_PROGRESS.md`
-Next unit: U8 (Owner: real-phone test checklist and fix pass)
+U8 remains open and unchecked: Owner real-phone test checklist and fix pass. S13 does not close U8 automatically; no U8 completion evidence was found.
 
 ## Sprint 2 current unit state
 S1 DONE (2026-12-10). S2 DONE (2026-12-10). S2b DONE (2026-12-10). S3 DONE (2026-12-10). S4 DONE (2026-12-10). S5 DONE (2026-12-10). S6 DONE (2026-12-10).
@@ -97,7 +138,7 @@ S5 completion evidence:
 - Push registration, foreground retry and push-intent navigation wait until consent resolves. No client-side consent flag or copied notice text was added.
 - Tests: `s7Consent.test.ts`, `s7ConsentGate.test.ts`, `s7PrivacyConsentScreen.test.tsx`; targeted RED observed before implementation. Focused S7 / session / API checks passed (5 suites / 46 tests), `npm.cmd run typecheck`, `npm.cmd run lint`, and full Jest (27 suites / 235 tests) passed. No files staged or committed.
 - S6's server-side enforcement gap remains: before enabling AI processing, the backend must enforce consent. The general consent record also does not itself satisfy FR-REV-08, and the notice remains marked for legal review.
-- Next unit: S9 (backend /readyz and worker/deliver heartbeats; AUTO).
+- Next unit: S11 (app/native release signing, versioning and RELEASE.md; REVIEW).
 
 S8 completion evidence (2026-12-11):
 - Requirement: NFR-SEC-06 (per-person and per-source-address authentication limits; HTTPS deployment requirement). Proxy trust, durable shared limiting and response headers are operational safeguards supporting NFR-SEC-06.
@@ -107,6 +148,16 @@ S8 completion evidence (2026-12-11):
 - Tests first: new client-address, source-limit, response-header and migration tests; initial focused run was RED on missing S8 modules. A later OpenAPI regression test was RED because schema generation lacked the required key, then passed after the schema-only configuration fix. Focused S8 suite: 33 passed.
 - Final gates: `.venv\Scripts\python.exe -m pytest` → 2312 passed in 486.78s; `.venv\Scripts\python.exe -m ruff check .` → all checks passed; `.venv\Scripts\python.exe -m mypy` → success, 52 source files; `.venv\Scripts\python.exe -m backend openapi --check` → up to date; `git diff --check` → clean.
 - No app changes, staging or commits.
+
+## S9 implementation (AUTO; approved 2026-12-11)
+- Scope is the original Sprint 2 `/readyz` and process-heartbeat slice only; the separately numbered operational-foundations work in `docs/PHASE9_PLAN.md` is out of scope.
+- RED observed before implementation: new readiness/heartbeat tests failed collection because `backend.heartbeat` did not exist.
+- Implemented public `/readyz` with read-only SQLite access, a no-write migration status check, fixed reason codes, optional process expectations (default false), and heartbeat freshness based on the actual interval stored in each file.
+- Heartbeat files use unique same-directory temp paths and atomic replacement; transient concurrent replacement collisions retry. `run-live` and `deliver` write only after successful ticks, including one-shot mode; the files include the UTC completion instant and actual configured/CLI interval.
+- Focused regression: 119 passed across readiness, heartbeat, live/delivery commands, route classification and CLI tests. Mutations caught: ignoring stale age made the stale-heartbeat test fail; adding the database path to the response made the diagnostic-leak test fail. Restored both mutations and reran the affected tests green.
+- OpenAPI was regenerated and `backend openapi --check` reports up to date. Full gate: `.venv\Scripts\python.exe -m pytest` → 2336 passed in 622.20s; Ruff all checks passed; mypy success in 53 files; `backend openapi --check` up to date; `git diff --check` clean.
+- No migration or dependency was added. `/healthz` behavior is unchanged. No app files changed; no files staged or committed.
+- Next unit: S11 (app/native release signing, versioning and RELEASE.md; REVIEW).
 
 ## S5 mini-plan (AUTO; approved 2026-12-10)
 - Requirements: FR-ROS-03 (OTP sign-in), FR-NOT-07 (in-app notifications), FR-UI-02–04 (role dashboards and notifications). SRS has no Settings-specific requirement; approved scope is read-only name, role, verticals, manager, push status, system settings link, app version, and sign-out. No privacy row (S7).
@@ -290,3 +341,14 @@ S2 permission rule (plausible UI, server authoritative): Admin, the creator, or 
 - S5: added validated `GET /me/manager` to the app API and compiled-client integration shape; routed Settings for all roles and added a shared push-state hook.
 - S5 targeted pass update: inbox filter/list-cap and manager API tests now pass; adjusted resend timer assertions to advance each one-second tick under Jest fake timers.
 - S5 targeted tests: resend/Settings, inbox filter/list limits, and manager API now pass, including all-role Settings navigation; integration fixture pending observed `/me/manager` shape.
+
+## S10 backend backup, restore and migrate-with-backup (REVIEW; approved 2026-12-11)
+- Operational integrity slice supporting DR-01 and the backup-retention concern in DR-07; it does not implement the DR-07 deletion procedure.
+- Added `backend/backup.py` and CLI commands `backup`, `restore`, and `migrate`. Backups use SQLite's online backup API, read-only integrity/row-count verification, atomic no-overwrite publication, and an atomically replaced ownership manifest. Pruning requires a valid strict-name manifest match; inconsistencies stop pruning.
+- Restore verifies source and temporary copy and atomically publishes only to an absent target. Migration dry-run is read-only; real migration requires stopped DB users, publishes a verified backup first, and retains/reports it if migration fails. No automatic live-database restore.
+- Added `docs/BACKUP_RESTORE.md` with retention behavior and owner restore drill. Deployment-readiness B5/H7 now describe the shipped local CLI and remaining scheduling/off-host limitations.
+- Tests-first RED: `tests/test_backup_restore.py` initially failed collection because `backend.backup` did not yet exist.
+- Focused S10/API regressions: `pytest -o addopts='' -q tests/test_backup_restore.py tests/test_db_migrations.py tests/test_export.py` → 51 passed in 5.63s; backup/restore-specific tests → 18 passed in 1.26s.
+- Full backend suite: `pytest -o addopts='' -q` → 2,354 passed in 738.59s. `ruff check .`, mypy (54 source files), `backend openapi --check`, and `git diff --check` passed.
+- Safety mutations: removing backup-copy verification caused its test to fail; allowing unmanifested strict-pattern files into retention caused the non-owned-file test to fail. Both mutations were restored. Windows execution covered concurrent WAL writing and concurrent backup publication.
+- No migration, dependency, staging, or commit. S5–S9 working-tree changes remain preserved.

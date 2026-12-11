@@ -29,6 +29,7 @@ from typing import Any
 from backend import __version__
 from backend.ai.factory import build_ai_adapters, log_ai_status
 from backend.alerts import LogAlertSender
+from backend.backup import BackupError, backup_database, restore_database
 from backend.config import (
     API_ALLOW_NON_LOOPBACK_KEY,
     DISCORD_BOT_TOKEN_KEY,
@@ -44,8 +45,8 @@ from backend.config import (
     load_sqlite_settings,
     load_worker_settings,
 )
-from backend.db.connection import connect
-from backend.db.migrations import apply_migrations
+from backend.db.connection import connect, connect_readonly
+from backend.db.migrations import MigrationError, apply_migrations, pending_migrations
 from backend.delivery_lock import DeliveryAlreadyRunning, delivery_lock
 from backend.discord_adapter import (
     DiscordAdapterError,
@@ -518,6 +519,7 @@ def _run_live(
         # The API package is imported lazily by the composition root (see
         # tests/test_api_imports.py), exactly once per process.
         from backend.api.idempotency import CleanupThrottle, cleanup_due
+        from backend.heartbeat import write_heartbeat
 
         cleanup_throttle = CleanupThrottle()
 
@@ -547,11 +549,22 @@ def _run_live(
             )
             return result
 
+        def run_successful_cycle() -> LiveTickResult:
+            result = run_cycle()
+            if not any(poll.failed for poll in result.polls):
+                write_heartbeat(
+                    database,
+                    process="worker",
+                    timestamp=now(),
+                    interval_seconds=interval,
+                )
+            return result
+
         if once:
-            _print_live_counts(run_cycle())
+            _print_live_counts(run_successful_cycle())
             return 0
         while True:
-            _print_live_counts(run_cycle())
+            _print_live_counts(run_successful_cycle())
             sleep(interval)
     except KeyboardInterrupt:
         return 0
@@ -695,6 +708,7 @@ def _run_deliver(
 
                 # Lazy composition-root import; see tests/test_api_imports.py.
                 from backend.api.idempotency import CleanupThrottle, cleanup_due
+                from backend.heartbeat import write_heartbeat
 
                 cleanup_throttle = CleanupThrottle()
 
@@ -717,6 +731,12 @@ def _run_deliver(
                         now=instant,
                         throttle=cleanup_throttle,
                         batch_limit=idempotency_settings.cleanup_batch,
+                    )
+                    write_heartbeat(
+                        database,
+                        process="deliver",
+                        timestamp=now(),
+                        interval_seconds=interval,
                     )
 
                 if once:
@@ -1056,6 +1076,140 @@ def _run_export(args: Sequence[str], *, now: str) -> int:
     )
     for name, count in result.datasets:
         print(f"{name}: {count}")
+    return 0
+
+
+def _parse_cli_options(
+    args: Sequence[str], *, values: frozenset[str], flags: frozenset[str] = frozenset()
+) -> tuple[dict[str, str], frozenset[str]] | None:
+    parsed_values: dict[str, str] = {}
+    parsed_flags: set[str] = set()
+    index = 0
+    while index < len(args):
+        option = args[index]
+        if option in flags:
+            if option in parsed_flags:
+                return None
+            parsed_flags.add(option)
+            index += 1
+            continue
+        if option not in values or option in parsed_values or index + 1 >= len(args):
+            return None
+        value = args[index + 1].strip()
+        if not value or value.startswith("--"):
+            return None
+        parsed_values[option] = value
+        index += 2
+    return parsed_values, frozenset(parsed_flags)
+
+
+def _run_backup(args: Sequence[str], *, config: Config) -> int:
+    parsed = _parse_cli_options(
+        args, values=frozenset({"--dest", "--keep"}), flags=frozenset({"--dry-run"})
+    )
+    if parsed is None or "--dest" not in parsed[0]:
+        print(
+            "usage: python -m backend backup --dest <dir> [--keep N] [--dry-run]",
+            file=sys.stderr,
+        )
+        return 2
+    values, flags = parsed
+    destination = values["--dest"]
+    keep_text = values.get("--keep")
+    raw_keep: int | None = None
+    if keep_text is not None:
+        try:
+            raw_keep = int(keep_text)
+        except ValueError:
+            print("--keep must be a positive integer", file=sys.stderr)
+            return 2
+    database = config.get(PRODUCTION_DB_PATH_KEY)
+    if database is None or not database.strip():
+        print(f"backup requires {PRODUCTION_DB_PATH_KEY}", file=sys.stderr)
+        return 2
+    try:
+        result = backup_database(
+            database.strip(), destination, keep=raw_keep, dry_run="--dry-run" in flags
+        )
+    except (BackupError, OSError, sqlite3.Error) as error:
+        print(f"backup failed: {error}", file=sys.stderr)
+        return 1
+    if result.path is not None:
+        print(f"verified backup: {result.path}")
+    for path in result.pruned:
+        print(f"pruned: {path}")
+    for path in result.would_prune:
+        print(f"would prune: {path}")
+    if result.path is None and not result.would_prune:
+        print("no backup or prune action (dry-run)")
+    return 0
+
+
+def _run_restore(args: Sequence[str]) -> int:
+    parsed = _parse_cli_options(args, values=frozenset({"--from", "--to"}))
+    if parsed is None or set(parsed[0]) != {"--from", "--to"}:
+        print(
+            "usage: python -m backend restore --from <backup> --to <new path>",
+            file=sys.stderr,
+        )
+        return 2
+    source, target = parsed[0]["--from"], parsed[0]["--to"]
+    try:
+        restored = restore_database(source, target)
+    except (BackupError, OSError, sqlite3.Error) as error:
+        print(f"restore failed: {error}", file=sys.stderr)
+        return 1
+    print(f"verified restore created: {restored}")
+    print("Manual swap: stop the API and workers, update ASEC_DB_PATH to this path, then restart.")
+    print("Keep the previous database and backup until the restored service is verified.")
+    return 0
+
+
+def _run_migrate(args: Sequence[str]) -> int:
+    parsed = _parse_cli_options(
+        args,
+        values=frozenset({"--db", "--backup-dir"}),
+        flags=frozenset({"--dry-run"}),
+    )
+    if parsed is None or set(parsed[0]) != {"--db", "--backup-dir"}:
+        print(
+            "usage: python -m backend migrate --db <path> --backup-dir <dir> [--dry-run]",
+            file=sys.stderr,
+        )
+        return 2
+    values, flags = parsed
+    database, backup_dir = values["--db"], values["--backup-dir"]
+    dry_run = "--dry-run" in flags
+    try:
+        if dry_run:
+            connection = connect_readonly(database)
+            try:
+                pending = pending_migrations(connection)
+            finally:
+                connection.close()
+            print("pending migrations:" if pending else "no pending migrations")
+            for migration in pending:
+                print(f"{migration.version}: {migration.name}")
+            return 0
+        backup = backup_database(database, backup_dir)
+        if backup.path is None:
+            raise BackupError("verified backup was not published")
+        connection = connect(database)
+        try:
+            applied = apply_migrations(connection)
+        finally:
+            connection.close()
+    except (BackupError, MigrationError, OSError, sqlite3.Error) as error:
+        if not dry_run and "backup" in locals() and backup.path is not None:
+            print(
+                f"migration failed; verified backup retained at {backup.path}: {error}",
+                file=sys.stderr,
+            )
+        else:
+            print(f"migration failed: {error}", file=sys.stderr)
+        return 1
+    print(f"verified pre-migration backup: {backup.path}")
+    print(f"applied migrations: {', '.join(map(str, applied)) if applied else 'none'}")
     return 0
 
 
@@ -1446,13 +1600,19 @@ def main(
         return _run_export(
             args[1:], now=(_utc_now if now is None else now)()
         )
+    if args and args[0] == "backup":
+        return _run_backup(args[1:], config=load_config() if config is None else config)
+    if args and args[0] == "restore":
+        return _run_restore(args[1:])
+    if args and args[0] == "migrate":
+        return _run_migrate(args[1:])
     if args and args[0] == "openapi":
         return _run_openapi(args[1:])
     print(
         "ASEC backend (Phase 0). Use --version, 'discord-smoke', 'run-live',"
         " 'deliver', 'import-groups', 'roster-check', 'roster-load',"
         " 'vertical-load', 'seed-fake', 'demo-pipeline', 'serve-api', 'export'"
-        " or 'openapi'.",
+        " 'backup', 'restore', 'migrate' or 'openapi'.",
         file=sys.stderr,
     )
     return 2

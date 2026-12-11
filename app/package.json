@@ -5,6 +5,7 @@
   "scripts": {
     "android": "react-native run-android",
     "build:android": "cd android && gradlew.bat assembleDebug",
+    "build:android:release": "node scripts/ensure-local-config.js && cd android && gradlew.bat assembleRelease",
     "lint": "eslint . --max-warnings=0",
     "start": "react-native start",
     "test": "jest",

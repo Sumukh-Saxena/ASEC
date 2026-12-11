@@ -12,6 +12,81 @@ if (file("google-services.json").exists()) {
     apply plugin: "com.google.gms.google-services"
 }
 
+def releaseTaskRequested = gradle.startParameter.taskNames.any { taskName ->
+    def simpleName = taskName.tokenize(":").last().toLowerCase(Locale.ROOT)
+    simpleName.contains("release") || simpleName in ["assemble", "bundle", "build"]
+}
+
+def releaseSigningValues = null
+if (releaseTaskRequested) {
+    def repoRoot = rootProject.file("../..").canonicalFile.toPath()
+    def userPropertiesFile = new File(gradle.gradleUserHomeDir, "gradle.properties")
+    def userProperties = new Properties()
+    if (userPropertiesFile.isFile()) {
+        def userPropertiesPath = userPropertiesFile.canonicalFile.toPath()
+        if (userPropertiesPath.startsWith(repoRoot)) {
+            throw new GradleException(
+                "Release signing properties must be stored outside the repository."
+            )
+        }
+        userPropertiesFile.withInputStream { userProperties.load(it) }
+    }
+
+    def externalValue = { String propertyName, String environmentName ->
+        def environmentValue = System.getenv(environmentName)?.trim()
+        environmentValue ?: userProperties.getProperty(propertyName)?.trim()
+    }
+    def signingNames = [
+        storeFile: ["asecReleaseStoreFile", "ASEC_RELEASE_STORE_FILE"],
+        storePassword: ["asecReleaseStorePassword", "ASEC_RELEASE_STORE_PASSWORD"],
+        keyAlias: ["asecReleaseKeyAlias", "ASEC_RELEASE_KEY_ALIAS"],
+        keyPassword: ["asecReleaseKeyPassword", "ASEC_RELEASE_KEY_PASSWORD"],
+    ]
+    def configuredValues = signingNames.collectEntries { name, keys ->
+        [(name): externalValue(keys[0], keys[1])]
+    }
+    def missingNames = signingNames.findAll { name, keys -> !configuredValues[name] }
+        .collect { name, keys -> keys[1] }
+    if (missingNames) {
+        throw new GradleException(
+            "Release signing is not configured. Set the required values in the " +
+                "Gradle user properties file outside the repository or environment: " +
+                missingNames.join(", ")
+        )
+    }
+
+    def releaseStoreFile = new File(configuredValues.storeFile)
+    if (!releaseStoreFile.isAbsolute() || !releaseStoreFile.isFile() || !releaseStoreFile.canRead()) {
+        throw new GradleException(
+            "ASEC_RELEASE_STORE_FILE must name an absolute, readable keystore outside the repository."
+        )
+    }
+    if (releaseStoreFile.canonicalFile.toPath().startsWith(repoRoot)) {
+        throw new GradleException("The release keystore must be stored outside the repository.")
+    }
+    configuredValues.storeFile = releaseStoreFile.canonicalPath
+    releaseSigningValues = configuredValues
+}
+
+def androidVersionFile = rootProject.file("release-version.properties")
+def androidVersion = new Properties()
+if (!androidVersionFile.isFile()) {
+    throw new GradleException("Missing Android version source: release-version.properties")
+}
+androidVersionFile.withInputStream { androidVersion.load(it) }
+def androidVersionCode
+try {
+    androidVersionCode = androidVersion.getProperty("versionCode")?.toInteger()
+} catch (NumberFormatException ignored) {
+    throw new GradleException("release-version.properties must contain a positive integer versionCode.")
+}
+def androidVersionName = androidVersion.getProperty("versionName")?.trim()
+if (androidVersionCode == null || androidVersionCode < 1 || !androidVersionName) {
+    throw new GradleException(
+        "release-version.properties must contain a positive integer versionCode and a versionName."
+    )
+}
+
 /**
  * This is the configuration block to customize your React Native Android app.
  * By default you don't need to apply any configuration, just uncomment the lines you need.
@@ -92,8 +167,8 @@ android {
         applicationId "com.asec.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode androidVersionCode
+        versionName androidVersionName
     }
     signingConfigs {
         debug {
@@ -102,15 +177,21 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (releaseSigningValues != null) {
+                storeFile file(releaseSigningValues.storeFile)
+                storePassword releaseSigningValues.storePassword
+                keyAlias releaseSigningValues.keyAlias
+                keyPassword releaseSigningValues.keyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

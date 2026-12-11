@@ -4,8 +4,9 @@ React Native + TypeScript Android client for the ASEC MVP. This slice covers
 sign-in, session restore, the signed-in home view, and sign-out. It talks only
 to the backend API; it never calls Discord or an AI service.
 
-Android only. There is no iOS project, web build, push notification, offline
-cache, task/review UI, theming, or release signing in this slice.
+Android only. There is no iOS project, web build, offline cache, task/review UI,
+or theming in this slice. Release signing and versioning are documented in
+[`docs/RELEASE.md`](../docs/RELEASE.md).
 
 ## Prerequisites
 

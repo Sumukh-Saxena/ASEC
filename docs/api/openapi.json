@@ -583,6 +583,48 @@
         "title": "PushEndpointBody",
         "type": "object"
       },
+      "ReadinessFailureResponse": {
+        "properties": {
+          "reasons": {
+            "items": {
+              "enum": [
+                "DATABASE_UNREACHABLE",
+                "SCHEMA_NOT_MIGRATED",
+                "WORKER_HEARTBEAT_STALE",
+                "DELIVERY_HEARTBEAT_STALE"
+              ],
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "const": "not_ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reasons"
+        ],
+        "title": "ReadinessFailureResponse",
+        "type": "object"
+      },
+      "ReadinessResponse": {
+        "properties": {
+          "status": {
+            "const": "ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ReadinessResponse",
+        "type": "object"
+      },
       "ReassignBody": {
         "additionalProperties": false,
         "description": "``POST /tasks/{id}/reassign`` (FR-TSK-10).",
@@ -1858,6 +1900,35 @@
           }
         },
         "summary": "Deactivate Push Endpoint"
+      }
+    },
+    "/readyz": {
+      "get": {
+        "description": "Read-only readiness probe with stable reasons and no diagnostics.",
+        "operationId": "readyz_readyz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessFailureResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Readyz"
       }
     },
     "/tasks": {

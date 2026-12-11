@@ -78,6 +78,35 @@ def connect(
     return connection
 
 
+def connect_readonly(path: str | Path, *, busy_timeout_ms: int | None = None) -> sqlite3.Connection:
+    """Open an existing database through SQLite's read-only URI mode.
+
+    Unlike :func:`connect`, this never creates a missing file or changes its
+    journal mode, making it suitable for health and readiness probes.
+    """
+    effective_timeout = _BUSY_TIMEOUT_MS if busy_timeout_ms is None else busy_timeout_ms
+    if (
+        isinstance(effective_timeout, bool)
+        or not isinstance(effective_timeout, int)
+        or effective_timeout < 1
+    ):
+        raise ValueError("busy_timeout_ms must be a positive integer")
+    database = Path(path)
+    if not database.is_file():
+        raise sqlite3.OperationalError("database file is unavailable")
+    uri = database.resolve().as_uri() + "?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=effective_timeout / 1000)
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.isolation_level = None
+        connection.execute(f"PRAGMA busy_timeout = {effective_timeout}")
+        connection.execute("PRAGMA query_only = ON")
+        return connection
+    except sqlite3.Error:
+        connection.close()
+        raise
+
+
 @contextmanager
 def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """Run a block inside a single write transaction.

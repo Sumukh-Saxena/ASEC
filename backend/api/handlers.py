@@ -25,9 +25,12 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend import (
@@ -76,6 +79,9 @@ from backend.api.serializers import (
 )
 from backend.api.source_rate_limit import consume_source_attempt
 from backend.auth import AuthenticatedPerson
+from backend.db.connection import connect_readonly
+from backend.db.migrations import MigrationError, schema_is_current
+from backend.heartbeat import ProcessName, read_heartbeat
 from backend.review import AssigneeSelection, ProposalEdit
 from backend.tasks import TaskEdit
 
@@ -133,6 +139,22 @@ class ConsentRecordResponse(BaseModel):
 
     accepted_version: str
     accepted_at: str
+
+
+class ReadinessResponse(BaseModel):
+    status: Literal["ready"]
+
+
+class ReadinessFailureResponse(BaseModel):
+    status: Literal["not_ready"]
+    reasons: list[
+        Literal[
+            "DATABASE_UNREACHABLE",
+            "SCHEMA_NOT_MIGRATED",
+            "WORKER_HEARTBEAT_STALE",
+            "DELIVERY_HEARTBEAT_STALE",
+        ]
+    ]
 
 
 class AgreementBody(BaseModel):
@@ -556,6 +578,73 @@ def _raw_body(request: Request) -> bytes:
 def healthz() -> dict[str, str]:
     """Public liveness probe: a constant, no detail, no database access."""
     return {"status": "ok"}
+
+
+@router.get(
+    "/readyz",
+    response_model=ReadinessResponse,
+    responses={503: {"model": ReadinessFailureResponse}},
+)
+def readyz(request: Request) -> Response | dict[str, str]:
+    """Read-only readiness probe with stable reasons and no diagnostics."""
+    reasons: list[str] = []
+    database_value = request.app.state.database_path
+    connection: sqlite3.Connection | None = None
+    if not isinstance(database_value, str) or database_value.strip() == "":
+        reasons.append("DATABASE_UNREACHABLE")
+    else:
+        database_connected = False
+        try:
+            connection = connect_readonly(Path(database_value))
+            connection.execute("SELECT 1").fetchone()
+            database_connected = True
+        except (OSError, sqlite3.Error):
+            reasons.append("DATABASE_UNREACHABLE")
+        if database_connected and connection is not None:
+            try:
+                try:
+                    if not schema_is_current(connection):
+                        reasons.append("SCHEMA_NOT_MIGRATED")
+                except (MigrationError, OSError, sqlite3.Error, TypeError, ValueError, KeyError):
+                    reasons.append("SCHEMA_NOT_MIGRATED")
+            finally:
+                connection.close()
+
+    settings = request.app.state.readiness_settings
+    try:
+        now = datetime.fromisoformat(str(request.app.state.now()).replace("Z", "+00:00"))
+        if now.tzinfo is None or now.utcoffset() != UTC.utcoffset(now):
+            raise ValueError("readiness clock is not UTC")
+        now_utc = now.astimezone(UTC)
+    except (TypeError, ValueError):
+        now_utc = None
+
+    heartbeat_checks: tuple[tuple[ProcessName, bool, str], ...] = (
+        ("worker", settings.expect_worker, "WORKER_HEARTBEAT_STALE"),
+        ("deliver", settings.expect_delivery, "DELIVERY_HEARTBEAT_STALE"),
+    )
+    for process, expected, reason in heartbeat_checks:
+        if not expected:
+            continue
+        try:
+            heartbeat = read_heartbeat(Path(database_value), process=process)
+            timestamp = datetime.fromisoformat(heartbeat.timestamp)
+            age = (
+                float("inf")
+                if now_utc is None
+                else (now_utc - timestamp).total_seconds()
+            )
+            if age < 0 or age > heartbeat.interval_seconds * settings.stale_multiplier:
+                reasons.append(reason)
+        except (OSError, ValueError, TypeError):
+            reasons.append(reason)
+
+    if reasons:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "reasons": reasons},
+        )
+    return {"status": "ready"}
 
 
 @router.post("/auth/otp", status_code=202)

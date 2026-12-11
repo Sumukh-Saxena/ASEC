@@ -714,6 +714,37 @@ def load_trusted_proxy_cidrs(
     return tuple(networks)
 
 
+@dataclass(frozen=True)
+class ReadinessSettings:
+    """Expected background processes and their heartbeat age tolerance."""
+
+    expect_worker: bool = False
+    expect_delivery: bool = False
+    stale_multiplier: float = 3.0
+
+
+def load_readiness_settings(config: Config) -> ReadinessSettings:
+    """Load S9 readiness expectations without assuming every process runs."""
+    raw_multiplier = config.get("READYZ_HEARTBEAT_STALE_MULTIPLIER")
+    multiplier = 3.0
+    if raw_multiplier is not None and raw_multiplier.strip() != "":
+        try:
+            multiplier = float(raw_multiplier.strip())
+        except ValueError as error:
+            raise ConfigError(
+                "READYZ_HEARTBEAT_STALE_MULTIPLIER must be positive"
+            ) from error
+        if not multiplier > 0 or not multiplier < float("inf"):
+            raise ConfigError(
+                "READYZ_HEARTBEAT_STALE_MULTIPLIER must be finite and positive"
+            )
+    return ReadinessSettings(
+        expect_worker=_boolean(config, "READYZ_EXPECT_WORKER", default=False),
+        expect_delivery=_boolean(config, "READYZ_EXPECT_DELIVERY", default=False),
+        stale_multiplier=multiplier,
+    )
+
+
 #: W2: the API bind address is configuration. The default is loopback and a
 #: non-loopback address is refused unless the owner opts in explicitly (O12-6).
 DEFAULT_API_HOST = "127.0.0.1"

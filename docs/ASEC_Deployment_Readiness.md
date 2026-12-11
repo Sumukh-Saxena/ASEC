@@ -2,7 +2,7 @@
 
 Scope: what could go wrong when ASEC runs for real at the festival. Repo checked: ASEC_Build_Lab_6.zip (HEAD with planning docs; 1016 tests pass). Each finding is tagged **[repo]** (I verified it in the code), **[plan]** (it is in or missing from the plans), **[reasoned]** (follows from how the system works), or **[verify]** (depends on an outside fact I could not check; confirm it yourself). I am not a lawyer; the legal items are flags, not advice.
 
-Status (2026-11-05): Phase 9 C5 is done; W8, W9 and W7 are next. Retention is per DR-07; sessions are 7 days.
+Status (historical review, 2026-11-05): Phase 9 C5 was done; W8, W9 and W7 were next. The findings below preserve that review snapshot; see the dated S10 and S12 implementation updates for current delivery status. Retention is per DR-07; sessions are 7 days.
 
 ## 1. Verdict
 
@@ -18,7 +18,7 @@ The core logic is careful and well tested, but **nothing yet exists that lets it
 
 **B4. Secrets and git history [repo].** A real-looking bot token sits in `.env` in the repo folder, and an older one is in git history on a GitHub remote (`github.com/Sumukh-Saxena/ASEC`). If that repository is public, the old token is public. **Reset the token, make the repo private, and keep the new one only in an environment variable on the host.** Also stop zipping the folder with `.env` inside. `phase3_probe.db` (a test database) is in the project root; keep it out of any shared copy.
 
-**B5. Backups and recovery do not exist [repo].** There is no backup code, no checkpoint management, and no restore test. All state, including the proposals, decisions and task history, is one SQLite file. Needed: a scheduled online backup (SQLite's backup API, not a file copy while WAL is active) to a second location, retention rules, and a rehearsed restore. Never keep the live database inside a cloud-synced folder (OneDrive, Drive); sync tools corrupt SQLite.
+**B5. Backups and recovery are only partially implemented [S10 update, 2026-12-11].** The repository now provides operator-run SQLite online backup, verification, manifest-bounded local retention, restore-to-new-path, and migrate-with-backup commands; see `docs/BACKUP_RESTORE.md`. There is still no scheduled backup, off-host replication, encryption/permissions policy, or completed owner restore drill. Arrange protected storage outside the repository and outside cloud-synced folders; rehearse restoration before relying on it. Never copy only the live main database file while WAL is active.
 
 **B6. The real data path has never run [reasoned].** Every external edge (Discord, the model, FCM, the OTP DM) is tested only against fakes. The first real run will find adapter bugs. Required: an end-to-end **replay load test** (NFR-PERF-03: 60 messages/min sustained, 120/min burst, 12 groups) through the real pipeline with a real model, and a **shadow-mode rollout** (section 5) before anyone depends on it.
 
@@ -40,11 +40,19 @@ The core logic is careful and well tested, but **nothing yet exists that lets it
 
 **H6. Clock correctness [reasoned].** Phase 9 closes buckets from the host clock. Wrong system time (no NTP, a laptop RTC drift) mis-buckets messages and breaks timing. Require time synchronization on the host and a startup check that compares the host clock with Discord's message timestamps and refuses to start if they differ by more than a threshold.
 
-**H7. Upgrades and migrations [repo].** Migrations are forward-only with checksums; there is no rollback, and 0016–0018 rebuild tables and fail if rows exist. Required: take a backup before every migration, test migrations on a copy of the production file, and freeze the schema before loading the roster.
+**H7. Upgrades and migrations [S10 update, 2026-12-11].** Migrations remain forward-only with checksums; 0016–0018 rebuild tables and fail if rows exist. `python -m backend migrate` now verifies and publishes a backup before applying migrations. Dry-run is read-only. Real migration is offline: stop the API, `run-live`, `deliver`, and all other database users first. A failed migration retains and reports the backup but does not automatically restore the live database; see `docs/BACKUP_RESTORE.md` for manual recovery and the owner-run drill.
 
 **H8. Model host exposure and cost [reasoned].** Any model endpoint must be reachable only by the backend (private network or authenticated HTTPS), never open on a port. Cap request size and concurrency in the adapter, and set a daily spend or request ceiling if you use a hosted model. A free Colab session cannot be your server; it disconnects and its terms restrict serving [verify].
 
 **H9. Prompt injection from chat [reasoned].** Volunteers' messages are included in the bucket context shown to the model. A hostile message can try to steer the output. The design already limits damage: only AH/Head messages are proposal sources, the model never writes to the database, outputs are validated, unknown handles are rejected, and a human accepts. Keep it that way: never let model output reach the database without validation; add a test with hostile text in a volunteer message.
+
+### S10 verification update (2026-12-11)
+
+On Windows, the focused backup/migration/export regressions passed (51 tests), including concurrent WAL writes, concurrent backup publication, retention safety, restore target races, and migration backup ordering/failure cases. The full backend suite passed (2,354 tests). Ruff, mypy (54 source files), OpenAPI freshness, and `git diff --check` passed. Mutation checks caught skipped backup verification and pruning of an unowned strict-pattern file. These checks verify the local commands; an owner-run restore drill and deployment-specific protected/off-host backup arrangement are still required.
+
+### S12 verification update (2026-12-11)
+
+S12 adds Linux systemd units for API, worker and delivery; an FCM credential wrapper; Windows restartable scheduled-task templates; a Caddy automatic-HTTPS example; key-name-only environment template; CI app checks and redacted Gitleaks history scanning; and `docs/RUNBOOK.md`. These operational templates support NFR-REL-04, NFR-SEC-01 and NFR-SEC-06, rather than adding a direct SRS requirement. Focused S12/API-import checks passed (16 tests), S12 contracts passed (9 tests), and Windows PowerShell parser checks passed locally. The full backend run collected 2,363 tests: 2,362 passed and the unrelated phone-pattern trace test failed once; it passed on an isolated rerun. Ruff, mypy (54 files), OpenAPI freshness, app typecheck/lint/Jest (29 suites / 242 tests), and `git diff --check` passed. This Windows host cannot validate systemd units with `systemd-analyze` or Caddy syntax with `caddy`; no Windows tasks were registered. The repository-history Gitleaks job is configured in CI but was not executed locally because the Gitleaks CLI is unavailable. Linux host deployment, proxy trust ranges, service-account ACLs, and the owner-run failure drill remain deployment tasks.
 
 ## 4. Recommended topology (decide early)
 

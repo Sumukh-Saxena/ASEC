@@ -36,6 +36,7 @@ from backend.config import (
     load_auth_settings,
     load_idempotency_settings,
     load_production_flag,
+    load_readiness_settings,
     load_source_rate_limit_settings,
     load_trusted_proxy_cidrs,
 )
@@ -95,6 +96,7 @@ def create_app(
     source_rate_limit_settings = load_source_rate_limit_settings(config)
     trusted_proxy_cidrs = load_trusted_proxy_cidrs(config)
     idempotency_settings = load_idempotency_settings(config)
+    readiness_settings = load_readiness_settings(config)
     read_settings = load_api_read_settings(config)
     ai_status = describe_ai_status(load_ai_settings(config))
     app = FastAPI(
@@ -110,6 +112,8 @@ def create_app(
     app.state.source_rate_limit_settings = source_rate_limit_settings
     app.state.trusted_proxy_cidrs = trusted_proxy_cidrs
     app.state.idempotency_settings = idempotency_settings
+    app.state.readiness_settings = readiness_settings
+    app.state.database_path = config.get("ASEC_DB_PATH")
     app.state.read_settings = read_settings
     app.state.ai_status = ai_status
     privacy_notice = load_privacy_notice(config)

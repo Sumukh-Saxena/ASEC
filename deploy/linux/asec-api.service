@@ -1,0 +1,26 @@
+[Unit]
+Description=ASEC API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=asec
+Group=asec
+EnvironmentFile=/etc/asec/asec.env
+Environment=READYZ_EXPECT_WORKER=true
+Environment=READYZ_EXPECT_DELIVERY=true
+ExecStart=/opt/asec/.venv/bin/python -m backend serve-api
+Restart=on-failure
+RestartSec=5s
+StateDirectory=asec
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/asec /var/backups/asec
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

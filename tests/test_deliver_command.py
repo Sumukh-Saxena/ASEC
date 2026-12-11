@@ -30,6 +30,7 @@ from backend.fcm_sender import (
     FcmResponse,
     PushProviderNotConfigured,
 )
+from backend.heartbeat import read_heartbeat
 from backend.notification_delivery import PushDeliveryError, register_endpoint
 from backend.system_control import DELIVERY, pause
 from tests.notification_fixtures import (
@@ -211,6 +212,7 @@ def _deliver(
     args: list[str] | None = None,
     sleep: Callable[[float], None] | None = None,
     factory: Callable[[Config], object] | None = None,
+    now: Callable[[], str] | None = None,
 ) -> int:
     command = ["deliver", "--db", str(database)]
     command.extend(["--once"] if args is None else args)
@@ -218,7 +220,7 @@ def _deliver(
         command,
         config=_config() if config is None else config,
         sleep=(lambda _seconds: None) if sleep is None else sleep,
-        now=lambda: T0,
+        now=(lambda: T0) if now is None else now,
         push_sender_factory=factory,
     )
 
@@ -294,6 +296,62 @@ def test_deliver_once_marks_a_pending_notification_sent(tmp_path: Path) -> None:
     assert sender.calls[0]["body"] == f"Task assigned to you, awaiting your response: {BODY_MARKER}"
     assert _state(database, notification_id) == "SENT"
     assert _attempts(database) == [(1, "SENT", None)]
+    heartbeat = read_heartbeat(database, process="deliver")
+    assert heartbeat.timestamp == T0
+    assert heartbeat.interval_seconds == 2
+
+
+def test_deliver_once_records_interval_override_in_heartbeat(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    code = _deliver(
+        database,
+        args=["--db", str(database), "--interval-seconds", "9", "--once"],
+        factory=lambda _config: FakeDeliverySender(),
+        now=lambda: T0,
+    )
+    assert code == 0
+    assert read_heartbeat(database, process="deliver").interval_seconds == 9
+
+
+def test_continuous_deliver_writes_after_successful_tick(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+
+    def stop(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    code = _deliver(
+        database,
+        args=["--db", str(database), "--interval-seconds", "8"],
+        sleep=stop,
+        factory=lambda _config: FakeDeliverySender(),
+        now=lambda: T0,
+    )
+    assert code == 0
+    assert read_heartbeat(database, process="deliver").interval_seconds == 8
+
+
+def test_failed_continuous_deliver_tick_does_not_write_heartbeat(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path)
+    connection = connect(database)
+    try:
+        connection.execute("DROP TABLE announcement")
+    finally:
+        connection.close()
+
+    def stop(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    code = _deliver(
+        database,
+        args=["--db", str(database), "--interval-seconds", "8"],
+        sleep=stop,
+        factory=lambda _config: FakeDeliverySender(),
+        now=lambda: T0,
+    )
+    assert code == 0
+    assert not Path(f"{database}.deliver.heartbeat").exists()
 
 
 def test_deliver_once_marks_a_recipient_without_an_endpoint_exhausted(
@@ -518,6 +576,7 @@ def test_deliver_once_exits_2_when_a_tick_raises_unexpectedly(
     assert "delivery tick failed: OperationalError" in caplog.text
     assert "no such table" not in caplog.text
     assert "no such table" not in captured.err
+    assert not Path(f"{database}.deliver.heartbeat").exists()
 
 
 def test_deliver_honours_the_delivery_pause(

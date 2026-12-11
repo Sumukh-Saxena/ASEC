@@ -157,6 +157,70 @@ def _applied_checksums(connection: sqlite3.Connection) -> dict[int, str]:
     return {int(row["version"]): str(row["checksum"]) for row in rows}
 
 
+def schema_is_current(
+    connection: sqlite3.Connection, directory: str | Path = MIGRATIONS_DIR
+) -> bool:
+    """Return whether all current migrations are applied, without writing.
+
+    This is intended for readiness probes. It does not create the tracking
+    table or apply migrations; missing, extra, or checksum-mismatched history
+    is simply reported as not current.
+    """
+    migrations = _load_migrations(Path(directory))
+    exists = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (TRACKING_TABLE,),
+    ).fetchone()
+    if exists is None:
+        return False
+    try:
+        rows = connection.execute(
+            f"SELECT version, name, checksum FROM {TRACKING_TABLE}"
+        ).fetchall()
+    except sqlite3.Error:
+        return False
+    try:
+        applied = {
+            int(row["version"]): (str(row["name"]), str(row["checksum"]))
+            for row in rows
+        }
+    except (KeyError, TypeError, ValueError):
+        return False
+    expected = {
+        migration.version: (migration.name, migration.checksum)
+        for migration in migrations
+    }
+    return applied == expected
+
+
+def pending_migrations(
+    connection: sqlite3.Connection, directory: str | Path = MIGRATIONS_DIR
+) -> list[Migration]:
+    """List pending migrations without creating or changing database objects."""
+    migrations = _load_migrations(Path(directory))
+    exists = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+        (TRACKING_TABLE,),
+    ).fetchone()
+    applied: dict[int, str] = {}
+    if exists is not None:
+        try:
+            rows = connection.execute(
+                f"SELECT version, checksum FROM {TRACKING_TABLE}"
+            ).fetchall()
+            applied = {int(row["version"]): str(row["checksum"]) for row in rows}
+        except (sqlite3.Error, KeyError, TypeError, ValueError) as error:
+            raise MigrationError("Migration tracking table is invalid") from error
+    by_version = {migration.version: migration for migration in migrations}
+    for version, checksum in applied.items():
+        migration = by_version.get(version)
+        if migration is None:
+            raise MigrationError(f"Applied migration {version} is missing")
+        if migration.checksum != checksum:
+            raise MigrationError(f"Applied migration {version} checksum changed")
+    return [migration for migration in migrations if migration.version not in applied]
+
+
 def _ensure_tracking_table(connection: sqlite3.Connection) -> None:
     connection.execute(
         f"CREATE TABLE IF NOT EXISTS {TRACKING_TABLE} ("

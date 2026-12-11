@@ -252,3 +252,37 @@ nor the sign-in code is printed.
   service account are the same project, notifications are permitted, and the
   device token was registered after the last sign-in. The inbox remains the
   guaranteed channel.
+
+## API readiness and process heartbeats (S9)
+
+`GET /healthz` remains a liveness response. `GET /readyz` is a public,
+read-only readiness probe: it checks that the configured database is reachable
+and fully migrated, then checks configured worker/delivery heartbeats. A ready
+API returns `200 {"status":"ready"}`. A not-ready API returns `503` with only
+fixed reason codes: `DATABASE_UNREACHABLE`, `SCHEMA_NOT_MIGRATED`,
+`WORKER_HEARTBEAT_STALE`, and `DELIVERY_HEARTBEAT_STALE`. It never returns
+database paths or diagnostic messages and never runs migrations.
+
+`run-live` and `deliver` atomically replace `<database>.worker.heartbeat` and
+`<database>.deliver.heartbeat` after successful ticks. Each file contains a
+UTC completion timestamp and the actual tick interval in seconds, including a
+`--interval-seconds` override. A worker tick with any failed group poll does
+not refresh its heartbeat. Delivery tick exceptions do not refresh the file;
+recorded per-notification failures are still completed delivery attempts and
+do refresh it.
+
+Readiness settings:
+
+| Variable | Default | Meaning |
+| --- | ---: | --- |
+| `READYZ_HEARTBEAT_STALE_MULTIPLIER` | `3` | Stale after this multiple of the interval stored in that heartbeat |
+| `READYZ_EXPECT_WORKER` | `false` | Set `true` if `run-live` should be monitored; a missing/stale/unreadable file then makes readiness fail |
+| `READYZ_EXPECT_DELIVERY` | `false` | Set `true` if `deliver` should be monitored; a missing/stale/unreadable file then makes readiness fail |
+
+The expected-process flags default off because some deployments may not run
+one of these processes continuously. **A deployment must enable the flag for
+each process it expects `/readyz` to monitor.** Point an external uptime checker
+at the deployment's public HTTPS `/readyz` URL and alert when it does not return
+200; a free checker can send email or phone notifications. The probe indicates
+API/database/process readiness, not successful delivery of every notification
+or health of every external service.
