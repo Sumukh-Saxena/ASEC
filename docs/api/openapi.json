@@ -2339,6 +2339,69 @@
         "summary": "Update Status"
       }
     },
+    "/team": {
+      "get": {
+        "description": "FR-UI-03/04: the caller's own level of the read-only team hierarchy.",
+        "operationId": "team_overview_team_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Team Overview Team Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Team Overview"
+      }
+    },
+    "/team/{person_id}/members": {
+      "get": {
+        "description": "FR-UI-04: a Head's drill-down into one own-vertical AH.",
+        "operationId": "team_members_team__person_id__members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Team Members Team  Person Id  Members Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Team Members"
+      }
+    },
     "/verticals": {
       "get": {
         "description": "Read-only picker data: vertical ids and names only (all roles).",

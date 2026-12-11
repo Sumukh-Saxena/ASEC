@@ -411,3 +411,69 @@ def test_otp_code_has_no_in_app_renderer(conn: sqlite3.Connection) -> None:
 
     with pytest.raises(NotificationRenderError):
         render_notification(conn, notification_id)
+
+# ---------------------------------------------------------------------------
+# Feature 3 � tap routing (owner decision 2026-12-11)
+# ---------------------------------------------------------------------------
+
+
+def test_cross_vertical_request_opens_its_approval(conn: sqlite3.Connection) -> None:
+    _seed_cross_vertical(conn)
+    notification_id = add_notification(
+        conn,
+        event_type="CROSS_VERTICAL_REQUEST",
+        recipient_person_id=1,
+        dedupe_key="CROSS_VERTICAL_REQUEST:1:1",
+        approval_request_id=1,
+    )
+
+    assert render_notification(conn, notification_id).deep_link == "/approvals/1"
+
+
+def test_an_approved_decision_opens_the_task(conn: sqlite3.Connection) -> None:
+    _seed_cross_vertical(conn)
+    add_approval_decision(conn, request_id=1, decision="APPROVED", decision_message=None)
+    notification_id = add_notification(
+        conn,
+        event_type="CROSS_VERTICAL_DECISION",
+        recipient_person_id=2,
+        dedupe_key="CROSS_VERTICAL_DECISION:1:2",
+        approval_request_id=1,
+    )
+
+    assert render_notification(conn, notification_id).deep_link == "/tasks/2"
+
+
+def test_a_denied_decision_has_no_target(conn: sqlite3.Connection) -> None:
+    """A denied cross-vertical task is hidden from its requester (FR-TSK-11)."""
+    _seed_cross_vertical(conn)
+    add_approval_decision(conn, request_id=1, decision="DENIED", decision_message=None)
+    notification_id = add_notification(
+        conn,
+        event_type="CROSS_VERTICAL_DECISION",
+        recipient_person_id=2,
+        dedupe_key="CROSS_VERTICAL_DECISION:1:2",
+        approval_request_id=1,
+    )
+
+    assert render_notification(conn, notification_id).deep_link is None
+
+
+def test_an_announcement_has_no_target(conn: sqlite3.Connection) -> None:
+    add_proposal(
+        conn,
+        3,
+        description="Bring extension cords to Hall B",
+        ptype="ANNOUNCEMENT",
+        assignment_mode="NONE",
+    )
+    add_announcement(conn, 1, proposal_id=3)
+    notification_id = add_notification(
+        conn,
+        event_type="ANNOUNCEMENT",
+        recipient_person_id=3,
+        dedupe_key="ANNOUNCEMENT:1:3",
+        announcement_id=1,
+    )
+
+    assert render_notification(conn, notification_id).deep_link is None

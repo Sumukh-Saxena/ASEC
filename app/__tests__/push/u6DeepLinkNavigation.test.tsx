@@ -63,6 +63,7 @@ function createController(
 describe('U6 parsePushDeepLink', () => {
   it('routes /tasks/<id> to task detail, /review/<id> to inbox with message, and malformed/unknown to inbox', () => {
     expect(parsePushDeepLink('/tasks/42')).toEqual({ kind: 'task', taskId: 42 });
+    expect(parsePushDeepLink('/approvals/42')).toEqual({ kind: 'approval', requestId: 42 });
     expect(parsePushDeepLink('/review/7')).toEqual({
       kind: 'inbox',
       bannerMessage: expect.stringMatching(/review is not in this version/i),
@@ -107,6 +108,7 @@ describe('U6 PushController deep-link intents across foreground, background, and
 
   it.each([
     ['/tasks/77', { kind: 'task', taskId: 77 }],
+    ['/approvals/5', { kind: 'approval', requestId: 5 }],
     [
       '/review/5',
       { kind: 'inbox', bannerMessage: 'Review is not in this version.' },

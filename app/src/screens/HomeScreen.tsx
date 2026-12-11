@@ -24,6 +24,7 @@ export interface HomeScreenProps {
   onOpenCreatedTasks?: () => void;
   onOpenCreateTask?: () => void;
   onOpenVerticalOverview?: () => void;
+  onOpenTeam?: () => void;
   onOpenApprovals?: () => void;
   onOpenSettings?: () => void;
   onOpenNotifications?: () => void;
@@ -44,6 +45,7 @@ export function HomeScreen({
   onOpenCreatedTasks,
   onOpenCreateTask,
   onOpenVerticalOverview,
+  onOpenTeam,
   onOpenApprovals,
   onOpenSettings,
   onOpenNotifications,
@@ -75,6 +77,8 @@ export function HomeScreen({
         return 'Create task';
       case 'verticalOverview':
         return 'Vertical overview';
+      case 'team':
+        return 'My team';
       case 'approvals':
         return approvalCount > 0
           ? `Approvals (${approvalCount})`
@@ -100,6 +104,8 @@ export function HomeScreen({
         return onOpenCreateTask;
       case 'verticalOverview':
         return onOpenVerticalOverview;
+      case 'team':
+        return onOpenTeam;
       case 'approvals':
         return onOpenApprovals;
       case 'settings':

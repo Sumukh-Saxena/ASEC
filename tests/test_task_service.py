@@ -38,6 +38,7 @@ from backend.tasks import (
     cancel_task,
     claim_open_task,
     edit_task,
+    get_task_summary,
     reassign_task,
     set_agreement,
     task_progress,
@@ -1458,3 +1459,28 @@ def test_two_concurrent_edits_serialize_on_version(
     reasons = [str(row["reason"]) for row in _history(connection, task_id)]
     assert reasons.count("EDIT") == 1
     assert reasons.count("STALE_EDIT") == 1
+
+# ---------------------------------------------------------------------------
+# Feature 1 � "Assigned by" (owner decision 2026-12-11)
+# ---------------------------------------------------------------------------
+
+
+def test_a_claim_has_no_assigner_and_omits_the_field(
+    conn: sqlite3.Connection,
+) -> None:
+    """A volunteer claiming an OPEN place was not assigned by a person."""
+    task_id = _make_task(conn, assignment_mode="OPEN", people_needed=1)
+
+    claim_open_task(conn, task_id, VOLUNTEER)
+
+    row = conn.execute(
+        "SELECT assigned_by_person_id FROM task_assignee"
+        " WHERE task_id = ? AND person_id = ?",
+        (task_id, VOLUNTEER),
+    ).fetchone()
+    assert row is not None
+    assert row["assigned_by_person_id"] is None
+
+    summary = get_task_summary(conn, task_id, viewer_person_id=VOLUNTEER)
+    assert summary.my_assignment is not None
+    assert summary.my_assignment.assigned_by is None

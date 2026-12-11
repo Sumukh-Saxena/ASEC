@@ -311,6 +311,13 @@ describe('U5 VolunteerTasksScreen', () => {
 });
 
 describe('U5 TaskDetailScreen (and APP_SCREENS.md controls)', () => {
+  it('shows the assigner name and role only when the explicit assignment includes it', async () => {
+    const api = makeFakeTasksApi({ get: jest.fn(async () => ({ task: makeTask({ my_assignment: { agreement: 'AWAITING', work_status: 'NOT_STARTED', assigned_by: { person_id: 4, name: 'AH One', role: 'AH' } } }) })) });
+    await render(<TaskDetailScreen taskId={10} api={api} getToken={async () => 'tok'} />);
+    await waitFor(() => expect(screen.getByText('ASSIGNED BY')).toBeTruthy());
+    expect(screen.getByText('AH One, AH')).toBeTruthy();
+  });
+
   it('accepts, starts, and completes a task, refetching after each success and disabling Accept once accepted', async () => {
     let current = makeTask({
       my_assignment: { agreement: 'AWAITING', work_status: 'NOT_STARTED' },

@@ -276,6 +276,7 @@ describe('S4 Head overview and home', () => {
     expect(getRoleHomeConfig('Head').actions).toEqual([
       'verticalOverview',
       'approvals',
+      'team',
       'notifications',
       'settings',
     ]);

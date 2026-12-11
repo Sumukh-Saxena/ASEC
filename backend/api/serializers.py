@@ -41,7 +41,8 @@ from backend.review import (
     ReviewMessage,
 )
 from backend.system_control import SystemState
-from backend.tasks import TaskSummary
+from backend.tasks import MyAssignment, TaskSummary
+from backend.team import TeamView
 from backend.visibility import PersonRecord
 
 
@@ -65,6 +66,21 @@ def session_payload(
     }
 
 
+def _my_assignment_payload(assignment: MyAssignment) -> dict[str, object]:
+    """The caller's own assignment row; the assigner appears only when known."""
+    payload: dict[str, object] = {
+        "agreement": assignment.agreement,
+        "work_status": assignment.work_status,
+    }
+    if assignment.assigned_by is not None:
+        payload["assigned_by"] = {
+            "person_id": assignment.assigned_by.person_id,
+            "name": assignment.assigned_by.name,
+            "role": assignment.assigned_by.role,
+        }
+    return payload
+
+
 def task_payload(task: TaskSummary) -> dict[str, object]:
     """One read-model row (plan §4.5). No content, no roster personal data."""
     return {
@@ -86,10 +102,7 @@ def task_payload(task: TaskSummary) -> dict[str, object]:
         "my_assignment": (
             None
             if task.my_assignment is None
-            else {
-                "agreement": task.my_assignment.agreement,
-                "work_status": task.my_assignment.work_status,
-            }
+            else _my_assignment_payload(task.my_assignment)
         ),
     }
 
@@ -422,6 +435,20 @@ def dashboard_head_payload(view: HeadDashboard) -> dict[str, object]:
         "counts": dict(view.counts),
         "attention": dict(view.attention),
         "has_more": dict(view.has_more),
+    }
+
+
+def team_payload(view: TeamView) -> dict[str, object]:
+    """FR-UI-03/04: the read-only hierarchy level. Name and role only."""
+    return {
+        "members": [
+            {
+                "person_id": member.person_id,
+                "name": member.name,
+                "role": member.role,
+            }
+            for member in view.members
+        ]
     }
 
 

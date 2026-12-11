@@ -147,11 +147,21 @@ class TaskEdit:
 
 
 @dataclass(frozen=True)
+class AssignedBy:
+    """Who put the caller on an explicit task (Feature 1)."""
+
+    person_id: int
+    name: str
+    role: str
+
+
+@dataclass(frozen=True)
 class MyAssignment:
     """Caller's current, non-cancelled assignment on a task."""
 
     agreement: str
     work_status: str
+    assigned_by: AssignedBy | None = None
 
 
 @dataclass(frozen=True)
@@ -308,37 +318,55 @@ _SUMMARY_SELECT = (
 )
 
 
+_MY_ASSIGNMENT_SELECT = (
+    "SELECT a.task_id, a.agreement, a.work_status, a.assigned_by_person_id,"
+    " t.assignment_mode, p.name AS assigned_by_name, p.role AS assigned_by_role"
+    " FROM task_assignee AS a"
+    " JOIN task AS t ON t.id = a.task_id"
+    " LEFT JOIN person AS p ON p.id = a.assigned_by_person_id"
+)
+
+
+def _my_assignment(row: sqlite3.Row) -> MyAssignment:
+    """Read one assignment row, exposing the assigner only for EXPLICIT tasks."""
+    assigned_by: AssignedBy | None = None
+    if (
+        str(row["assignment_mode"]) == "EXPLICIT"
+        and row["assigned_by_person_id"] is not None
+    ):
+        assigned_by = AssignedBy(
+            person_id=int(row["assigned_by_person_id"]),
+            name=str(row["assigned_by_name"]),
+            role=str(row["assigned_by_role"]),
+        )
+    return MyAssignment(
+        agreement=str(row["agreement"]),
+        work_status=str(row["work_status"]),
+        assigned_by=assigned_by,
+    )
+
+
 def _my_assignments_for_caller(
     connection: sqlite3.Connection, person_id: int
 ) -> dict[int, MyAssignment]:
     rows = connection.execute(
-        "SELECT task_id, agreement, work_status FROM task_assignee"
-        " WHERE person_id = ? AND cancelled = 0",
+        f"{_MY_ASSIGNMENT_SELECT} WHERE a.person_id = ? AND a.cancelled = 0",
         (person_id,),
     ).fetchall()
-    return {
-        int(row["task_id"]): MyAssignment(
-            agreement=str(row["agreement"]),
-            work_status=str(row["work_status"]),
-        )
-        for row in rows
-    }
+    return {int(row["task_id"]): _my_assignment(row) for row in rows}
 
 
 def _my_assignment_for_caller(
     connection: sqlite3.Connection, task_id: int, person_id: int
 ) -> MyAssignment | None:
     row = connection.execute(
-        "SELECT agreement, work_status FROM task_assignee"
-        " WHERE task_id = ? AND person_id = ? AND cancelled = 0",
+        f"{_MY_ASSIGNMENT_SELECT}"
+        " WHERE a.task_id = ? AND a.person_id = ? AND a.cancelled = 0",
         (task_id, person_id),
     ).fetchone()
     if row is None:
         return None
-    return MyAssignment(
-        agreement=str(row["agreement"]),
-        work_status=str(row["work_status"]),
-    )
+    return _my_assignment(row)
 
 
 def _summary(
@@ -1286,9 +1314,10 @@ def reassign_task(
             for person_id in additions:
                 connection.execute(
                     "INSERT INTO task_assignee (task_id, person_id, agreement,"
-                    " agreed_at, work_status, cancelled, added_at)"
-                    " VALUES (?, ?, 'AWAITING', NULL, 'NOT_STARTED', 0, ?)",
-                    (task_id, person_id, now),
+                    " agreed_at, work_status, cancelled, added_at,"
+                    " assigned_by_person_id)"
+                    " VALUES (?, ?, 'AWAITING', NULL, 'NOT_STARTED', 0, ?, ?)",
+                    (task_id, person_id, now, actor_person_id),
                 )
                 _record_history(
                     connection,

@@ -41,6 +41,7 @@ from backend import (
     privacy,
     review,
     system_control,
+    team,
     visibility,
 )
 from backend import tasks as task_service
@@ -75,6 +76,7 @@ from backend.api.serializers import (
     session_payload,
     system_payload,
     task_payload,
+    team_payload,
     visible_person_payload,
 )
 from backend.api.source_rate_limit import consume_source_attempt
@@ -299,6 +301,7 @@ _DOMAIN_ERRORS = (
     review.ReviewError,
     approvals.ApprovalError,
     notification_delivery.NotificationError,
+    team.TeamError,
 )
 
 
@@ -450,6 +453,7 @@ def _api_error(error: Exception) -> ApiError:
             review.ReviewAuthorizationError,
             approvals.ApprovalAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
+            team.TeamAuthorizationError,
         ),
     ):
         return ApiError("FORBIDDEN")
@@ -1430,6 +1434,51 @@ def head_dashboard(
             state.connection, actor=person, limit=read.dashboard_list_limit
         )
     return dashboard_head_payload(view)
+
+
+@router.get("/team")
+def team_overview(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FR-UI-03/04: the caller's own level of the read-only team hierarchy."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TEAM_READ")
+        _status, payload = _execute(
+            lambda: (
+                200,
+                team_payload(
+                    team.team_overview(
+                        state.connection, actor_person_id=person.person_id
+                    )
+                ),
+            )
+        )
+    return payload
+
+
+@router.get("/team/{person_id}/members")
+def team_members(
+    person_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FR-UI-04: a Head's drill-down into one own-vertical AH."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TEAM_MEMBERS_READ", person_id)
+        _status, payload = _execute(
+            lambda: (
+                200,
+                team_payload(
+                    team.team_members(
+                        state.connection,
+                        actor_person_id=person.person_id,
+                        ah_person_id=person_id,
+                    )
+                ),
+            )
+        )
+    return payload
 
 
 @router.get("/dashboard/admin")

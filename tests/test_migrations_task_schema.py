@@ -192,7 +192,7 @@ def migrated(tmp_path: Path) -> Iterator[sqlite3.Connection]:
     )
 
     assert apply_migrations(connection) == [
-        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
     ]
     yield connection
     connection.close()
@@ -212,7 +212,7 @@ def test_0017_lands_in_the_window_and_reapply_is_a_noop(
     migrated: sqlite3.Connection,
 ) -> None:
     """PB-3: 0017 applies with 0016/0018 and re-running changes nothing."""
-    assert _versions(migrated) == list(range(1, 30))
+    assert _versions(migrated) == list(range(1, 31))
     assert apply_migrations(migrated) == []
 
 

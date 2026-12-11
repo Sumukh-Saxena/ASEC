@@ -14,6 +14,7 @@ export type HomeActionKey =
   | 'createdTasks'
   | 'createTask'
   | 'verticalOverview'
+  | 'team'
   | 'approvals'
   | 'settings'
   | 'notifications';
@@ -55,7 +56,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.ah,
-      actions: ['createdTasks', 'createTask', 'approvals', 'notifications', 'settings'],
+      actions: ['createdTasks', 'createTask', 'approvals', 'team', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -63,7 +64,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.head,
-      actions: ['verticalOverview', 'approvals', 'notifications', 'settings'],
+      actions: ['verticalOverview', 'approvals', 'team', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }

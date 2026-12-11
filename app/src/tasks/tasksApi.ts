@@ -38,7 +38,10 @@ export function isMyAssignment(value: unknown): value is MyAssignment {
   return (
     isRecord(value) &&
     isString(value.agreement) &&
-    isString(value.work_status)
+    isString(value.work_status) &&
+    (value.assigned_by === undefined || (isRecord(value.assigned_by) &&
+      isNumber(value.assigned_by.person_id) && isString(value.assigned_by.name) &&
+      isString(value.assigned_by.role)))
   );
 }
 

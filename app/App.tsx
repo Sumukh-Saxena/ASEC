@@ -24,6 +24,7 @@ import { HttpPushApi } from './src/push/pushApi';
 import { PushController } from './src/push/pushController';
 import { KeychainSecureStorage } from './src/session/keychainSecureStorage';
 import { SessionStore } from './src/session/sessionStore';
+import { HttpTeamApi, TeamApi } from './src/teamApi';
 
 export interface DefaultApp {
   controller: SessionController;
@@ -31,6 +32,7 @@ export interface DefaultApp {
   notificationsApi: NotificationsApi;
   tasksApi: TasksApi;
   dashboardApi: DashboardApi;
+  teamApi: TeamApi;
 }
 
 export function createDefaultApp(): DefaultApp {
@@ -44,6 +46,7 @@ export function createDefaultApp(): DefaultApp {
   const notificationsApi = new HttpNotificationsApi(client);
   const tasksApi = new HttpTasksApi(client);
   const dashboardApi = new HttpDashboardApi(client);
+  const teamApi = new HttpTeamApi(client);
   const consent = new HttpConsentApi(client);
   const push = new PushController({
     messaging: firebasePushMessaging,
@@ -52,7 +55,7 @@ export function createDefaultApp(): DefaultApp {
   });
   const options: SessionControllerOptions = { api, store, push, consent };
   controller = new SessionController(options);
-  return { controller, push, notificationsApi, tasksApi, dashboardApi };
+  return { controller, push, notificationsApi, tasksApi, dashboardApi, teamApi };
 }
 
 export function createDefaultController(): SessionController {
@@ -65,6 +68,7 @@ export interface AppProps {
   notificationsApi?: NotificationsApi;
   tasksApi?: TasksApi;
   dashboardApi?: DashboardApi;
+  teamApi?: TeamApi;
 }
 
 export default function App({
@@ -73,6 +77,7 @@ export default function App({
   notificationsApi: providedNotificationsApi,
   tasksApi: providedTasksApi,
   dashboardApi: providedDashboardApi,
+  teamApi: providedTeamApi,
 }: AppProps = {}) {
   const [app] = useState<{
     controller: SessionController;
@@ -80,6 +85,7 @@ export default function App({
     notificationsApi?: NotificationsApi;
     tasksApi?: TasksApi;
     dashboardApi?: DashboardApi;
+    teamApi?: TeamApi;
   }>(() =>
     provided
       ? {
@@ -88,6 +94,7 @@ export default function App({
           notificationsApi: providedNotificationsApi,
           tasksApi: providedTasksApi,
           dashboardApi: providedDashboardApi,
+          teamApi: providedTeamApi,
         }
       : createDefaultApp(),
   );
@@ -122,6 +129,7 @@ export default function App({
         notificationsApi={app.notificationsApi}
         tasksApi={app.tasksApi}
         dashboardApi={app.dashboardApi}
+        teamApi={app.teamApi}
       />
     </SafeAreaProvider>
   );

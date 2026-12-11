@@ -19,6 +19,7 @@ from tests.api_fixtures import (  # noqa: E402
     AH_ROLL,
     HEAD_ROLL,
     VOLUNTEER_ROLL,
+    VOLUNTEER2_ROLL,
     ApiHarness,
     build_harness,
     count,
@@ -401,3 +402,94 @@ def test_the_key_is_optional(harness: ApiHarness) -> None:
     assert first.json()["task"]["id"] != second.json()["task"]["id"]
     assert count(harness.database, "task") == 2
     assert count(harness.database, "idempotency_key") == 0
+
+# ---------------------------------------------------------------------------
+# Feature 1 � "Assigned by" (owner decision 2026-12-11)
+# ---------------------------------------------------------------------------
+
+
+def _create_explicit_task(harness: ApiHarness) -> int:
+    response = harness.call(
+        "POST", "/tasks", headers=_headers(harness, AH_ROLL), json_body=_body()
+    )
+    assert response.status == 201, response.body
+    return int(response.json()["task"]["id"])
+
+
+def test_an_assignee_sees_who_assigned_an_explicit_task(
+    harness: ApiHarness,
+) -> None:
+    task_id = _create_explicit_task(harness)
+
+    view = harness.call(
+        "GET", f"/tasks/{task_id}", headers=_headers(harness, VOLUNTEER_ROLL)
+    )
+
+    assert view.status == 200, view.body
+    assignment = view.json()["task"]["my_assignment"]
+    assert assignment["agreement"] == "AWAITING"
+    assert assignment["assigned_by"] == {
+        "person_id": 3,
+        "name": "AH One",
+        "role": "AH",
+    }
+
+
+def test_the_assigner_field_is_absent_for_non_assignees_and_claims(
+    harness: ApiHarness,
+) -> None:
+    explicit_task = _create_explicit_task(harness)
+
+    creator_view = harness.call(
+        "GET", f"/tasks/{explicit_task}", headers=_headers(harness, AH_ROLL)
+    )
+    assert creator_view.status == 200, creator_view.body
+    assert creator_view.json()["task"]["my_assignment"] is None
+
+    open_task = harness.call(
+        "POST",
+        "/tasks",
+        headers=_headers(harness, AH_ROLL),
+        json_body=_body(
+            assignment_mode="OPEN",
+            assignee_person_ids=[],
+            people_needed=1,
+            description="Set up the chairs",
+        ),
+    ).json()["task"]["id"]
+    claimed = harness.call(
+        "POST",
+        f"/tasks/{open_task}/claims",
+        headers=_headers(harness, VOLUNTEER_ROLL),
+    )
+    assert claimed.status == 201, claimed.body
+
+    claim_view = harness.call(
+        "GET", f"/tasks/{open_task}", headers=_headers(harness, VOLUNTEER_ROLL)
+    )
+    assert claim_view.status == 200, claim_view.body
+    assignment = claim_view.json()["task"]["my_assignment"]
+    assert assignment["agreement"] == "ACCEPTED"
+    assert "assigned_by" not in assignment
+
+
+def test_assigned_by_follows_a_reassignment(harness: ApiHarness) -> None:
+    task_id = _create_explicit_task(harness)
+
+    reassign = harness.call(
+        "POST",
+        f"/tasks/{task_id}/reassign",
+        headers=_headers(harness, AH_ROLL),
+        json_body={"expected_version": 1, "add": [7], "remove": [4]},
+    )
+    assert reassign.status == 200, reassign.body
+
+    view = harness.call(
+        "GET", f"/tasks/{task_id}", headers=_headers(harness, VOLUNTEER2_ROLL)
+    )
+    assert view.status == 200, view.body
+    assert view.json()["task"]["my_assignment"]["assigned_by"] == {
+        "person_id": 3,
+        "name": "AH One",
+        "role": "AH",
+    }

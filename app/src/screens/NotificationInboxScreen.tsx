@@ -11,6 +11,7 @@ import { newIdempotencyKey } from '../api/client';
 import { NotificationItem } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { NotificationsApi } from '../notifications/notificationsApi';
+import { parsePushDeepLink, PushRouteIntent } from '../push/deepLink';
 import { messageForApiError, NO_NOTIFICATIONS_MESSAGE } from './messages';
 import { ScreenState } from './ScreenState';
 
@@ -19,6 +20,7 @@ export interface NotificationInboxScreenProps {
   getToken: () => Promise<string | null>;
   onUnreadCountChange?: (count: number) => void;
   bannerMessage?: string | null;
+  onOpenIntent?: (intent: PushRouteIntent) => void;
 }
 
 export function NotificationInboxScreen({
@@ -26,6 +28,7 @@ export function NotificationInboxScreen({
   getToken,
   onUnreadCountChange,
   bannerMessage,
+  onOpenIntent,
 }: NotificationInboxScreenProps) {
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -74,37 +77,34 @@ export function NotificationInboxScreen({
   }, [load]);
 
   const handlePress = async (item: NotificationItem) => {
-    if (item.read_at !== null) {
-      return;
-    }
     if (inFlightRef.current.has(item.notification_id)) {
       return;
     }
     inFlightRef.current.add(item.notification_id);
     setActionError(null);
 
-    let key = keysRef.current.get(item.notification_id);
-    if (!key) {
-      key = newIdempotencyKey();
-      keysRef.current.set(item.notification_id, key);
-    }
-
     try {
-      const token = await getToken();
-      if (!token) {
-        throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
+      if (item.read_at === null) {
+        let key = keysRef.current.get(item.notification_id);
+        if (!key) {
+          key = newIdempotencyKey();
+          keysRef.current.set(item.notification_id, key);
+        }
+        const token = await getToken();
+        if (!token) throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
+        await api.markRead(token, item.notification_id, key);
+        keysRef.current.delete(item.notification_id);
+        setItems((prev) => {
+          const next = prev.map((n) => n.notification_id === item.notification_id ? { ...n, read_at: n.read_at ?? 'read' } : n);
+          updateUnread(next); return next;
+        });
       }
-      await api.markRead(token, item.notification_id, key);
-      keysRef.current.delete(item.notification_id);
-      setItems((prev) => {
-        const next = prev.map((n) =>
-          n.notification_id === item.notification_id
-            ? { ...n, read_at: n.read_at ?? 'read' }
-            : n,
-        );
-        updateUnread(next);
-        return next;
-      });
+      // The inbox never opens proposal review; all other recognized destinations
+      // use the same parser and dispatcher as push taps.
+      const intent = item.event_type === 'PROPOSAL_READY'
+        ? { kind: 'inbox' as const }
+        : parsePushDeepLink(item.deep_link);
+      if (intent.kind !== 'inbox') onOpenIntent?.(intent);
     } catch (error) {
       setActionError(messageForApiError(error));
     } finally {

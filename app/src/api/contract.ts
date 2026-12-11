@@ -216,7 +216,11 @@ export interface MarkNotificationReadResponse {
 export interface MyAssignment {
   agreement: string;
   work_status: string;
+  assigned_by?: { person_id: number; name: string; role: string };
 }
+
+export interface TeamMember { person_id: number; name: string; role: string }
+export interface TeamResponse { members: TeamMember[] }
 
 export interface TaskItem {
   id: number;
@@ -705,6 +709,8 @@ export const ENDPOINTS = {
     operation: 'head_dashboard_dashboard_head_get',
     sessionBearing: true,
   },
+  team: { method: 'GET', path: '/team', operation: 'team_overview_team_get', sessionBearing: true },
+  teamMembers: { method: 'GET', path: '/team/{person_id}/members', operation: 'team_members_team__person_id__members_get', sessionBearing: true },
 } as const;
 
 export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];

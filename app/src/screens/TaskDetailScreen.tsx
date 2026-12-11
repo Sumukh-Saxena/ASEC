@@ -166,6 +166,14 @@ export function TaskDetailScreen({
             ? `${task.my_assignment.agreement} · ${task.my_assignment.work_status}`
             : 'Not assigned'}
         </Text>
+        {task.assignment_mode === 'EXPLICIT' && task.my_assignment?.assigned_by ? (
+          <>
+            <Text style={styles.label}>ASSIGNED BY</Text>
+            <Text style={styles.value}>
+              {task.my_assignment.assigned_by.name}, {task.my_assignment.assigned_by.role}
+            </Text>
+          </>
+        ) : null}
       </View>
 
       {actionMessage ? (

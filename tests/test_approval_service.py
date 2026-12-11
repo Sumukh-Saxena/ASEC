@@ -956,3 +956,35 @@ def test_head_cross_vertical_accept_has_no_request_history(
     field_names = [str(row["field_name"]) for row in _history(conn, task_id)]
     assert field_names == ["TASK_CREATED"]
     assert conn.execute("SELECT COUNT(*) FROM approval_request").fetchone()[0] == 0
+
+# ---------------------------------------------------------------------------
+# Feature 1 — "Assigned by" (owner decision 2026-12-11)
+# ---------------------------------------------------------------------------
+
+
+def test_the_approver_is_not_recorded_as_the_assigner(
+    conn: sqlite3.Connection,
+) -> None:
+    """The approver only opened the gate; the AH requester picked the assignee."""
+    request_id, task_id = _accept_request(conn)
+
+    before = conn.execute(
+        "SELECT assigned_by_person_id FROM task_assignee WHERE task_id = ?",
+        (task_id,),
+    ).fetchone()
+    assert before is not None
+    assert int(before["assigned_by_person_id"]) == AH
+
+    approvals.decide_request(
+        conn,
+        request_id,
+        actor_person_id=HEAD_V2,
+        decision="APPROVED",
+    )
+
+    after = conn.execute(
+        "SELECT assigned_by_person_id FROM task_assignee WHERE task_id = ?",
+        (task_id,),
+    ).fetchone()
+    assert after is not None
+    assert int(after["assigned_by_person_id"]) == AH

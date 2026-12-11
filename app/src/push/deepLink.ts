@@ -1,5 +1,6 @@
 export type PushRouteIntent =
   | { kind: 'task'; taskId: number }
+  | { kind: 'approval'; requestId: number }
   | { kind: 'inbox'; bannerMessage?: string };
 
 const REVIEW_NOT_SUPPORTED_MESSAGE = 'Review is not in this version.';
@@ -20,6 +21,11 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
       return { kind: 'task', taskId };
     }
   }
+  const approvalMatch = /^\/approvals\/([1-9]\d*)$/.exec(trimmed);
+  if (approvalMatch) {
+    const requestId = Number(approvalMatch[1]);
+    if (Number.isSafeInteger(requestId) && requestId > 0) return { kind: 'approval', requestId };
+  }
   if (/^\/review\/\d+$/.test(trimmed)) {
     return { kind: 'inbox', bannerMessage: REVIEW_NOT_SUPPORTED_MESSAGE };
   }
@@ -27,8 +33,8 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
 }
 
 export type PushNavigateFn = (
-  screen: 'TaskDetail' | 'Notifications',
-  params?: { taskId?: number; bannerMessage?: string },
+  screen: 'TaskDetail' | 'ApprovalDetail' | 'Notifications',
+  params?: { taskId?: number; requestId?: number; bannerMessage?: string },
 ) => void;
 
 export function dispatchPushIntent(
@@ -37,6 +43,10 @@ export function dispatchPushIntent(
 ): void {
   if (intent.kind === 'task') {
     navigate('TaskDetail', { taskId: intent.taskId });
+    return;
+  }
+  if (intent.kind === 'approval') {
+    navigate('ApprovalDetail', { requestId: intent.requestId });
     return;
   }
   navigate('Notifications', { bannerMessage: intent.bannerMessage });

@@ -397,9 +397,10 @@ def _public_operation(name: str, scope: str, subject_type: str) -> Operation:
 
 
 #: Routes that no FR-AUT-04 row describes: they either are public, act on the
-#: caller's own session/identity, or act on the caller's own notifications and
-#: devices. They keep an explicit role set instead of deriving one from the
-#: matrix, so the matrix is exactly the twelve SRS rows and nothing else.
+#: caller's own session/identity, act on the caller's own notifications and
+#: devices, or read the caller's own reporting hierarchy (the team view). They
+#: keep an explicit role set instead of deriving one from the matrix, so the
+#: matrix is exactly the twelve SRS rows and nothing else.
 NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
     {
         "HEALTH",
@@ -413,6 +414,8 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "ME_CONSENT_READ",
         "ME_CONSENT_ACCEPT",
         "VERTICAL_LIST",
+        "TEAM_READ",
+        "TEAM_MEMBERS_READ",
         "NOTIFICATION_LIST",
         "NOTIFICATION_READ",
         "PUSH_ENDPOINT_REGISTER",
@@ -457,6 +460,18 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "any signed-in role reads vertical ids and names for pickers",
         SUBJECT_NONE,
         ALL_ROLES,
+    ),
+    _role_operation(
+        "TEAM_READ",
+        "a Head reads own-vertical AHs; an AH reads own volunteer reports",
+        SUBJECT_PERSON,
+        frozenset({"Head", "AH"}),
+    ),
+    _role_operation(
+        "TEAM_MEMBERS_READ",
+        "a Head reads the volunteers of one AH in the Head's vertical",
+        SUBJECT_PERSON,
+        frozenset({"Head"}),
     ),
     _role_operation(
         "TASK_CREATE",
@@ -631,6 +646,8 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/me/consent"): "ME_CONSENT_READ",
     ("POST", "/me/consent"): "ME_CONSENT_ACCEPT",
     ("GET", "/verticals"): "VERTICAL_LIST",
+    ("GET", "/team"): "TEAM_READ",
+    ("GET", "/team/{person_id}/members"): "TEAM_MEMBERS_READ",
     ("POST", "/tasks"): "TASK_CREATE",
     ("GET", "/tasks"): "TASK_LIST",
     ("GET", "/tasks/{task_id}"): "TASK_VIEW",

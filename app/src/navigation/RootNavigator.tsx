@@ -18,6 +18,7 @@ import { CreateTaskScreen } from '../screens/CreateTaskScreen';
 import { HeadOverviewScreen } from '../screens/HeadOverviewScreen';
 import { LoadingScreen } from '../screens/LoadingScreen';
 import { NotificationInboxScreen } from '../screens/NotificationInboxScreen';
+import { TeamScreen } from '../screens/TeamScreen';
 import { RestoreErrorScreen } from '../screens/RestoreErrorScreen';
 import { SignInFlow } from '../screens/SignInFlow';
 import { PrivacyConsentScreen } from '../screens/PrivacyConsentScreen';
@@ -25,6 +26,7 @@ import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskDetailScreen } from '../screens/TaskDetailScreen';
 import { VolunteerTasksScreen } from '../screens/VolunteerTasksScreen';
 import { TasksApi } from '../tasks/tasksApi';
+import { TeamApi } from '../teamApi';
 
 export type RootStackParamList = {
   SignIn: undefined;
@@ -39,6 +41,7 @@ export type RootStackParamList = {
   CreatedTaskDetail: { taskId: number };
   Approvals: undefined;
   ApprovalDetail: { requestId: number };
+  Team: undefined;
   HeadOverview: undefined;
   RestoreError: undefined;
   PrivacyConsent: undefined;
@@ -55,6 +58,7 @@ export interface RootNavigatorProps {
   notificationsApi?: NotificationsApi;
   tasksApi?: TasksApi;
   dashboardApi?: DashboardApi;
+  teamApi?: TeamApi;
 }
 
 export function RootNavigator({
@@ -64,6 +68,7 @@ export function RootNavigator({
   notificationsApi,
   tasksApi,
   dashboardApi,
+  teamApi,
 }: RootNavigatorProps) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [approvalCount, setApprovalCount] = useState(0);
@@ -79,6 +84,8 @@ export function RootNavigator({
       dispatchPushIntent(intent, (screen, params) => {
         if (screen === 'TaskDetail' && tasksApi && params?.taskId) {
           navigationRef.navigate('TaskDetail', { taskId: params.taskId });
+        } else if (screen === 'ApprovalDetail' && dashboardApi && params?.requestId) {
+          navigationRef.navigate('ApprovalDetail', { requestId: params.requestId });
         } else if (notificationsApi) {
           navigationRef.navigate('Notifications', {
             bannerMessage: params?.bannerMessage,
@@ -86,7 +93,7 @@ export function RootNavigator({
         }
       });
     },
-    [state.status, navigationRef, tasksApi, notificationsApi],
+    [state.status, navigationRef, tasksApi, notificationsApi, dashboardApi],
   );
 
   useEffect(() => {
@@ -195,6 +202,7 @@ export function RootNavigator({
                       ? () => navigation.navigate('Notifications')
                       : undefined
                   }
+                  onOpenTeam={dashboardApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? () => navigation.navigate('Team') : undefined}
                   onOpenMyTasks={
                     dashboardApi
                       ? () => navigation.navigate('MyTasks')
@@ -241,12 +249,18 @@ export function RootNavigator({
                     getToken={controller.getToken}
                     onUnreadCountChange={setUnreadCount}
                     bannerMessage={route.params?.bannerMessage}
+                    onOpenIntent={(intent) => flushIntent(intent)}
                   />
                 )}
               </Stack.Screen>
             ) : null}
             {dashboardApi ? (
               <>
+                {teamApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? (
+                  <Stack.Screen name="Team" options={{ headerShown: true, title: 'My team' }}>
+                    {() => <TeamScreen api={teamApi} getToken={controller.getToken} role={state.me.role} />}
+                  </Stack.Screen>
+                ) : null}
                 <Stack.Screen
                   name="Settings"
                   options={{ headerShown: true, title: 'Settings' }}

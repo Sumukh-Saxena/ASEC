@@ -555,7 +555,7 @@ def _render_event(
         return (
             "Cross-vertical approval requested",
             f"Cross-vertical approval requested: {detail}",
-            None,
+            f"/approvals/{int(request['id'])}",
         )
 
     if event_type == EVENT_CROSS_VERTICAL_DECISION:
@@ -576,7 +576,14 @@ def _render_event(
         message = decision["decision_message"]
         if message is not None:
             body = f"{body} Decision message: {message}"
-        return ("Cross-vertical decision", body, None)
+        # An approved task is visible to its requester; a denied one stays
+        # hidden (FR-TSK-11), so only the approved case has a target.
+        deep_link = (
+            f"/tasks/{int(request['task_id'])}"
+            if str(decision["decision"]) == "APPROVED"
+            else None
+        )
+        return ("Cross-vertical decision", body, deep_link)
 
     if event_type == EVENT_ANNOUNCEMENT:
         announcement = _subject_row(

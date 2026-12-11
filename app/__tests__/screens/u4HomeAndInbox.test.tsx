@@ -41,12 +41,14 @@ describe('U4 role mapping and HomeScreen', () => {
       'createdTasks',
       'createTask',
       'approvals',
+      'team',
       'notifications',
       'settings',
     ]);
     expect(getRoleHomeConfig('Head').actions).toEqual([
       'verticalOverview',
       'approvals',
+      'team',
       'notifications',
       'settings',
     ]);
@@ -84,6 +86,7 @@ describe('U4 role mapping and HomeScreen', () => {
     const onCreatedTasks = jest.fn();
     const onCreateTask = jest.fn();
     const onNotifications = jest.fn();
+    const onTeam = jest.fn();
 
     await render(
       <HomeScreen
@@ -93,16 +96,19 @@ describe('U4 role mapping and HomeScreen', () => {
         onOpenCreatedTasks={onCreatedTasks}
         onOpenCreateTask={onCreateTask}
         onOpenNotifications={onNotifications}
+        onOpenTeam={onTeam}
       />,
     );
 
     await fireEvent.press(screen.getByText('Created tasks'));
     await fireEvent.press(screen.getByText('Create task'));
     await fireEvent.press(screen.getByText('Notifications'));
+    await fireEvent.press(screen.getByText('My team'));
 
     expect(onCreatedTasks).toHaveBeenCalledTimes(1);
     expect(onCreateTask).toHaveBeenCalledTimes(1);
     expect(onNotifications).toHaveBeenCalledTimes(1);
+    expect(onTeam).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('My tasks')).toBeNull();
     expect(screen.queryByText('Open tasks')).toBeNull();
   });
@@ -112,6 +118,7 @@ describe('U4 role mapping and HomeScreen', () => {
     const onApprovals = jest.fn();
     const onNotifications = jest.fn();
     const onSignOut = jest.fn();
+    const onTeam = jest.fn();
 
     await render(
       <HomeScreen
@@ -120,16 +127,19 @@ describe('U4 role mapping and HomeScreen', () => {
         onOpenVerticalOverview={onOverview}
         onOpenApprovals={onApprovals}
         onOpenNotifications={onNotifications}
+        onOpenTeam={onTeam}
       />,
     );
     expect(screen.queryByText(/not in this version/i)).toBeNull();
     await fireEvent.press(screen.getByText('Vertical overview'));
     await fireEvent.press(screen.getByText('Approvals'));
+    await fireEvent.press(screen.getByText('My team'));
     await fireEvent.press(screen.getByText('Notifications'));
     await fireEvent.press(screen.getByText('Sign out'));
     expect(onOverview).toHaveBeenCalledTimes(1);
     expect(onApprovals).toHaveBeenCalledTimes(1);
     expect(onNotifications).toHaveBeenCalledTimes(1);
+    expect(onTeam).toHaveBeenCalledTimes(1);
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 
@@ -363,5 +373,36 @@ describe('U4 NotificationInboxScreen (and APP_SCREENS.md controls)', () => {
       expect(screen.getByText('Refreshed')).toBeTruthy();
     });
     expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it('marks an inbox task notification read and routes using the push intent parser', async () => {
+    const api: NotificationsApi = {
+      list: jest.fn(async () => ({ notifications: [makeNotification()] })),
+      markRead: jest.fn(async () => ({ notification_id: 1, read: true })),
+    };
+    const onOpenIntent = jest.fn();
+    await render(<NotificationInboxScreen api={api} getToken={async () => 'tok'} onOpenIntent={onOpenIntent} />);
+    await waitFor(() => expect(screen.getByTestId('notification-item-1')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('notification-item-1'));
+    await waitFor(() => expect(onOpenIntent).toHaveBeenCalledWith({ kind: 'task', taskId: 1 }));
+    expect(api.markRead).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ event_type: 'ANNOUNCEMENT', deep_link: null }],
+    [{ event_type: 'CROSS_VERTICAL_DECISION', deep_link: null }],
+    [{ event_type: 'PROPOSAL_READY', deep_link: '/review/1' }],
+    [{ event_type: 'TASK_ASSIGNED', deep_link: '/tasks/bad' }],
+  ])('marks non-routable inbox notifications read without navigation: %p', async (override) => {
+    const api: NotificationsApi = {
+      list: jest.fn(async () => ({ notifications: [makeNotification(override)] })),
+      markRead: jest.fn(async () => ({ notification_id: 1, read: true })),
+    };
+    const onOpenIntent = jest.fn();
+    await render(<NotificationInboxScreen api={api} getToken={async () => 'tok'} onOpenIntent={onOpenIntent} />);
+    await waitFor(() => expect(screen.getByTestId('notification-item-1')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('notification-item-1'));
+    await waitFor(() => expect(api.markRead).toHaveBeenCalledTimes(1));
+    expect(onOpenIntent).not.toHaveBeenCalled();
   });
 });

@@ -303,7 +303,11 @@ def test_0027_preserves_every_task_and_child_and_enforces_the_new_checks(
             )
         }
 
-        assert apply_migrations(connection) == [27, 28, 29]
+        assert apply_migrations(connection, _staged_directory(tmp_path, 29)) == [
+            27,
+            28,
+            29,
+        ]
         assert _versions(connection) == list(range(1, 30))
 
         after = {
@@ -852,3 +856,77 @@ def test_a_manual_task_has_origin_manual_and_no_proposal(
     ).fetchone()
     assert history is not None
     assert history["reason"] == "MANUAL_CREATED"
+
+# ---------------------------------------------------------------------------
+# Feature 1 � "Assigned by" (owner decision 2026-12-11)
+# ---------------------------------------------------------------------------
+
+
+def test_the_manual_creator_is_recorded_as_the_assigner(
+    connection: sqlite3.Connection,
+) -> None:
+    manual = _manual(connection, actor_person_id=3, assignee_person_ids=(4,))
+
+    row = connection.execute(
+        "SELECT assigned_by_person_id FROM task_assignee"
+        " WHERE task_id = ? AND person_id = 4",
+        (manual.task_id,),
+    ).fetchone()
+    assert row is not None
+    assert int(row["assigned_by_person_id"]) == 3
+
+    summary = tasks.get_task_summary(
+        connection, manual.task_id, viewer_person_id=4
+    )
+    assert summary.my_assignment is not None
+    assigned_by = summary.my_assignment.assigned_by
+    assert assigned_by is not None
+    assert assigned_by.person_id == 3
+    assert assigned_by.name == "AH One"
+    assert assigned_by.role == "AH"
+
+
+def test_an_approver_is_not_recorded_as_the_assigner(
+    connection: sqlite3.Connection, database: Path
+) -> None:
+    """The Admin accepting an AH's proposal did not pick the assignee."""
+    proposal_id = make_proposal(
+        database,
+        sender_person_id=3,
+        assignment_mode="EXPLICIT",
+        assignees=(("Volunteer One", "RESOLVED", 4, "NAME_MATCH"),),
+    )
+    result = review.accept_proposal(
+        connection,
+        proposal_id,
+        actor_person_id=1,
+        expected_revision_number=0,
+    )
+
+    row = connection.execute(
+        "SELECT assigned_by_person_id FROM task_assignee"
+        " WHERE task_id = ? AND person_id = 4",
+        (result.entity_id,),
+    ).fetchone()
+    assert row is not None
+    assert int(row["assigned_by_person_id"]) == 3
+
+
+def test_reassign_records_the_acting_owner_as_the_assigner(
+    connection: sqlite3.Connection,
+) -> None:
+    manual = _manual(connection, actor_person_id=3, assignee_person_ids=(4,))
+
+    tasks.reassign_task(
+        connection, manual.task_id, 3, expected_version=1, add=(7,)
+    )
+
+    rows = {
+        int(row["person_id"]): int(row["assigned_by_person_id"])
+        for row in connection.execute(
+            "SELECT person_id, assigned_by_person_id FROM task_assignee"
+            " WHERE task_id = ? AND cancelled = 0",
+            (manual.task_id,),
+        )
+    }
+    assert rows == {4: 3, 7: 3}

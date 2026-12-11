@@ -1601,11 +1601,15 @@ def _materialize_task(
     assignees = _collapse_assignees(draft.assignees)
     for assignee in assignees:
         person_id = _require_assignee_person(assignee.person_id)
+        # Feature 1: the assigner is the person who composed the task, which is
+        # ``creator_id`` here. An accepting reviewer/approver is only the actor
+        # (``actor_person_id``) and did not pick the assignee.
         connection.execute(
             "INSERT INTO task_assignee (task_id, person_id, agreement,"
-            " agreed_at, work_status, cancelled, added_at)"
-            " VALUES (?, ?, 'AWAITING', NULL, 'NOT_STARTED', 0, ?)",
-            (task_id, person_id, now),
+            " agreed_at, work_status, cancelled, added_at,"
+            " assigned_by_person_id)"
+            " VALUES (?, ?, 'AWAITING', NULL, 'NOT_STARTED', 0, ?, ?)",
+            (task_id, person_id, now, creator_id),
         )
     actor = _require_person_record(_person_row(connection, actor_person_id))
     connection.execute(

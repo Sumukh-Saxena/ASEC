@@ -157,6 +157,7 @@ def test_my_assignment_null_for_non_assignee_and_tracks_mutations(
     assert vol_res.json()["task"]["my_assignment"] == {
         "agreement": "AWAITING",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
 
     # Accept -> ACCEPTED / NOT_STARTED
@@ -173,6 +174,7 @@ def test_my_assignment_null_for_non_assignee_and_tracks_mutations(
     assert after_accept.json()["task"]["my_assignment"] == {
         "agreement": "ACCEPTED",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
 
     # Start -> ACCEPTED / IN_PROGRESS
@@ -189,6 +191,7 @@ def test_my_assignment_null_for_non_assignee_and_tracks_mutations(
     assert after_start.json()["task"]["my_assignment"] == {
         "agreement": "ACCEPTED",
         "work_status": "IN_PROGRESS",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
 
     # Complete -> ACCEPTED / COMPLETED
@@ -205,6 +208,7 @@ def test_my_assignment_null_for_non_assignee_and_tracks_mutations(
     assert after_complete.json()["task"]["my_assignment"] == {
         "agreement": "ACCEPTED",
         "work_status": "COMPLETED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
 
 
@@ -297,6 +301,7 @@ def test_my_assignment_follows_reassignment_and_ignores_cancelled(
     assert v2_res.json()["task"]["my_assignment"] == {
         "agreement": "AWAITING",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
 
     # Previous assignee's row is cancelled; AH sees None
@@ -349,6 +354,7 @@ def test_my_assignment_present_in_all_four_places_and_isolated_per_caller(
     assert by_id_v1[explicit_task["id"]]["my_assignment"] == {
         "agreement": "ACCEPTED",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
 
     list_v2 = harness.call(
@@ -358,6 +364,7 @@ def test_my_assignment_present_in_all_four_places_and_isolated_per_caller(
     assert by_id_v2[explicit_task["id"]]["my_assignment"] == {
         "agreement": "AWAITING",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
     assert by_id_v2[open_task["id"]]["my_assignment"] is None
 
@@ -370,6 +377,7 @@ def test_my_assignment_present_in_all_four_places_and_isolated_per_caller(
     assert detail_v2["my_assignment"] == {
         "agreement": "AWAITING",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
 
     # 3 & 4. GET /dashboard/volunteer (tasks and open_tasks)
@@ -383,6 +391,7 @@ def test_my_assignment_present_in_all_four_places_and_isolated_per_caller(
     assert dash_tasks_v1[explicit_task["id"]]["my_assignment"] == {
         "agreement": "ACCEPTED",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
     assert dash_open_v1[open_task["id"]]["my_assignment"] == {
         "agreement": "ACCEPTED",
@@ -399,6 +408,7 @@ def test_my_assignment_present_in_all_four_places_and_isolated_per_caller(
     assert dash_tasks_v2[explicit_task["id"]]["my_assignment"] == {
         "agreement": "AWAITING",
         "work_status": "NOT_STARTED",
+        "assigned_by": {"person_id": 3, "name": "AH One", "role": "AH"},
     }
     assert dash_open_v2[open_task["id"]]["my_assignment"] is None
 
@@ -468,7 +478,7 @@ def test_non_task_notification_deep_links_unchanged(
         dedupe_key="u1:CVR:1:2",
         approval_request_id=1,
     )
-    assert render_notification(conn, req_notif).deep_link is None
+    assert render_notification(conn, req_notif).deep_link == "/approvals/1"
 
     add_approval_decision(conn, request_id=1, decision="APPROVED")
     dec_notif = add_notification(
@@ -478,7 +488,7 @@ def test_non_task_notification_deep_links_unchanged(
         dedupe_key="u1:CVD:1:2",
         approval_request_id=1,
     )
-    assert render_notification(conn, dec_notif).deep_link is None
+    assert render_notification(conn, dec_notif).deep_link == "/tasks/1"
 
     add_announcement(conn, 1, proposal_id=1)
     ann_notif = add_notification(
