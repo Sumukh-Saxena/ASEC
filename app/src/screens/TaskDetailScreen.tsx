@@ -152,10 +152,14 @@ export function TaskDetailScreen({
       <Text style={styles.description}>{task.description}</Text>
 
       <View style={styles.card}>
-        <Text style={styles.label}>Accepted / Needed</Text>
-        <Text style={styles.value}>
-          {task.accepted_count} / {neededLabel}
-        </Text>
+        {task.assignment_mode !== 'EXPLICIT' ? (
+          <>
+            <Text style={styles.label}>Accepted / Needed</Text>
+            <Text style={styles.value}>
+              {task.accepted_count} / {neededLabel}
+            </Text>
+          </>
+        ) : null}
 
         <Text style={styles.label}>Completed</Text>
         <Text style={styles.value}>{task.completed_count}</Text>

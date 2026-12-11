@@ -311,6 +311,27 @@ describe('U5 VolunteerTasksScreen', () => {
 });
 
 describe('U5 TaskDetailScreen (and APP_SCREENS.md controls)', () => {
+  it('hides Accepted / Needed for explicit tasks while keeping the other task details', async () => {
+    const api = makeFakeTasksApi({ get: jest.fn(async () => ({ task: makeTask() })) });
+    await render(<TaskDetailScreen taskId={10} api={api} getToken={async () => 'tok'} />);
+
+    await waitFor(() => expect(screen.getByText('Set up stage mics')).toBeTruthy());
+    expect(screen.queryByText('Accepted / Needed')).toBeNull();
+    expect(screen.getByText('Completed')).toBeTruthy();
+    expect(screen.getByText('My Assignment')).toBeTruthy();
+  });
+
+  it('keeps Accepted / Needed for non-explicit tasks', async () => {
+    const api = makeFakeTasksApi({
+      get: jest.fn(async () => ({ task: makeTask({ assignment_mode: 'OPEN', people_needed: 3 }) })),
+    });
+    await render(<TaskDetailScreen taskId={10} api={api} getToken={async () => 'tok'} />);
+
+    await waitFor(() => expect(screen.getByText('Set up stage mics')).toBeTruthy());
+    expect(screen.getByText('Accepted / Needed')).toBeTruthy();
+    expect(screen.getByText('1 / 3')).toBeTruthy();
+  });
+
   it('shows the assigner name and role only when the explicit assignment includes it', async () => {
     const api = makeFakeTasksApi({ get: jest.fn(async () => ({ task: makeTask({ my_assignment: { agreement: 'AWAITING', work_status: 'NOT_STARTED', assigned_by: { person_id: 4, name: 'AH One', role: 'AH' } } }) })) });
     await render(<TaskDetailScreen taskId={10} api={api} getToken={async () => 'tok'} />);
