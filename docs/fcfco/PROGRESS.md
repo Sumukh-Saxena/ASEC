@@ -23,7 +23,7 @@ Status: S1a PART 1 COMMITTED — 9d5dbba; S1a Part 2 next
 ## Current slice
 S1a part 2 (matrix + default-deny + gate-module denial tests)
 ## In-flight
-Route allowlist is committed. Test-first gate coverage is now added for approvals, proposals, review, tasks, team, visibility, and system control (FC and FCO cases); a vertical-task reassignment test should expose the current assignment gap. Next run those focused tests, then implement only the failed guard in `backend/tasks.py`.
+Test-first paired gate checks passed across approvals, proposals, review, task visibility, team, visibility and system control. Targeted command ended with exactly 2 failures: both FC/FCO vertical `reassign_task` attempts were accepted. Next reject these roles in the reassign service before any inserts; rerun focused tests.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
