@@ -806,6 +806,59 @@ def test_an_inactive_person_is_refused_everywhere_with_inactive(
     assert rows[0]["subject_id"] == 1
 
 
+@pytest.mark.parametrize("role", ["FC", "FCO"])
+def test_fc_fco_are_limited_to_common_routes_registered_today(
+    tmp_path: Path, role: str
+) -> None:
+    """Every current route defaults to deny except the named common allowlist.
+
+    Future festival-task and AH-contact routes are intentionally not required
+    here; their slices add their own route-scoped tests when those routes exist.
+    The four existing FR-AUT-04 columns remain unchanged.
+    """
+    database = tmp_path / f"default-deny-{role.lower()}.db"
+    seed_database(database)
+    person_id = 50 if role == "FC" else 51
+    connection = connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
+            " VALUES (?, ?, ?, ?, NULL, 1, ?)",
+            (person_id, role, f"ph-{role}", role, f"R-{role}"),
+        )
+        connection.commit()
+
+        common_allowlist = {
+            "AUTH_LOGOUT",
+            "ME",
+            "ME_MANAGER",
+            "ME_CONSENT_READ",
+            "ME_CONSENT_ACCEPT",
+            "VERTICAL_LIST",
+            "NOTIFICATION_LIST",
+            "NOTIFICATION_READ",
+            "PUSH_ENDPOINT_REGISTER",
+            "PUSH_ENDPOINT_DEACTIVATE",
+        }
+        registered = sorted(set(ROUTE_OPERATIONS.values()))
+        for operation in registered:
+            row = OPERATIONS[operation]
+            if row.public:
+                continue
+            if operation in common_allowlist:
+                authorize_route(
+                    connection, person_id=person_id, operation=operation
+                )
+            else:
+                with pytest.raises(RouteAuthorizationError) as caught:
+                    authorize_route(
+                        connection, person_id=person_id, operation=operation
+                    )
+                assert caught.value.reason == "NOT_ROLE"
+    finally:
+        connection.close()
+
+
 def test_ac20_a_volunteer_cannot_claim_outside_their_vertical(
     harness: ApiHarness,
 ) -> None:
