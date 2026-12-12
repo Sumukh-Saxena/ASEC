@@ -21,9 +21,11 @@ from dataclasses import dataclass
 
 from backend.authorization import record_denial
 
-#: The four roster roles (0016's CHECK makes any other value unreachable).
+#: FR-AUT-04 remains the four-column SRS role matrix.
 ROLE_ORDER: tuple[str, ...] = ("Admin", "Head", "AH", "Volunteer")
 ALL_ROLES = frozenset(ROLE_ORDER)
+FC_FCO_ROLES = frozenset({"FC", "FCO"})
+SIGNED_IN_ROLES = ALL_ROLES | FC_FCO_ROLES
 REVIEW_ROLES = frozenset({"Admin", "Head", "AH"})
 VOLUNTEER_ROLES = frozenset({"Volunteer"})
 ADMIN_ROLES = frozenset({"Admin"})
@@ -436,30 +438,30 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     ),
     _role_operation(
         "AUTH_LOGOUT", "any signed-in person revokes their own session",
-        SUBJECT_SESSION, ALL_ROLES,
+        SUBJECT_SESSION, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME", "any signed-in person reads their own identity",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_MANAGER",
         "any signed-in person reads their own direct manager (only while active)",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_CONSENT_READ", "a signed-in person reads their own consent",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_CONSENT_ACCEPT", "a signed-in person records their own consent",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "VERTICAL_LIST",
         "any signed-in role reads vertical ids and names for pickers",
         SUBJECT_NONE,
-        ALL_ROLES,
+        SIGNED_IN_ROLES,
     ),
     _role_operation(
         "TEAM_READ",
@@ -584,19 +586,19 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     ),
     _role_operation(
         "NOTIFICATION_LIST", "any signed-in person; the service filters by owner",
-        SUBJECT_NOTIFICATION, ALL_ROLES,
+        SUBJECT_NOTIFICATION, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "NOTIFICATION_READ", "any signed-in person; the service checks the owner",
-        SUBJECT_NOTIFICATION, ALL_ROLES,
+        SUBJECT_NOTIFICATION, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "PUSH_ENDPOINT_REGISTER", "any signed-in person registers their own device",
-        SUBJECT_PUSH_ENDPOINT, ALL_ROLES,
+        SUBJECT_PUSH_ENDPOINT, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "PUSH_ENDPOINT_DEACTIVATE", "any signed-in person deactivates their own device",
-        SUBJECT_PUSH_ENDPOINT, ALL_ROLES,
+        SUBJECT_PUSH_ENDPOINT, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ADMIN_DENIALS", "an Admin reads the denial ledger",

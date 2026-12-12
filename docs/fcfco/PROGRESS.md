@@ -2,8 +2,7 @@
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
 Status: S1a PART 1 COMMITTED — 9d5dbba; S1a Part 2 next
-## Commands
-- Baseline repair check: `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py` -> 527 passed in 113.79s. `tests\test_migrations_*.py` wildcard attempt -> no tests ran (PowerShell wildcard not expanded for Python CLI); superseded by successful command.
+## Commands`r`n- S1a Part 2 matrix: `.venv\Scripts\python.exe -m pytest tests\test_api_authorization_matrix.py -k fc_fco_are_limited -q` -> 2 passed after matrix change (the same test first failed for both roles before implementation).`r`n- Baseline repair check: `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py` -> 527 passed in 113.79s. `tests\test_migrations_*.py` wildcard attempt -> no tests ran (PowerShell wildcard not expanded for Python CLI); superseded by successful command.
 - test: `.venv\Scripts\python.exe -m pytest -q` at end of every backend slice | lint: `.venv\Scripts\ruff.exe check .` | typecheck: `.venv\Scripts\mypy.exe` (app commands in PLAN.md)
 - Baseline after S1a Part 1: `.venv\Scripts\python.exe -m pytest -q` -> 14 failed, 11 errors; failures are migration tests with hard-coded latest-version `30`/applied ranges through `30`, plus `test_role_tokens_are_the_srs_vocabulary` matching the former CHECK error text; the 11 task-schema setup errors assert the same migration range. All appear caused by newly applied 0031 expectations/insert-guard error text, not feature behavior.
 - S1a Part 1: `.venv\Scripts\python.exe -m pytest tests\test_migrations_fcfco_roles.py tests\test_roster.py` -> 52 passed in 12.89s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `git diff --check` -> exit 0 (trailing blank line in PROGRESS fixed before commit).
@@ -22,7 +21,7 @@ Status: S1a PART 1 COMMITTED — 9d5dbba; S1a Part 2 next
 ## Current slice
 S1a part 2 (matrix + default-deny + gate-module denial tests)
 ## In-flight
-Migration baseline compatibility fixes are committed and green (527 passed). Added the FC/FCO route-matrix test first; RED observed for both roles because AUTH_LOGOUT was denied. Next add S1a route allowlist grants without changing four existing matrix columns, then add gate-module denials and vertical-task assignee refusals. `pre-s1a-part2` tag is present.
+S1a route allowlist is implemented; FC/FCO pass all ten common signed-in route checks and are denied every other currently registered route. ROLE_ORDER/ALL_ROLES and all four existing FR-AUT columns remain unchanged. Next add paired FC/FCO denials in the seven gate modules and prevent FC/FCO assignment through vertical task reassignment.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
