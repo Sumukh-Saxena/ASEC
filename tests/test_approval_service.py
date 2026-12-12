@@ -49,6 +49,7 @@ VOLUNTEER3 = 12
 VOL_V2_B = 14
 HEAD_V2_B = 15
 AH_V2_B = 16
+FCO = 17
 
 _SOURCE_VERTICAL = 1
 _RESPONSIBLE_VERTICAL = 2
@@ -130,6 +131,15 @@ def _seed_world(conn: sqlite3.Connection) -> None:
     conn.execute(
         "INSERT INTO bucket_message (bucket_id, message_id, group_id)"
         " VALUES (1, 500, 1)"
+    )
+
+
+def _festival_role(conn: sqlite3.Connection, person_id: int, role: str) -> None:
+    """A festival-level role with no vertical membership or manager."""
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, f"{role} Coordinator", f"phone-{person_id}", role, f"R-{role}"),
     )
 
 
@@ -1014,3 +1024,71 @@ def test_the_approver_is_not_recorded_as_the_assigner(
     ).fetchone()
     assert after is not None
     assert int(after["assigned_by_person_id"]) == AH
+
+
+def test_fco_without_verticals_can_read_and_decide_pending_cross_vertical_request(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    request_id, task_id = _accept_request(conn)
+
+    pending = approvals.list_pending_approvals(conn, actor_person_id=FCO)
+    assert [item.request_id for item in pending] == [request_id]
+    assert approvals.get_approval_request(
+        conn, request_id, actor_person_id=FCO
+    ).task_id == task_id
+
+    result = approvals.decide_request(
+        conn,
+        request_id,
+        actor_person_id=FCO,
+        decision="APPROVED",
+    )
+    assert result.changed is True
+    assert result.decided_by == FCO
+    history = conn.execute(
+        "SELECT actor_role, actor_vertical_id FROM task_history"
+        " WHERE task_id = ? AND field_name = 'approval_state'",
+        (task_id,),
+    ).fetchone()
+    assert tuple(history) == ("FCO", None)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM person_vertical WHERE person_id = ?", (FCO,)
+    ).fetchone()[0] == 0
+
+
+def test_fco_cannot_read_or_decide_an_ordinary_same_vertical_task(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    proposal_id = _make_proposal(
+        conn, task_type="INTERNAL", responsible_vertical_id=_SOURCE_VERTICAL
+    )
+    accept_proposal(
+        conn,
+        proposal_id,
+        actor_person_id=AH,
+        expected_revision_number=None,
+    )
+    task_id = int(conn.execute("SELECT id FROM task ORDER BY id DESC LIMIT 1").fetchone()["id"])
+    request_id = int(
+        conn.execute(
+            "INSERT INTO approval_request (task_id, requested_by, created_at)"
+            " VALUES (?, ?, '2026-01-01T10:00:00+00:00')",
+            (task_id, AH),
+        ).lastrowid
+        or 0
+    )
+
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.get_approval_request(conn, request_id, actor_person_id=FCO)
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.decide_request(
+            conn,
+            request_id,
+            actor_person_id=FCO,
+            decision="APPROVED",
+        )
+    assert conn.execute(
+        "SELECT COUNT(*) FROM approval_decision WHERE request_id = ?", (request_id,)
+    ).fetchone()[0] == 0
