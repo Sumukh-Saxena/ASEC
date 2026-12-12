@@ -25,7 +25,7 @@ Status: S1a COMPLETE — S1b next
 ## Current slice
 S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-Baseline run before S1b implementation completed with the 6 expected S1b RED failures above; none were caused by 0031. Next: implement `backend/db/migrations/0032_fco_ah_contact_lookups.sql`, `backend/dashboards.py`, `backend/visibility.py`, `backend/api/read_models.py`, `backend/api/handlers.py`, `backend/api/serializers.py`, and `backend/api/matrix.py`. Start with focused API/migration tests, then OpenAPI check.
+Baseline run before S1b implementation completed with the 6 expected S1b RED failures above; none were caused by 0031. Next step: add `backend/db/migrations/0032_fco_ah_contact_lookups.sql` and run its focused migration contract; then implement dashboard, visibility, read model, handler, serializer and matrix pieces in small committed steps.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
