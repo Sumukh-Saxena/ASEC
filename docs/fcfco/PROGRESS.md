@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S1a Part 2 — code complete; final backend checks next
+Status: S1a Part 2 — final suite revealed one route-coverage expectation
 ## Commands
 - S1a Part 2 focused: `.venv\Scripts\python.exe -m pytest tests\test_approval_service.py tests\test_proposal_service.py tests\test_review_service.py tests\test_task_service.py tests\test_team_api.py tests\test_api_visibility.py tests\test_system_control.py tests\test_api_authorization_matrix.py -k "fc_fco or role_eligibility_vocabulary or unsupported_sender_role" -q` -> 27 passed.
 - S1a Part 2 matrix: `.venv\Scripts\python.exe -m pytest tests\test_api_authorization_matrix.py -k fc_fco_are_limited -q` -> 2 passed after matrix change (the same test first failed for both roles before implementation).
@@ -24,7 +24,7 @@ Status: S1a Part 2 — code complete; final backend checks next
 ## Current slice
 S1a part 2 (matrix + default-deny + gate-module denial tests)
 ## In-flight
-S1a Part 2 code/tests are ready: the route matrix preserves its four original columns; paired FC/FCO default-deny checks cover all current routes and seven gate modules; vertical proposal and reassignment paths refuse FC/FCO assignees. Targeted checks: 27 passed. Next run full pytest, Ruff, mypy and `.venv\Scripts\python.exe -m backend openapi --check`, then record outcomes and close the slice. No local production DB was read or written.
+S1a Part 2 full pytest result: 1 failed (`tests/test_api_route_coverage.py::test_every_operation_row_is_complete_and_uses_stable_reasons`), caused by its hard-coded four-role set rejecting FC/FCO on the newly allowlisted common operations; all other tests passed. Next amend that coverage expectation to retain the four existing-role ceiling and explicitly limit FC/FCO to the named common routes; run focused test then full suite again. Ruff, mypy and OpenAPI pending. No local production DB was read or written.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
