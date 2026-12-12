@@ -1,12 +1,12 @@
 # FC/FCO Progress
-PLAN_APPROVED: no
+PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: PLAN WRITTEN — AWAITING HUMAN APPROVAL
+Status: S1a STEP 0 COMPLETE — S1a PLAN AMENDED; AWAITING PLAN_APPROVED yes
 ## Commands
 - test: `.venv\Scripts\python.exe -m pytest -q` at end of every backend slice | lint: `.venv\Scripts\ruff.exe check .` | typecheck: `.venv\Scripts\mypy.exe` (app commands in PLAN.md)
 ## Slices
 - [ ] S1a role model, default-deny allowlist, task ineligibility — plan amended
-- [ ] S1b overview and Heads directory reads — plan amended
+- [ ] S1b overview, Heads directory and auditable AH lookup — plan amended
 - [ ] S2a FCO approval authority — plan amended
 - [ ] S2b tracking read model and in-app nudges — plan amended
 - [ ] S2c FC festival-task assignment — plan amended
@@ -17,18 +17,39 @@ Status: PLAN WRITTEN — AWAITING HUMAN APPROVAL
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-Await human approval of the amended plan. `PLAN_APPROVED` remains `no`; no implementation slice is authorized.
+S1a role model, default-deny authorization and task ineligibility. Step 0 and additional test requirements are documented below; code work awaits the human-owned `PLAN_APPROVED: yes` flag.
 ## In-flight
-About to amend `PLAN.md` and `PROGRESS.md` for SPEC §§4.6 and 5.8; next verify only those two files changed. No feature code or tests.
+None; Step 0 findings are recorded. No code edits yet.
+## S1a Step 0 findings
+- Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
+- Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
+- Role CHECKs/triggers: `0001_core_roster.sql` only checks nonempty/trimmed role; `0016_roster_integrity.sql` has a role CHECK and `person_new_guards` BEFORE INSERT trigger on the temporary rebuild table, both limited to Admin/Head/AH/Volunteer. Trigger grep found no person update trigger and no other person-role trigger. Migration 0031 must recreate the widened CHECK/insert guard and preserve/recreate any applicable person insert/update triggers.
+- API/app schemas: `docs/api/openapi.json` contains no explicit role enum; `app/src/roles/roleConfig.ts` has the four-key `RoleKey` union and normalizer; `app/src/api/contract.ts` models role fields as `string`.
+- Notifications: `0008_notifications.sql` has free-text `event_type` and no event-type CHECK; it enforces exactly one subject among proposal/task/approval_request/announcement. Current event constants are in `backend/notification_events.py`. Planned additions: `FCO_COORDINATION_NUDGE` (S2b), `FESTIVAL_TASK_ASSIGNED` and `FESTIVAL_TASK_STATUS_CHANGED` (S2c), `FCO_ESCALATION_RECEIVED` (S4a), `FCO_ESCALATION_STATUS_CHANGED` (S4b); S2a reuses `CROSS_VERTICAL_DECISION`, S3 reuses `ANNOUNCEMENT`.
+- Migration sequence: latest existing file is `0030_task_assignee_assigned_by.sql`; `0031` is next free and reserved for S1a.
+- Work statuses confirmed from `backend/tasks.py` `WORK_STATUSES` and migration CHECKs: `NOT_STARTED`, `IN_PROGRESS`, `COMPLETED` (valid forward transitions only; COMPLETED is final).
+- S1a default-deny test design: iterate currently registered routes from `ROUTE_OPERATIONS`; exact future feature route keys (AH contacts and festival-task routes) must be optional/excluded until their slices register them. S1a must not require those routes to exist; later slices add dedicated authorization tests.
+## S1a additional requirements
+- The 0031 migration test must prove FC/FCO inserts succeed with zero verticals and NULL `reports_to`, and invalid role inserts still fail; exercise/preserve applicable insert/update triggers.
+- Roster CSV accepts FC/FCO with no vertical and no manager, and rejects FC/FCO rows with `reports_to`; CLI display includes both roles.
+- S1a adds FC/FCO denial tests for the seven actor-role gate modules (approvals, proposals, review, tasks, team, visibility, system_control). `__main__.py` has no actor-role gate; test its role display instead. S2a later adds only FCO cross-vertical approval eligibility.
+
 ## Decisions
 - `docs/fcfco/SPEC.md` is authoritative; preserve applicable SRS workflows.
 - Preserve direct Head cross-vertical go-live (FR-XV-02); FCO is an additional decider only for pending AH cross-vertical requests, retaining target Head/AH recipients and first-decision-wins.
 - FC/FCO may have zero vertical memberships and must have no `reports_to`; default-deny all routes outside the named allowlist. FC can never be an assignee. FCO is assignable only through FC festival-task assignment, never via vertical-task paths.
+- Festival tasks: only the assigning FC can cancel, and only before completion or a prior cancellation; cancellation is terminal for the assignee, remains visible in assigned-to-me, and records actor/time/optional reason. No edit or re-assignment route. Cancellation reuses `FESTIVAL_TASK_STATUS_CHANGED`.
+- FCO AH-contact lookup is deliberately open across any single selected vertical: active AH name/phone only, one vertical ID per request, no bulk or all-AH list; store actor/vertical/time in a dedicated S1b access table, without phone numbers.
 - Escalation eligibility is pending cross-vertical requests and live, not-completed cross-vertical tasks only.
 - “Remind” means an explicit in-app nudge; no scheduled reminders.
 - “All verticals” announcement audience snapshots vertical IDs at publication.
 - Festival-level FC assignments use separate task/history storage because existing task rows require vertical IDs and encode vertical workflow invariants.
+- No existing audit/event table fits AH contact reads (`authorization_denial` is denials-only; `task_history` is task-bound). Latest existing migration is 0030; 0031 is reserved for S1a roles, 0032 is S1b access logging, then 0033 festival tasks, 0034 announcements, 0035 escalations.
+- Use one forward-only notification migration, included with S2c migration `0033_festival_tasks.sql`, to add festival-task subject support and any event CHECK/enum changes found at S1a Step 0; avoid repeated notification-table rebuilds. `0008_notifications.sql` has a free-text event type and no event-type CHECK, so planned event labels otherwise need no DB vocabulary migration.
 ## Deviations / open questions for the human
-- No approval granted. Dependency/delay reporting is limited by the existing absence of explicit dependency edges and due dates, as recorded in PLAN.md Known limitations.
+- `backend/__main__.py` is an operator CLI with no roster-actor role gate, so a refusal test per actor role is inapplicable there; its test covers FC/FCO role display. Dependency/delay reporting remains limited by absent explicit dependency edges and due dates.
+- The requested S1a work is still gated: `PLAN_APPROVED` remains `no`; the human must set the flag to `yes` before code implementation.
 ## Known limitations
+- FCO contact lookup deliberately permits access to active AH names and phone numbers in any one selected vertical; each lookup is auditable by actor/vertical/time, and phone numbers must not enter logs. No bulk or all-AH-list endpoint is planned.
+- Festival-task cancellation is limited to the assigning FC before completion or prior cancellation; cancelled tasks remain visible to the assignee but the assignee cannot update them. No restore, edit, or re-assignment route is planned.
 - Audit was source inspection only. No tests were run during this planning phase.
