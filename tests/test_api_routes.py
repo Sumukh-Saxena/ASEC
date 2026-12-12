@@ -90,6 +90,8 @@ def test_route_table_is_exactly_the_classified_routes(
         "/festival/overview": ("get",),
         "/festival/heads": ("get",),
         "/verticals/{vertical_id}/ah-contacts": ("get",),
+        "/coordination/tracking": ("get",),
+        "/coordination/nudges": ("post",),
         "/team": ("get",),
         "/team/{person_id}/members": ("get",),
         "/tasks": ("get", "post"),

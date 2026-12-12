@@ -1,8 +1,9 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S2a done; starting S2b
+Status: S2b done; starting S2c
 ## Commands
+- S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a legacy invalid-role proof: `tests/test_migrations_roster_integrity.py` (lines 206-207) inserts `admin`/`VOLUNTEER`/`Coordinator`/`Moderator` into a fully migrated database and expects `sqlite3.IntegrityError` matching `person_role_known`; 0031's widened CHECK admits only Admin/Head/AH/Volunteer/FC/FCO, so `Coordinator`/`Moderator` still fail. `tests/test_migrations_fcfco_roles.py` also proves invalid insert and update raise.
 - Harness note: `pyproject.toml` sets `addopts = "-q"`; adding another `-q` makes `-qq` and suppresses the count. Final full runs here omit the extra flag so the summary line is captured.
@@ -12,7 +13,7 @@ Status: S2a done; starting S2b
 - [x] S1a role model, default-deny allowlist, task ineligibility — done; Part 1 `9d5dbba`; Part 2 `e2afc7d`/`7a3f9e6`; full pytest exit 0, Ruff/mypy/OpenAPI green
 - [x] S1b overview, Heads directory and auditable AH lookup — done; migration `891a4f1`, routes/models `e7b2442`, checks/regressions `1184cdf`/`86d84cd`/`920e622`; full pytest, Ruff, mypy, OpenAPI green
 - [x] S2a FCO approval authority — done; implementation `2ec8cb4`, decision record `1b690cd`; 2450 passed, Ruff/mypy/OpenAPI green
-- [ ] S2b tracking read model and in-app nudges — plan amended
+- [x] S2b tracking read model and in-app nudges — done; implementation `0d869e1`; 2469 passed, Ruff/mypy/OpenAPI green
 - [ ] S2c FC festival-task assignment — plan amended
 - [ ] S3 announcement audience, feed, sent view and fan-out — plan amended
 - [ ] S4a escalation record, eligibility and read APIs — plan amended
@@ -21,9 +22,10 @@ Status: S2a done; starting S2b
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S2b backend FCO decision/dependency/delay tracking read model and in-app nudges.
+S2c backend FC festival-task creation, assignment, status and cancellation.
+
 ## In-flight
-S2b not started. Focused S2a evidence retained above.
+S2c not started. Focused S2b evidence retained above.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
@@ -50,6 +52,9 @@ S2b not started. Focused S2a evidence retained above.
 - Festival-level FC assignments use separate task/history storage because existing task rows require vertical IDs and encode vertical workflow invariants.
 - No existing audit/event table fits AH contact reads (`authorization_denial` is denials-only; `task_history` is task-bound). Latest existing migration is 0030; 0031 is reserved for S1a roles, 0032 is S1b access logging, then 0033 festival tasks, 0034 announcements, 0035 escalations.
 - Use one forward-only notification migration, included with S2c migration `0033_festival_tasks.sql`, to add festival-task subject support and any event CHECK/enum changes found at S1a Step 0; avoid repeated notification-table rebuilds. `0008_notifications.sql` has a free-text event type and no event-type CHECK, so planned event labels otherwise need no DB vocabulary migration.
+- S2b nudge cooldown is `FCO_NUDGE_COOLDOWN_SECONDS` (default 14400 s = 4 h, validated positive), applied per same FCO + item + recipient. Recipients still cooling down are skipped; 409 only when every eligible recipient is skipped.
+- S2b nudge audit is one `task_history` row per recipient: `field_name='FCO_COORDINATION_NUDGE'`, `new_value='<ITEM_TYPE>:<item_id>'`, `reason='NUDGE_RECIPIENT:<person_id>'`, FCO actor/time, NULL vertical. The notification dedupe key includes that history id so a later post-cooldown nudge is a new row while a retry still dedupes.
+- S2b outstanding work means a live, not-completed cross-vertical task with no accepted assignment, any accepted assignment not completed, or finite OPEN capacity not fully accepted. Cancelled, denied and pending tasks are excluded. Tracking reports elapsed age and unresolved work only; it never calls a task overdue or invents a dependency.
 ## Deviations / open questions for the human
 - `backend/__main__.py` is an operator CLI with no roster-actor role gate, so a refusal test per actor role is inapplicable there; its test covers FC/FCO role display. Dependency/delay reporting remains limited by absent explicit dependency edges and due dates.
 - S1a implementation is authorized by the human-set `PLAN_APPROVED: yes` flag.
