@@ -1,9 +1,11 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S1a COMPLETE — S1b next
+Status: S1b COMPLETE — S2a next
 ## Commands
 - S1a Part 2 final: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, reached 100% with no failures (quiet mode suppressed count); `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
+- S1b final: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, reached 100% with no failures (quiet mode suppressed count); `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
+- S1b focused regressions: `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py tests\test_api_routes.py tests\test_runtime_guards.py tests\test_api_fcfco_directory.py -q -ra` -> reached 100%, no failures; `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_directory.py tests\test_migrations_fcfco_ah_contact_lookups.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_api_verticals.py tests\test_api_manager.py tests\test_api_visibility.py -q -ra` -> reached 100%, no failures.
 - S1a Part 2 focused: `.venv\Scripts\python.exe -m pytest tests\test_approval_service.py tests\test_proposal_service.py tests\test_review_service.py tests\test_task_service.py tests\test_team_api.py tests\test_api_visibility.py tests\test_system_control.py tests\test_api_authorization_matrix.py -k "fc_fco or role_eligibility_vocabulary or unsupported_sender_role" -q` -> 27 passed.
 - S1a Part 2 matrix: `.venv\Scripts\python.exe -m pytest tests\test_api_authorization_matrix.py -k fc_fco_are_limited -q` -> 2 passed after matrix change (the same test first failed for both roles before implementation).
 - Baseline repair check: `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py` -> 527 passed in 113.79s. `tests\test_migrations_*.py` wildcard attempt -> no tests ran (PowerShell wildcard not expanded for Python CLI); superseded by successful command.
@@ -12,7 +14,7 @@ Status: S1a COMPLETE — S1b next
 - S1a Part 1: `.venv\Scripts\python.exe -m pytest tests\test_migrations_fcfco_roles.py tests\test_roster.py` -> 52 passed in 12.89s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `git diff --check` -> exit 0 (trailing blank line in PROGRESS fixed before commit).
 ## Slices
 - [x] S1a role model, default-deny allowlist, task ineligibility — done; Part 1 `9d5dbba`; Part 2 `e2afc7d`/`7a3f9e6`; full pytest exit 0, Ruff/mypy/OpenAPI green
-- [ ] S1b overview, Heads directory and auditable AH lookup — plan amended
+- [x] S1b overview, Heads directory and auditable AH lookup — done; migration `891a4f1`, routes/models `e7b2442`, checks/regressions `1184cdf`/`86d84cd`/`920e622`; full pytest, Ruff, mypy, OpenAPI green
 - [ ] S2a FCO approval authority — plan amended
 - [ ] S2b tracking read model and in-app nudges — plan amended
 - [ ] S2c FC festival-task assignment — plan amended
@@ -23,9 +25,9 @@ Status: S1a COMPLETE — S1b next
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
+S2a backend FCO cross-vertical approval authority; inspect only the S2a PLAN section and required AUDIT facts after creating `pre-s2a`.
 ## In-flight
-S1b focused repair command `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py tests\test_api_routes.py tests\test_runtime_guards.py tests\test_api_fcfco_directory.py -q -ra` reached 100% with no failures. It covers migration version updates, route inventory, production runtime guard and S1b directory. Next rerun full suite, then Ruff, mypy and OpenAPI check.
+S1b is closed and committed; full slice checks are green. Next create `pre-s2a`, read only S2a's PLAN section and its relevant AUDIT facts, then implement that slice in small committed steps.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
