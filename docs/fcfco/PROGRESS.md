@@ -25,7 +25,7 @@ Status: S1a COMPLETE — S1b next
 ## Current slice
 S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-S1a checks are green and committed. `pre-s1b` tag created. Read S1b PLAN/AUDIT; plan names the read models and privacy rules but not the API route paths or exact read-model fields. Next consult only SPEC §§4.2–4.3 to resolve those contracts before writing tests. No S1b code started.
+S1a checks are green and committed. `pre-s1b` tag created. SPEC §§4.2–4.3 confirm shared FC/FCO high-level all-vertical overview and Heads directory with Head phone; AH lookup remains FCO-only, single selected vertical, active AH name/phone and access logging. S1b paths chosen as shared `GET /festival/overview`, `GET /festival/heads`, plus planned `GET /verticals/{vertical_id}/ah-contacts`. Next inspect existing dashboards/read models/handlers/serializers and test conventions, then write tests first. Also update S1a default-deny test to skip reserved future route keys (not require them). No S1b implementation yet.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
