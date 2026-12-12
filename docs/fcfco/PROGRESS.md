@@ -25,7 +25,7 @@ Status: S1a COMPLETE — S1b next
 ## Current slice
 S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-S1b read routes/models are implemented; fixed Ruff findings. `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\python.exe -m backend openapi` -> wrote `docs/api/openapi.json`; `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. Initial mypy -> success, 55 source files. Initial focused directory/migration/matrix/coverage suite reached 100% with no failures. Next run focused regressions including vertical, manager and visibility tests, then full backend slice checks.
+S1b regression command `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_directory.py tests\test_migrations_fcfco_ah_contact_lookups.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_api_verticals.py tests\test_api_manager.py tests\test_api_visibility.py -q -ra` reached 100% with no failures. Next: full pytest, Ruff, mypy and OpenAPI check for S1b; record exact actual outcomes, resolve any S1b-caused failures, then close slice.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
