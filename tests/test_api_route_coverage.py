@@ -60,6 +60,19 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "INACTIVE",
         "NOT_RECIPIENT",
     }
+    existing_roles = {"Admin", "Head", "AH", "Volunteer"}
+    common_signed_in_routes = {
+        "AUTH_LOGOUT",
+        "ME",
+        "ME_MANAGER",
+        "ME_CONSENT_READ",
+        "ME_CONSENT_ACCEPT",
+        "VERTICAL_LIST",
+        "NOTIFICATION_LIST",
+        "NOTIFICATION_READ",
+        "PUSH_ENDPOINT_REGISTER",
+        "PUSH_ENDPOINT_DEACTIVATE",
+    }
     for name, operation in OPERATIONS.items():
         assert operation.name == name
         assert operation.scope.strip() != ""
@@ -68,12 +81,11 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
             assert operation.allowed_roles == frozenset()
         else:
             assert operation.allowed_roles, name
-            assert operation.allowed_roles <= {
-                "Admin",
-                "Head",
-                "AH",
-                "Volunteer",
-            }
+            assert operation.allowed_roles <= existing_roles | {"FC", "FCO"}
+            if name in common_signed_in_routes:
+                assert operation.allowed_roles == existing_roles | {"FC", "FCO"}
+            else:
+                assert not (operation.allowed_roles & {"FC", "FCO"})
             assert operation.denial_reason in allowed_reasons, name
 
 
