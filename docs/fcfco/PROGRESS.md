@@ -1,11 +1,12 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S1a STEP 0 COMPLETE — S1a PLAN AMENDED; AWAITING PLAN_APPROVED yes
+Status: S1a PART 1 COMPLETE — tests and static checks passed; committing
 ## Commands
 - test: `.venv\Scripts\python.exe -m pytest -q` at end of every backend slice | lint: `.venv\Scripts\ruff.exe check .` | typecheck: `.venv\Scripts\mypy.exe` (app commands in PLAN.md)
+- S1a Part 1: `.venv\Scripts\python.exe -m pytest tests\test_migrations_fcfco_roles.py tests\test_roster.py` -> 52 passed in 12.89s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `git diff --check` -> exit 0 (trailing blank line in PROGRESS fixed before commit).
 ## Slices
-- [ ] S1a role model, default-deny allowlist, task ineligibility — plan amended
+- [ ] S1a role model, default-deny allowlist, task ineligibility — Part 1 complete; Part 2 pending
 - [ ] S1b overview, Heads directory and auditable AH lookup — plan amended
 - [ ] S2a FCO approval authority — plan amended
 - [ ] S2b tracking read model and in-app nudges — plan amended
@@ -17,9 +18,9 @@ Status: S1a STEP 0 COMPLETE — S1a PLAN AMENDED; AWAITING PLAN_APPROVED yes
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S1a role model, default-deny authorization and task ineligibility. Step 0 and additional test requirements are documented below; code work awaits the human-owned `PLAN_APPROVED: yes` flag.
+S1a part 2 (matrix + default-deny + gate-module denial tests)
 ## In-flight
-None; Step 0 findings are recorded. No code edits yet.
+Part 1 implementation and checks are complete; next stage only migration 0031, backend/roster.py, backend/__main__.py, tests/test_migrations_fcfco_roles.py, tests/test_roster.py, and this file; commit as one coherent step. Part 2 is the current slice after commit. PLAN_APPROVED remains human-set yes.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
@@ -48,8 +49,8 @@ None; Step 0 findings are recorded. No code edits yet.
 - Use one forward-only notification migration, included with S2c migration `0033_festival_tasks.sql`, to add festival-task subject support and any event CHECK/enum changes found at S1a Step 0; avoid repeated notification-table rebuilds. `0008_notifications.sql` has a free-text event type and no event-type CHECK, so planned event labels otherwise need no DB vocabulary migration.
 ## Deviations / open questions for the human
 - `backend/__main__.py` is an operator CLI with no roster-actor role gate, so a refusal test per actor role is inapplicable there; its test covers FC/FCO role display. Dependency/delay reporting remains limited by absent explicit dependency edges and due dates.
-- The requested S1a work is still gated: `PLAN_APPROVED` remains `no`; the human must set the flag to `yes` before code implementation.
+- S1a implementation is authorized by the human-set `PLAN_APPROVED: yes` flag.
 ## Known limitations
 - FCO contact lookup deliberately permits access to active AH names and phone numbers in any one selected vertical; each lookup is auditable by actor/vertical/time, and phone numbers must not enter logs. No bulk or all-AH-list endpoint is planned.
 - Festival-task cancellation is limited to the assigning FC before completion or prior cancellation; cancelled tasks remain visible to the assignee but the assignee cannot update them. No restore, edit, or re-assignment route is planned.
-- Audit was source inspection only. No tests were run during this planning phase.
+- Initial audit was source inspection only. Part 1 checks recorded above; full pytest is deferred until S1a Part 2 ends.
