@@ -27,7 +27,7 @@ Status: S2a — writing approval authority tests
 ## Current slice
 S2a backend FCO cross-vertical approval authority.
 ## In-flight
-`pre-s2a` exists. S2a plan/audit confirm: extend current pending AH cross-vertical approval list/read/decision for active FCO only; preserve original Head/AH recipients, atomic decision and first-decision-wins; notify requester plus target Head/AHs and name the deciding FCO. No same-vertical approval access and no schema change. Added API/service tests for FCO with zero verticals, list/read/decision, FC/Volunteer denial, same-vertical denial, task-edit denial, history, and decision-notification recipients/content. Next run focused tests to record RED before implementation.
+`pre-s2a` exists. S2a tests added and focused RED run completed: 4 expected failures because FCO is not yet authorized; one service negative case initially failed in fixture setup due an ineligible synthetic assignee. Fixed that test fixture to use no assignees. Next rerun focused RED; then implement service/matrix authorization and FCO-target notification fan-out/content.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.

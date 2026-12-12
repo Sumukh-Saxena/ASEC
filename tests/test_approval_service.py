@@ -1062,7 +1062,10 @@ def test_fco_cannot_read_or_decide_an_ordinary_same_vertical_task(
 ) -> None:
     _festival_role(conn, FCO, "FCO")
     proposal_id = _make_proposal(
-        conn, task_type="INTERNAL", responsible_vertical_id=_SOURCE_VERTICAL
+        conn,
+        task_type="INTERNAL",
+        responsible_vertical_id=_SOURCE_VERTICAL,
+        assignees=(),
     )
     accept_proposal(
         conn,
