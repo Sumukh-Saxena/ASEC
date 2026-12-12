@@ -1,8 +1,9 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S1a Part 2 — route-coverage expectation corrected; final checks rerun next
+Status: S1a COMPLETE — S1b next
 ## Commands
+- S1a Part 2 final: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, reached 100% with no failures (quiet mode suppressed count); `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S1a Part 2 focused: `.venv\Scripts\python.exe -m pytest tests\test_approval_service.py tests\test_proposal_service.py tests\test_review_service.py tests\test_task_service.py tests\test_team_api.py tests\test_api_visibility.py tests\test_system_control.py tests\test_api_authorization_matrix.py -k "fc_fco or role_eligibility_vocabulary or unsupported_sender_role" -q` -> 27 passed.
 - S1a Part 2 matrix: `.venv\Scripts\python.exe -m pytest tests\test_api_authorization_matrix.py -k fc_fco_are_limited -q` -> 2 passed after matrix change (the same test first failed for both roles before implementation).
 - Baseline repair check: `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py` -> 527 passed in 113.79s. `tests\test_migrations_*.py` wildcard attempt -> no tests ran (PowerShell wildcard not expanded for Python CLI); superseded by successful command.
@@ -10,7 +11,7 @@ Status: S1a Part 2 — route-coverage expectation corrected; final checks rerun 
 - Baseline after S1a Part 1: `.venv\Scripts\python.exe -m pytest -q` -> 14 failed, 11 errors. All caused by 0031 becoming the current migration: expected migration ranges ended at 30; invalid-role test expected the former CHECK message. Failed tests: `test_real_migrations_reapply_cleanly_after_a_populated_database`; `test_0018_lands_in_the_window_and_reapply_is_a_noop`; `test_0024_applies_once_and_reapplies_as_a_no_op`; `test_0028_applies_once_and_only_adds_the_approved_consent_fields`; `test_0022_fresh_apply_and_noop_reapply`; `test_migration_0020_applies_and_reapplies`; `test_0025_applies_once_and_reapplies_as_a_no_op`; `test_migration_0021_applies_and_reapplies`; `test_reapplying_the_migrations_is_idempotent`; `test_0016_lands_in_the_window_and_reapply_is_a_noop`; `test_role_tokens_are_the_srs_vocabulary`; `test_0029_adds_only_a_hashed_source_attempt_ledger`; `test_migration_0019_applies_and_reapplies`; `test_0023_applies_and_reapplies_without_changes`. Errors in `test_migrations_task_schema.py`: `test_0017_lands_in_the_window_and_reapply_is_a_noop`, `test_internal_task_copies_the_source_vertical_as_responsible`, `test_cross_vertical_task_keeps_its_responsible_vertical`, `test_explicit_task_people_needed_becomes_null`, `test_open_task_keeps_its_people_needed_encoding`, `test_assignee_rows_survive_the_rebuild`, `test_partial_unique_index_blocks_a_duplicate_active_assignee`, `test_readding_a_denied_or_cancelled_person_is_allowed`, `test_responsible_vertical_must_match_the_task_type`, `test_explicit_task_cannot_carry_a_people_needed_count`, `test_task_children_keep_their_foreign_keys_to_the_rebuilt_table`.
 - S1a Part 1: `.venv\Scripts\python.exe -m pytest tests\test_migrations_fcfco_roles.py tests\test_roster.py` -> 52 passed in 12.89s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `git diff --check` -> exit 0 (trailing blank line in PROGRESS fixed before commit).
 ## Slices
-- [ ] S1a role model, default-deny allowlist, task ineligibility — Part 1 done, commit 9d5dbba; 52 tests + ruff + mypy passed; Part 2 pending
+- [x] S1a role model, default-deny allowlist, task ineligibility — done; Part 1 `9d5dbba`; Part 2 `e2afc7d`/`7a3f9e6`; full pytest exit 0, Ruff/mypy/OpenAPI green
 - [ ] S1b overview, Heads directory and auditable AH lookup — plan amended
 - [ ] S2a FCO approval authority — plan amended
 - [ ] S2b tracking read model and in-app nudges — plan amended
@@ -22,9 +23,9 @@ Status: S1a Part 2 — route-coverage expectation corrected; final checks rerun 
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S1a part 2 (matrix + default-deny + gate-module denial tests)
+S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-The lone full-suite failure is corrected: route coverage now enforces FC/FCO on the exact common signed-in allowlist while preserving the four existing roles and denying FC/FCO elsewhere. Focused `.venv\Scripts\python.exe -m pytest tests\test_api_route_coverage.py::test_every_operation_row_is_complete_and_uses_stable_reasons` -> 1 passed in 3.38s. Next rerun the full suite, then Ruff, mypy and OpenAPI check. No local production DB was read or written.
+S1a closed: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, 100% complete and no failure summary in quiet mode; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date. First full run found one route-coverage test failure; fixed in `7a3f9e6`, focused test passed, second full run green. S1b not started; create `pre-s1b` tag, then read its plan/audit facts.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
