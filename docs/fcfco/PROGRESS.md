@@ -1,12 +1,12 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S1a PART 1 COMPLETE — tests and static checks passed; committing
+Status: S1a PART 1 COMMITTED — 9d5dbba; S1a Part 2 next
 ## Commands
 - test: `.venv\Scripts\python.exe -m pytest -q` at end of every backend slice | lint: `.venv\Scripts\ruff.exe check .` | typecheck: `.venv\Scripts\mypy.exe` (app commands in PLAN.md)
 - S1a Part 1: `.venv\Scripts\python.exe -m pytest tests\test_migrations_fcfco_roles.py tests\test_roster.py` -> 52 passed in 12.89s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `git diff --check` -> exit 0 (trailing blank line in PROGRESS fixed before commit).
 ## Slices
-- [ ] S1a role model, default-deny allowlist, task ineligibility — Part 1 complete; Part 2 pending
+- [ ] S1a role model, default-deny allowlist, task ineligibility — Part 1 done, commit 9d5dbba; 52 tests + ruff + mypy passed; Part 2 pending
 - [ ] S1b overview, Heads directory and auditable AH lookup — plan amended
 - [ ] S2a FCO approval authority — plan amended
 - [ ] S2b tracking read model and in-app nudges — plan amended
@@ -20,7 +20,7 @@ Status: S1a PART 1 COMPLETE — tests and static checks passed; committing
 ## Current slice
 S1a part 2 (matrix + default-deny + gate-module denial tests)
 ## In-flight
-Part 1 implementation and checks are complete; next stage only migration 0031, backend/roster.py, backend/__main__.py, tests/test_migrations_fcfco_roles.py, tests/test_roster.py, and this file; commit as one coherent step. Part 2 is the current slice after commit. PLAN_APPROVED remains human-set yes.
+None; S1a Part 1 committed as 9d5dbba. Current slice is S1a Part 2; no Part 2 work started. PLAN_APPROVED remains human-set yes.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
