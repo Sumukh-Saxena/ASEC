@@ -10,7 +10,9 @@ pytest.importorskip("fastapi")
 
 from backend.db.connection import connect  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
+    ADMIN_ROLL,
     AH_ROLL,
+    HEAD_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
     add_person,
@@ -178,6 +180,7 @@ def test_fc_and_volunteer_cannot_use_fco_approval_authority(
     _task_id, request_id = _pending_request(harness)
     headers = _headers(harness, roll)
     assert harness.call("GET", "/approvals", headers=headers).status == 403
+    assert harness.call("GET", f"/approvals/{request_id}", headers=headers).status == 403
     denied = harness.call(
         "POST",
         f"/approvals/{request_id}/decision",
@@ -186,6 +189,81 @@ def test_fc_and_volunteer_cannot_use_fco_approval_authority(
     )
     assert denied.status == 403
     assert count(harness.database, "approval_decision") == 0
+
+
+def test_fco_cannot_overwrite_an_existing_target_ah_decision(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    _task_id, request_id = _pending_request(harness)
+    first = harness.call(
+        "POST",
+        f"/approvals/{request_id}/decision",
+        headers=_headers(harness, "R-TARGET-AH"),
+        json_body={"decision": "DENIED"},
+    )
+    assert first.status == 200, first.body
+    assert first.json()["changed"] is True
+
+    late = harness.call(
+        "POST",
+        f"/approvals/{request_id}/decision",
+        headers=_headers(harness, "R-FCO"),
+        json_body={"decision": "APPROVED"},
+    )
+    assert late.status == 403, late.body
+
+    stored = query(
+        harness.database,
+        "SELECT decided_by, decision FROM approval_decision WHERE request_id = ?",
+        (request_id,),
+    )
+    assert len(stored) == 1
+    assert (stored[0]["decided_by"], stored[0]["decision"]) == (9, "DENIED")
+    # FCO authority is pending-only, so a decided request leaves its queue and
+    # direct read.
+    assert harness.call(
+        "GET", "/approvals", headers=_headers(harness, "R-FCO")
+    ).json()["approvals"] == []
+    assert (
+        harness.call(
+            "GET", f"/approvals/{request_id}", headers=_headers(harness, "R-FCO")
+        ).status
+        == 403
+    )
+
+
+def test_fco_pending_count_is_separate_from_head_and_ah_recipient_counts(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    _first_task, first_request = _pending_request(harness)
+    second_task = make_task(
+        harness.database,
+        creator_id=3,
+        source_vertical_id=2,
+        responsible_vertical_id=1,
+        approval_state="PENDING",
+    )
+    second_request = make_approval(
+        harness.database, second_task, requested_by=3, recipients=(2,)
+    )
+
+    def listed(roll: str) -> list[int]:
+        return [
+            item["request_id"]
+            for item in harness.call(
+                "GET", "/approvals", headers=_headers(harness, roll)
+            ).json()["approvals"]
+        ]
+
+    # FCO sees the organisation-wide pending set; the target Head/AH see only
+    # their recipient snapshot, and Admin keeps its existing all-requests view.
+    assert listed("R-FCO") == [first_request, second_request]
+    assert listed("R-TARGET-HEAD") == [first_request]
+    assert listed("R-TARGET-AH") == [first_request]
+    assert listed(HEAD_ROLL) == [second_request]
+    assert listed(ADMIN_ROLL) == [first_request, second_request]
 
 
 def test_fco_cannot_read_or_decide_same_vertical_approval_or_edit_tasks(

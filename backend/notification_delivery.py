@@ -563,8 +563,10 @@ def _render_event(
             connection, "approval_request", int(row["approval_request_id"])
         )
         decision = connection.execute(
-            "SELECT decision, decision_message FROM approval_decision"
-            " WHERE request_id = ?",
+            "SELECT d.decision, d.decision_message, p.name AS decider_name,"
+            " p.role AS decider_role FROM approval_decision AS d"
+            " JOIN person AS p ON p.id = d.decided_by"
+            " WHERE d.request_id = ?",
             (int(request["id"]),),
         ).fetchone()
         if decision is None:
@@ -572,7 +574,13 @@ def _render_event(
                 f"approval request {int(request['id'])} has no decision"
             )
         word = "approved" if str(decision["decision"]) == "APPROVED" else "denied"
-        body = f"Your cross-vertical request was {word}."
+        if str(decision["decider_role"]).strip().casefold() == "fco":
+            if int(row["recipient_person_id"]) == int(request["requested_by"]):
+                body = f"Your cross-vertical request was {word} by FCO {decision['decider_name']}."
+            else:
+                body = f"The cross-vertical request was {word} by FCO {decision['decider_name']}."
+        else:
+            body = f"Your cross-vertical request was {word}."
         message = decision["decision_message"]
         if message is not None:
             body = f"{body} Decision message: {message}"

@@ -28,6 +28,7 @@ from tests.notification_fixtures import (
     add_approval_request,
     add_assignee,
     add_notification,
+    add_person,
     add_proposal,
     add_task,
     seed_message_chain,
@@ -314,6 +315,36 @@ def test_cross_vertical_denial_without_message_still_renders(
     body = render_notification(conn, notification_id).body
 
     assert "denied" in body.lower()
+
+
+def test_an_fco_decision_names_the_deciding_fco_for_requester_and_targets(
+    conn: sqlite3.Connection,
+) -> None:
+    _seed_cross_vertical(conn)
+    add_person(conn, 9, "Riya", "FCO")
+    add_approval_decision(conn, request_id=1, decided_by=9, decision="APPROVED")
+
+    requester_id = add_notification(
+        conn,
+        event_type="CROSS_VERTICAL_DECISION",
+        recipient_person_id=2,
+        dedupe_key="CROSS_VERTICAL_DECISION:1:2",
+        approval_request_id=1,
+    )
+    target_id = add_notification(
+        conn,
+        event_type="CROSS_VERTICAL_DECISION",
+        recipient_person_id=1,
+        dedupe_key="CROSS_VERTICAL_DECISION:1:1",
+        approval_request_id=1,
+    )
+
+    requester_body = render_notification(conn, requester_id).body
+    target_body = render_notification(conn, target_id).body
+    assert "Your cross-vertical request was approved" in requester_body
+    assert "by FCO Riya" in requester_body
+    assert "The cross-vertical request was approved" in target_body
+    assert "by FCO Riya" in target_body
 
 
 def test_announcement_body_is_the_accepted_description_only(

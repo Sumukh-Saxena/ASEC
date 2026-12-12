@@ -695,6 +695,23 @@ def test_an_inactive_assignee_is_rejected(
         _manual(connection, assignee_person_ids=(5,))
 
 
+@pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
+def test_fc_and_fco_are_not_manual_task_assignees(
+    connection: sqlite3.Connection, role: str, person_id: int
+) -> None:
+    connection.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, role, f"ph-{role}", role, f"R-{role}"),
+    )
+
+    with pytest.raises(review.InvalidEditError) as excinfo:
+        _manual(connection, assignee_person_ids=(person_id,))
+
+    assert str(excinfo.value) == "ASSIGNEE_NOT_ELIGIBLE"
+    assert connection.execute("SELECT COUNT(*) FROM task").fetchone()[0] == 0
+
+
 def test_an_assignee_outside_the_pool_vertical_is_rejected(
     connection: sqlite3.Connection,
 ) -> None:

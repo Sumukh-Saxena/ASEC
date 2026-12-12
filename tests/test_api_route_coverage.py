@@ -78,6 +78,10 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "FESTIVAL_HEADS_DIRECTORY": {"FC", "FCO"},
         "AH_CONTACT_LOOKUP": {"FCO"},
     }
+    # S2a: FCO is an added decider on the existing cross-vertical approval
+    # surface. The twelve FR-AUT-04 rows keep their four columns; this explicit
+    # grant is the route-level exception, not a fifth matrix column.
+    fco_approval_roles = {"APPROVAL_LIST", "APPROVAL_READ", "APPROVAL_DECIDE"}
     for name, operation in OPERATIONS.items():
         assert operation.name == name
         assert operation.scope.strip() != ""
@@ -91,6 +95,10 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
                 assert operation.allowed_roles == existing_roles | {"FC", "FCO"}
             elif name in festival_route_roles:
                 assert operation.allowed_roles == festival_route_roles[name]
+            elif name in fco_approval_roles:
+                assert operation.allowed_roles == frozenset(
+                    {"Admin", "Head", "AH", "FCO"}
+                )
             else:
                 assert not (operation.allowed_roles & {"FC", "FCO"})
             assert operation.denial_reason in allowed_reasons, name

@@ -1,8 +1,10 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S2a — writing approval authority tests
+Status: S2a — implementation complete; full checks pending
 ## Commands
+- S2a focused (final): `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s.
+- S2a focused (earlier, one `-q` only): same selected modules minus the three assignee/claim modules -> reached 100% with no failures before the route-coverage contract update.
 - S1a Part 2 final: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, reached 100% with no failures (quiet mode suppressed count); `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S1b final: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, reached 100% with no failures (quiet mode suppressed count); `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S1b focused regressions: `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py tests\test_api_routes.py tests\test_runtime_guards.py tests\test_api_fcfco_directory.py -q -ra` -> reached 100%, no failures; `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_directory.py tests\test_migrations_fcfco_ah_contact_lookups.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_api_verticals.py tests\test_api_manager.py tests\test_api_visibility.py -q -ra` -> reached 100%, no failures.
@@ -27,7 +29,8 @@ Status: S2a — writing approval authority tests
 ## Current slice
 S2a backend FCO cross-vertical approval authority.
 ## In-flight
-S2a focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py -q` reached 100% without failures. It covers FCO identity to requester and target Heads/AHs, first-decision-wins, route denial boundaries, prior Head/AH/Admin approval behavior, and rendering. Next run full pytest, Ruff, mypy and OpenAPI check for S2a.
+S2a implementation is in place: FCO is an added branch beside Admin in `backend/approvals.py` for PENDING cross-vertical requests only; approval routes carry an explicit FCO grant in `backend/api/matrix.py` without touching the twelve FR-AUT-04 rows; FCO decisions stage `CROSS_VERTICAL_DECISION` to the requester and the `approval_recipient` snapshot, and rendering names the deciding FCO. Focused tests cover positive list/read/decide, first-decision-wins both directions, same-vertical/ordinary denial, FC/Volunteer denial, separate FCO/Head/AH/Admin pending views, notification fan-out/naming, and FC/FCO assignee refusals (manual creation, claim, reassign, proposal acceptance). Next: full pytest, Ruff, mypy, OpenAPI for S2a.
+- Legacy invalid-role proof: `tests/test_migrations_roster_integrity.py` (lines 206-207) still inserts `admin`, `VOLUNTEER`, `Coordinator`, `Moderator` on a fully migrated database and expects `sqlite3.IntegrityError` matching `person_role_known`; 0031's widened CHECK admits only Admin/Head/AH/Volunteer/FC/FCO, so `Coordinator`/`Moderator` still fail. `tests/test_migrations_fcfco_roles.py` additionally proves invalid insert and update both raise.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.

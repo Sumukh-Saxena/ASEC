@@ -347,6 +347,13 @@ def _matrix_roles(*names: str) -> frozenset[str]:
     return frozenset(roles)
 
 
+# S2a adds the FCO approval authority as a route-level grant without changing
+# any of the four existing FR-AUT-04 matrix columns.
+FCO_CROSS_VERTICAL_APPROVAL_ROLES = _matrix_roles(
+    "DECIDE_CROSS_VERTICAL"
+) | {"FCO"}
+
+
 @dataclass(frozen=True)
 class Operation:
     """One classified route surface.
@@ -559,16 +566,22 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         SUBJECT_PROPOSAL, matrix_operations=("DECIDE_PROPOSAL",),
     ),
     _role_operation(
-        "APPROVAL_LIST", "an approval recipient (AH/Head) or an Admin",
-        SUBJECT_APPROVAL_REQUEST, matrix_operations=("DECIDE_CROSS_VERTICAL",),
+        "APPROVAL_LIST", "an approval recipient (AH/Head), an FCO, or an Admin",
+        SUBJECT_APPROVAL_REQUEST,
+        FCO_CROSS_VERTICAL_APPROVAL_ROLES,
+        matrix_operations=("DECIDE_CROSS_VERTICAL",),
     ),
     _role_operation(
-        "APPROVAL_READ", "an approval recipient (AH/Head) or an Admin",
-        SUBJECT_APPROVAL_REQUEST, matrix_operations=("DECIDE_CROSS_VERTICAL",),
+        "APPROVAL_READ", "an approval recipient (AH/Head), an FCO, or an Admin",
+        SUBJECT_APPROVAL_REQUEST,
+        FCO_CROSS_VERTICAL_APPROVAL_ROLES,
+        matrix_operations=("DECIDE_CROSS_VERTICAL",),
     ),
     _role_operation(
-        "APPROVAL_DECIDE", "an approval recipient (AH/Head) or an Admin",
-        SUBJECT_APPROVAL_REQUEST, matrix_operations=("DECIDE_CROSS_VERTICAL",),
+        "APPROVAL_DECIDE", "an approval recipient (AH/Head), an FCO, or an Admin",
+        SUBJECT_APPROVAL_REQUEST,
+        FCO_CROSS_VERTICAL_APPROVAL_ROLES,
+        matrix_operations=("DECIDE_CROSS_VERTICAL",),
     ),
     _role_operation(
         "DASHBOARD_VOLUNTEER",

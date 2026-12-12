@@ -1077,6 +1077,32 @@ def test_fco_without_verticals_can_read_and_decide_pending_cross_vertical_reques
     ).fetchone()[0] == 0
 
 
+def test_fco_cannot_overwrite_an_existing_target_ah_decision(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    request_id, _task_id = _accept_request(conn)
+    first = approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="DENIED"
+    )
+    assert first.changed is True
+
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.decide_request(
+            conn, request_id, actor_person_id=FCO, decision="APPROVED"
+        )
+
+    row = conn.execute(
+        "SELECT decided_by, decision FROM approval_decision WHERE request_id = ?",
+        (request_id,),
+    ).fetchone()
+    assert (int(row["decided_by"]), str(row["decision"])) == (AH_V2, "DENIED")
+    assert conn.execute("SELECT COUNT(*) FROM approval_decision").fetchone()[0] == 1
+    assert str(_denials(conn)[-1]["reason"]) == (
+        approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED
+    )
+
+
 def test_fco_cannot_read_or_decide_an_ordinary_same_vertical_task(
     conn: sqlite3.Connection,
 ) -> None:
