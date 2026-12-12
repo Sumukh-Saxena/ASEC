@@ -73,6 +73,11 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "PUSH_ENDPOINT_REGISTER",
         "PUSH_ENDPOINT_DEACTIVATE",
     }
+    festival_route_roles = {
+        "FESTIVAL_OVERVIEW": {"FC", "FCO"},
+        "FESTIVAL_HEADS_DIRECTORY": {"FC", "FCO"},
+        "AH_CONTACT_LOOKUP": {"FCO"},
+    }
     for name, operation in OPERATIONS.items():
         assert operation.name == name
         assert operation.scope.strip() != ""
@@ -84,6 +89,8 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
             assert operation.allowed_roles <= existing_roles | {"FC", "FCO"}
             if name in common_signed_in_routes:
                 assert operation.allowed_roles == existing_roles | {"FC", "FCO"}
+            elif name in festival_route_roles:
+                assert operation.allowed_roles == festival_route_roles[name]
             else:
                 assert not (operation.allowed_roles & {"FC", "FCO"})
             assert operation.denial_reason in allowed_reasons, name

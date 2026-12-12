@@ -840,8 +840,19 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "PUSH_ENDPOINT_REGISTER",
             "PUSH_ENDPOINT_DEACTIVATE",
         }
-        registered = sorted(set(ROUTE_OPERATIONS.values()))
-        for operation in registered:
+        future_feature_routes = {
+            ("GET", "/festival/overview"),
+            ("GET", "/festival/heads"),
+            ("GET", "/verticals/{vertical_id}/ah-contacts"),
+            ("POST", "/festival-tasks"),
+            ("GET", "/festival-tasks/assigned-by-me"),
+            ("GET", "/festival-tasks/assigned-to-me"),
+            ("POST", "/festival-tasks/{task_id}/status"),
+            ("POST", "/festival-tasks/{task_id}/cancel"),
+        }
+        for route, operation in sorted(ROUTE_OPERATIONS.items()):
+            if route in future_feature_routes:
+                continue
             row = OPERATIONS[operation]
             if row.public:
                 continue
