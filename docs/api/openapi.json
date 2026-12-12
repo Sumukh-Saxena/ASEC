@@ -1410,6 +1410,48 @@
         "summary": "Volunteer Dashboard"
       }
     },
+    "/festival/heads": {
+      "get": {
+        "description": "FC/FCO organization-wide directory of active Heads and phone contacts.",
+        "operationId": "festival_heads_directory_festival_heads_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Heads Directory Festival Heads Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Heads Directory"
+      }
+    },
+    "/festival/overview": {
+      "get": {
+        "description": "FC/FCO high-level vertical and aggregate task progress view.",
+        "operationId": "festival_overview_festival_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Overview Festival Overview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Overview"
+      }
+    },
     "/healthz": {
       "get": {
         "description": "Public liveness probe: a constant, no detail, no database access.",
@@ -2421,6 +2463,48 @@
           }
         },
         "summary": "List Verticals"
+      }
+    },
+    "/verticals/{vertical_id}/ah-contacts": {
+      "get": {
+        "description": "Audited active AH name/phone lookup for one selected vertical.",
+        "operationId": "fco_ah_contacts_verticals__vertical_id__ah_contacts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fco Ah Contacts Verticals  Vertical Id  Ah Contacts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fco Ah Contacts"
       }
     }
   },

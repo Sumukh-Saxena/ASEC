@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -134,7 +133,8 @@ def test_fc_fco_without_verticals_can_read_high_level_overview_and_heads(
     connection = connect(harness.database)
     try:
         assert connection.execute(
-            "SELECT COUNT(*) FROM person_vertical WHERE person_id = ?", (20 if role == "FC" else 21,)
+            "SELECT COUNT(*) FROM person_vertical WHERE person_id = ?",
+            (20 if role == "FC" else 21,),
         ).fetchone()[0] == 0
     finally:
         connection.close()
