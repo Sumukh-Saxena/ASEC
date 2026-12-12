@@ -1065,7 +1065,8 @@ def test_fco_cannot_read_or_decide_an_ordinary_same_vertical_task(
         conn,
         task_type="INTERNAL",
         responsible_vertical_id=_SOURCE_VERTICAL,
-        assignees=(),
+        assignment_mode="OPEN",
+        people_needed=1,
     )
     accept_proposal(
         conn,
