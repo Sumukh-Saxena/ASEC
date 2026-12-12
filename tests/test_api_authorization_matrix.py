@@ -866,6 +866,8 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
                 "APPROVAL_LIST",
                 "APPROVAL_READ",
                 "APPROVAL_DECIDE",
+                "COORDINATION_TRACKING",
+                "COORDINATION_NUDGE",
             }:
                 authorize_route(
                     connection, person_id=person_id, operation=operation

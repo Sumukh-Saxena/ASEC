@@ -23,6 +23,7 @@ from backend.notification_delivery import (
     render_notification,
 )
 from tests.notification_fixtures import (
+    CREATED_AT,
     add_announcement,
     add_approval_decision,
     add_approval_request,
@@ -345,6 +346,60 @@ def test_an_fco_decision_names_the_deciding_fco_for_requester_and_targets(
     assert "by FCO Riya" in requester_body
     assert "The cross-vertical request was approved" in target_body
     assert "by FCO Riya" in target_body
+
+
+def test_fco_request_nudge_names_the_fco_and_opens_the_approval(
+    conn: sqlite3.Connection,
+) -> None:
+    _seed_cross_vertical(conn)
+    add_person(conn, 9, "Riya", "FCO")
+    conn.execute(
+        "INSERT INTO task_history (task_id, field_name, old_value, new_value,"
+        " changed_at, actor_person_id, actor_role, actor_vertical_id, reason)"
+        " VALUES (2, 'FCO_COORDINATION_NUDGE', NULL, 'APPROVAL_REQUEST:1', ?,"
+        " 9, 'FCO', NULL, 'NUDGE_RECIPIENT:1')",
+        (CREATED_AT,),
+    )
+    notification_id = add_notification(
+        conn,
+        event_type="FCO_COORDINATION_NUDGE",
+        recipient_person_id=1,
+        dedupe_key="FCO_COORDINATION_NUDGE:APPROVAL_REQUEST:1:1:1",
+        approval_request_id=1,
+    )
+
+    view = render_notification(conn, notification_id)
+
+    assert "Riya" in view.body
+    assert "Need two ladders" in view.body
+    assert view.deep_link == "/approvals/1"
+
+
+def test_fco_task_nudge_names_the_fco_and_opens_the_task(
+    conn: sqlite3.Connection,
+) -> None:
+    _seed_cross_vertical(conn)
+    add_person(conn, 9, "Riya", "FCO")
+    conn.execute(
+        "INSERT INTO task_history (task_id, field_name, old_value, new_value,"
+        " changed_at, actor_person_id, actor_role, actor_vertical_id, reason)"
+        " VALUES (2, 'FCO_COORDINATION_NUDGE', NULL, 'TASK:2', ?, 9, 'FCO',"
+        " NULL, 'NUDGE_RECIPIENT:1')",
+        (CREATED_AT,),
+    )
+    notification_id = add_notification(
+        conn,
+        event_type="FCO_COORDINATION_NUDGE",
+        recipient_person_id=1,
+        dedupe_key="FCO_COORDINATION_NUDGE:TASK:2:1:1",
+        task_id=2,
+    )
+
+    view = render_notification(conn, notification_id)
+
+    assert "Riya" in view.body
+    assert "carry the ladder" in view.body
+    assert view.deep_link == "/tasks/2"
 
 
 def test_announcement_body_is_the_accepted_description_only(

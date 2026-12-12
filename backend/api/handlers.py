@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend import (
     approvals,
     auth,
+    coordination,
     dashboards,
     notification_delivery,
     privacy,
@@ -62,6 +63,7 @@ from backend.api.serializers import (
     ah_contacts_payload,
     approval_payload,
     backlog_payload,
+    coordination_tracking_payload,
     dashboard_admin_payload,
     dashboard_ah_payload,
     dashboard_head_payload,
@@ -72,6 +74,7 @@ from backend.api.serializers import (
     festival_heads_directory_payload,
     festival_overview_payload,
     notification_payload,
+    nudge_payload,
     proposal_review_payload,
     push_endpoint_payload,
     reject_result_payload,
@@ -280,6 +283,15 @@ class DecisionBody(BaseModel):
     message: str | None = Field(default=None, max_length=1000)
 
 
+class NudgeBody(BaseModel):
+    """``POST /coordination/nudges`` (S2b): one explicit item nudge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_type: Literal["APPROVAL_REQUEST", "TASK"]
+    item_id: int = Field(ge=1)
+
+
 class PushEndpointBody(BaseModel):
     """``POST /push-endpoints``; the token is accepted, never echoed."""
 
@@ -303,6 +315,7 @@ _DOMAIN_ERRORS = (
     task_service.TaskError,
     review.ReviewError,
     approvals.ApprovalError,
+    coordination.CoordinationError,
     notification_delivery.NotificationError,
     team.TeamError,
 )
@@ -445,6 +458,7 @@ def _api_error(error: Exception) -> ApiError:
             task_service.TaskNotFoundError,
             review.ProposalNotFoundError,
             approvals.ApprovalNotFoundError,
+            coordination.CoordinationNotFoundError,
             notification_delivery.NotificationNotFoundError,
         ),
     ):
@@ -455,6 +469,7 @@ def _api_error(error: Exception) -> ApiError:
             task_service.TaskAuthorizationError,
             review.ReviewAuthorizationError,
             approvals.ApprovalAuthorizationError,
+            coordination.CoordinationAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
         ),
@@ -469,6 +484,8 @@ def _api_error(error: Exception) -> ApiError:
             review.TerminalStateError,
             review.NoChangesError,
             review.AcceptanceBlockedError,
+            coordination.CoordinationIneligibleError,
+            coordination.CoordinationCooldownError,
         ),
     ):
         return ApiError("CONFLICT")
@@ -893,6 +910,50 @@ def fco_ah_contacts(
         if contacts is None:
             raise ApiError("NOT_FOUND")
     return ah_contacts_payload(vertical_id, contacts)
+
+
+@router.get("/coordination/tracking")
+def coordination_tracking(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FCO-only pending/decided requests and outstanding cross-vertical work."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_TRACKING")
+        view = coordination.get_tracking(
+            state.connection,
+            actor_person_id=person.person_id,
+            now=state.now,
+        )
+    return coordination_tracking_payload(view)
+
+
+@router.post("/coordination/nudges")
+def send_coordination_nudge(
+    body: NudgeBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Send one explicit in-app nudge to an eligible item's current targets."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_NUDGE", body.item_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = coordination.send_nudge(
+                state.connection,
+                actor_person_id=person.person_id,
+                item_type=body.item_type,
+                item_id=body.item_id,
+                now=state.now,
+                cooldown_seconds=(
+                    request.app.state.fco_settings.nudge_cooldown_seconds
+                ),
+            )
+            return 200, nudge_payload(result)
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_NUDGE", work
+        )
 
 
 # ---------------------------------------------------------------------------

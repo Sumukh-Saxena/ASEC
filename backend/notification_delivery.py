@@ -23,6 +23,12 @@ from typing import Protocol
 
 from backend.authorization import AuthorizationError, record_denial
 from backend.config import DISCORD_BOT_TOKEN_KEY, Config, NotificationSettings
+from backend.coordination import (
+    ITEM_TYPE_APPROVAL_REQUEST,
+    ITEM_TYPE_TASK,
+    NUDGE_FIELD_NAME,
+    NUDGE_REASON_PREFIX,
+)
 from backend.db.connection import transaction
 from backend.discord_adapter import DEFAULT_BASE_URL, PostTransport
 from backend.notification_events import (
@@ -31,6 +37,7 @@ from backend.notification_events import (
     EVENT_ASSIGNEE_DENIED,
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_CROSS_VERTICAL_REQUEST,
+    EVENT_FCO_COORDINATION_NUDGE,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
     EVENT_OPEN_TASK_AVAILABLE,
     EVENT_PROPOSAL_READY,
@@ -397,6 +404,34 @@ def _task_description(task: sqlite3.Row) -> str:
     return str(task["description"])
 
 
+def _coordination_nudge_actor_name(
+    connection: sqlite3.Connection,
+    *,
+    task_id: int,
+    item_type: str,
+    item_id: int,
+    recipient_person_id: int,
+) -> str:
+    """The FCO who nudged this recipient, read from the append-only audit row."""
+    row = connection.execute(
+        "SELECT p.name FROM task_history AS h"
+        " JOIN person AS p ON p.id = h.actor_person_id"
+        " WHERE h.task_id = ? AND h.field_name = ? AND h.new_value = ?"
+        " AND h.reason = ? ORDER BY h.id DESC LIMIT 1",
+        (
+            task_id,
+            NUDGE_FIELD_NAME,
+            f"{item_type}:{item_id}",
+            f"{NUDGE_REASON_PREFIX}{recipient_person_id}",
+        ),
+    ).fetchone()
+    if row is None:
+        raise NotificationRenderError(
+            "coordination nudge has no matching audit row"
+        )
+    return str(row["name"])
+
+
 def _person_name(connection: sqlite3.Connection, person_id: int) -> str:
     row = connection.execute(
         "SELECT name FROM person WHERE id = ?", (person_id,)
@@ -606,6 +641,51 @@ def _render_event(
                 f"announcement {int(announcement['id'])} has no accepted description"
             )
         return ("Announcement", str(description), None)
+
+    if event_type == EVENT_FCO_COORDINATION_NUDGE:
+        recipient_id = int(row["recipient_person_id"])
+        if row["approval_request_id"] is not None:
+            request_id = int(row["approval_request_id"])
+            request = _subject_row(connection, "approval_request", request_id)
+            task = _task_row(connection, int(request["task_id"]))
+            name = _coordination_nudge_actor_name(
+                connection,
+                task_id=int(request["task_id"]),
+                item_type=ITEM_TYPE_APPROVAL_REQUEST,
+                item_id=request_id,
+                recipient_person_id=recipient_id,
+            )
+            message = request["request_message"]
+            detail = (
+                _task_description(task)
+                if message is None or str(message).strip() == ""
+                else str(message)
+            )
+            return (
+                "Coordination nudge",
+                f"FCO {name} nudged you to decide this cross-vertical request:"
+                f" {detail}",
+                f"/approvals/{request_id}",
+            )
+        if row["task_id"] is not None:
+            task_id = int(row["task_id"])
+            task = _task_row(connection, task_id)
+            name = _coordination_nudge_actor_name(
+                connection,
+                task_id=task_id,
+                item_type=ITEM_TYPE_TASK,
+                item_id=task_id,
+                recipient_person_id=recipient_id,
+            )
+            return (
+                "Coordination nudge",
+                f"FCO {name} nudged you about this cross-vertical task:"
+                f" {_task_description(task)}",
+                f"/tasks/{task_id}",
+            )
+        raise NotificationRenderError(
+            "coordination nudge has no approval request or task subject"
+        )
 
     raise NotificationRenderError(f"no renderer for event type {event_type!r}")
 

@@ -17,6 +17,13 @@ from __future__ import annotations
 
 from backend.approvals import ApprovalView, DecisionResult
 from backend.auth import AuthenticatedPerson, Session
+from backend.coordination import (
+    CoordinationTracking,
+    DecidedRequestView,
+    NudgeResult,
+    OutstandingTaskView,
+    PendingRequestView,
+)
 from backend.dashboards import (
     AdminDashboard,
     AHDashboard,
@@ -492,6 +499,86 @@ def ah_contacts_payload(
             }
             for contact in contacts
         ],
+    }
+
+
+def _pending_request_payload(item: PendingRequestView) -> dict[str, object]:
+    """One pending cross-vertical request; the description/note only (NFR-SEC-03)."""
+    return {
+        "request_id": item.request_id,
+        "task_id": item.task_id,
+        "requester_person_id": item.requester_person_id,
+        "requester_name": item.requester_name,
+        "request_message": item.request_message,
+        "source_vertical_id": item.source_vertical_id,
+        "source_vertical_name": item.source_vertical_name,
+        "responsible_vertical_id": item.responsible_vertical_id,
+        "responsible_vertical_name": item.responsible_vertical_name,
+        "task_description": item.task_description,
+        "created_at": item.created_at,
+        "elapsed_seconds": item.elapsed_seconds,
+    }
+
+
+def _decided_request_payload(item: DecidedRequestView) -> dict[str, object]:
+    """One decided cross-vertical request with its decision actor."""
+    return {
+        "request_id": item.request_id,
+        "task_id": item.task_id,
+        "decision": item.decision,
+        "decision_message": item.decision_message,
+        "decider_person_id": item.decider_person_id,
+        "decider_name": item.decider_name,
+        "decider_role": item.decider_role,
+        "decided_at": item.decided_at,
+    }
+
+
+def _outstanding_task_payload(item: OutstandingTaskView) -> dict[str, object]:
+    """Aggregate progress only: never a volunteer name or contact (S2b)."""
+    return {
+        "task_id": item.task_id,
+        "description": item.description,
+        "source_vertical_id": item.source_vertical_id,
+        "source_vertical_name": item.source_vertical_name,
+        "responsible_vertical_id": item.responsible_vertical_id,
+        "responsible_vertical_name": item.responsible_vertical_name,
+        "approval_state": item.approval_state,
+        "assignment_mode": item.assignment_mode,
+        "people_needed": item.people_needed,
+        "people_needed_unlimited": item.people_needed_unlimited,
+        "accepted_count": item.accepted_count,
+        "completed_count": item.completed_count,
+        "created_at": item.created_at,
+        "elapsed_seconds": item.elapsed_seconds,
+    }
+
+
+def coordination_tracking_payload(
+    view: CoordinationTracking,
+) -> dict[str, object]:
+    """The FCO tracking read model; outstanding means undecided/incomplete."""
+    return {
+        "pending_requests": [
+            _pending_request_payload(item) for item in view.pending_requests
+        ],
+        "decided_requests": [
+            _decided_request_payload(item) for item in view.decided_requests
+        ],
+        "outstanding_tasks": [
+            _outstanding_task_payload(item) for item in view.outstanding_tasks
+        ],
+    }
+
+
+def nudge_payload(result: NudgeResult) -> dict[str, object]:
+    """The observed nudge outcome; skipped recipients are still cooling down."""
+    return {
+        "item_type": result.item_type,
+        "item_id": result.item_id,
+        "nudged_person_ids": list(result.nudged_person_ids),
+        "skipped_person_ids": list(result.skipped_person_ids),
+        "notified": result.notified,
     }
 
 

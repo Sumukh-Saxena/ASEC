@@ -30,6 +30,10 @@ EVENT_CROSS_VERTICAL_DECISION = "CROSS_VERTICAL_DECISION"
 # Phase 11 announcement fan-out label (plan §4.5). One row per recipient.
 EVENT_ANNOUNCEMENT = "ANNOUNCEMENT"
 
+# S2b explicit FCO coordination nudge (SPEC §5.2 item 10). One row per nudge
+# recipient; never a scheduled reminder.
+EVENT_FCO_COORDINATION_NUDGE = "FCO_COORDINATION_NUDGE"
+
 # Phase 7 task lifecycle labels (plan §4.4). No other vocabulary is invented.
 EVENT_ASSIGNEE_ACCEPTED = "ASSIGNEE_ACCEPTED"
 EVENT_ASSIGNEE_DENIED = "ASSIGNEE_DENIED"
@@ -105,3 +109,18 @@ def cross_vertical_decision_key(request_id: int, person_id: int) -> str:
 def announcement_key(announcement_id: int, person_id: int) -> str:
     """Dedupe key for one announcement delivered to one recipient (plan §4.5)."""
     return f"{EVENT_ANNOUNCEMENT}:{announcement_id}:{person_id}"
+
+
+def fco_coordination_nudge_key(
+    item_type: str, item_id: int, person_id: int, history_id: int
+) -> str:
+    """Dedupe key for one explicit nudge of one item to one recipient.
+
+    The audit row id keeps a later, legitimate nudge (after the cooldown) from
+    colliding with the earlier one while a retry of the same write is still
+    deduplicated by the notification row it already staged.
+    """
+    return (
+        f"{EVENT_FCO_COORDINATION_NUDGE}:{item_type}:{item_id}:"
+        f"{person_id}:{history_id}"
+    )

@@ -389,6 +389,31 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "NudgeBody": {
+        "additionalProperties": false,
+        "description": "``POST /coordination/nudges`` (S2b): one explicit item nudge.",
+        "properties": {
+          "item_id": {
+            "minimum": 1.0,
+            "title": "Item Id",
+            "type": "integer"
+          },
+          "item_type": {
+            "enum": [
+              "APPROVAL_REQUEST",
+              "TASK"
+            ],
+            "title": "Item Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_type",
+          "item_id"
+        ],
+        "title": "NudgeBody",
+        "type": "object"
+      },
       "OtpRequestBody": {
         "additionalProperties": false,
         "description": "``POST /auth/otp``; unknown fields are rejected, not ignored.",
@@ -1324,6 +1349,64 @@
           }
         },
         "summary": "Verify Otp"
+      }
+    },
+    "/coordination/nudges": {
+      "post": {
+        "description": "Send one explicit in-app nudge to an eligible item's current targets.",
+        "operationId": "send_coordination_nudge_coordination_nudges_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NudgeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Coordination Nudge"
+      }
+    },
+    "/coordination/tracking": {
+      "get": {
+        "description": "FCO-only pending/decided requests and outstanding cross-vertical work.",
+        "operationId": "coordination_tracking_coordination_tracking_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Coordination Tracking Coordination Tracking Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Coordination Tracking"
       }
     },
     "/dashboard/admin": {
