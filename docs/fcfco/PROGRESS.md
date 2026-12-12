@@ -27,7 +27,7 @@ Status: S2a — writing approval authority tests
 ## Current slice
 S2a backend FCO cross-vertical approval authority.
 ## In-flight
-S2a implementation in progress. The broader focused run showed three expected test-contract failures: old service test still denied FCO, matrix ceiling test didn't allow explicit FCO extension, and S1a default-deny test lacked the newly planned S2a approval allowlist. Updated those tests without changing existing-role matrix cells. Implement service eligibility, route operations, and decision notifications; then rerun focused approvals/matrix/rendering suites.
+S2a core implementation is passing focused approvals, service, matrix and notification-rendering tests. Added explicit assertions for FCO identity in requester and target Head/AH notices and for a late Head decision preserving an FCO's first decision. Next rerun focused S2a plus existing approval/notification regressions, then full pytest/Ruff/mypy/OpenAPI.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.

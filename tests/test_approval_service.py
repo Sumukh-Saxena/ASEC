@@ -1055,6 +1055,17 @@ def test_fco_without_verticals_can_read_and_decide_pending_cross_vertical_reques
     )
     assert result.changed is True
     assert result.decided_by == FCO
+    late = approvals.decide_request(
+        conn,
+        request_id,
+        actor_person_id=AH_V2,
+        decision="DENIED",
+    )
+    assert late.changed is False
+    assert (late.decision, late.decided_by) == ("APPROVED", FCO)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM approval_decision WHERE request_id = ?", (request_id,)
+    ).fetchone()[0] == 1
     history = conn.execute(
         "SELECT actor_role, actor_vertical_id FROM task_history"
         " WHERE task_id = ? AND field_name = 'approval_state'",

@@ -159,6 +159,15 @@ def test_fco_decision_notifies_requester_and_target_head_ahs_with_fco_name(
         if notice["event_type"] == "CROSS_VERTICAL_DECISION"
     )
     assert "FCO Coordinator" in decision_notice["body"]
+    for target_roll in ("R-TARGET-HEAD", "R-TARGET-AH"):
+        target_notifications = harness.call(
+            "GET", "/notifications", headers=_headers(harness, target_roll)
+        ).json()["notifications"]
+        target_notice = next(
+            notice for notice in target_notifications
+            if notice["event_type"] == "CROSS_VERTICAL_DECISION"
+        )
+        assert "FCO Coordinator" in target_notice["body"]
 
 
 @pytest.mark.parametrize("roll", ["R-FC", VOLUNTEER_ROLL])
