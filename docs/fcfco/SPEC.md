@@ -87,6 +87,7 @@ Their initial responsibilities are restricted to:
 3. Viewing the contact numbers of all Heads.
 4. Directly contacting any Head.
 5. Publishing announcements to selected verticals.
+6. Assigning tasks to Heads and FCOs only (see 4.6).
 
 Do not add additional responsibilities without explicit authorisation.
 
@@ -140,7 +141,7 @@ Reuse the existing announcement and notification infrastructure.
 
 FCs cannot:
 
-- Assign tasks to Heads.
+- Assign tasks to anyone other than Heads and FCOs (see 4.6).
 - Manage vertical task execution.
 - Approve or reject cross-vertical tasks.
 - Receive or handle FCO escalations.
@@ -152,6 +153,26 @@ FCs cannot:
 - Manage individual verticals.
 
 Do not silently expand FC permissions into general administrative or operational authority.
+
+## 4.6 FC Task Assignment
+
+FCs can assign tasks to:
+
+- Heads.
+- FCOs.
+
+and to no one else.
+
+Rules:
+
+- Valid assignees are active Heads and active FCOs only. FCs cannot assign tasks to AHs, Volunteers, Admins, other FCs, or themselves.
+- These are festival-level tasks. They are separate from every vertical's internal task workflow and must not create, alter, or bypass vertical tasks, vertical membership, reporting relationships, or the existing task lifecycle.
+- A Head or FCO who receives such a task can view it and update its status. Receiving it does not let them re-assign it to others through this mechanism.
+- An FC can cancel a task they assigned while it is not yet completed, optionally giving a reason. A cancelled task can no longer be updated by the assignee, stays visible to the assignee marked as cancelled, and the cancellation is recorded and notified. FCs cannot edit or re-assign tasks.
+- FCs can see only the tasks they assigned and the status of those tasks. This does not give FCs access to any internal vertical task management.
+- Assigning a task does not make the FC a manager of the Head or FCO. FCs still cannot override Head decisions or manage verticals.
+- Record who assigned the task, to whom, when, and every status change, using existing audit/history conventions.
+- Notify the assignee on assignment and the FC on meaningful status updates, using the existing notification infrastructure and preferences.
 
 ---
 
@@ -309,6 +330,12 @@ FCOs cannot:
 
 FCOs have cross-vertical coordination and approval authority, not general authority over individual verticals.
 
+## 5.8 Receiving Tasks from FC
+
+FCOs can receive tasks assigned by an FC (see 4.6). They can view those tasks and update their status.
+
+This does not give FCOs the ability to assign tasks to anyone. The restriction in 5.7 stands.
+
 ---
 
 # 6. Permission Comparison
@@ -327,7 +354,10 @@ FCOs have cross-vertical coordination and approval authority, not general author
 | Reject cross-vertical tasks | No | Yes |
 | Facilitate cross-vertical coordination | No | Yes |
 | Publish announcements to verticals | Yes | Yes |
-| Assign tasks to Heads | No | No |
+| Assign tasks to Heads | Yes (see 4.6) | No |
+| Assign tasks to FCOs | Yes (see 4.6) | No |
+| Assign tasks to AHs, Volunteers, Admins or FCs | No | No |
+| Receive and update tasks assigned by an FC | N/A | Yes |
 | Override unrelated Head decisions | No | No |
 | Manage vertical membership | No | No |
 | Manage internal vertical operations | No | No |
@@ -458,6 +488,7 @@ Verify that an FCO can:
 - Publish announcements to one vertical.
 - Publish announcements to multiple verticals.
 - Publish announcements to all verticals.
+- Receive tasks assigned by an FC and update their status.
 
 Verify that an FCO cannot:
 
@@ -478,6 +509,10 @@ Verify that an FC can:
 - Publish announcements to one vertical.
 - Publish announcements to multiple verticals.
 - Publish announcements to all verticals.
+- Assign a task to a Head.
+- Assign a task to an FCO.
+- See the status of the tasks they assigned.
+- Cancel a task they assigned that is not yet completed.
 
 Verify that an FC cannot:
 
@@ -485,7 +520,10 @@ Verify that an FC cannot:
 - View individual volunteer activity.
 - Approve or reject cross-vertical tasks.
 - Receive or handle FCO escalations.
-- Assign tasks to Heads.
+- Assign tasks to AHs, Volunteers, Admins, other FCs, or themselves.
+- See tasks they did not assign.
+- Cancel tasks they did not assign, or tasks already completed.
+- Edit or re-assign a task.
 - Modify vertical membership.
 - Override Head decisions.
 
@@ -592,6 +630,7 @@ The implementation must introduce two distinct organisation-wide roles:
 - Access to all Heads and their contact numbers.
 - Direct communication with any Head.
 - Ability to publish announcements to selected verticals.
+- Ability to assign tasks to Heads and FCOs only.
 
 **FCO — Festival Coordinator**
 
