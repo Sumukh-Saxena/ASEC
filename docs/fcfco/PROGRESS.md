@@ -4,6 +4,7 @@ Branch: feat/fc-fco
 Status: S1a PART 1 COMMITTED — 9d5dbba; S1a Part 2 next
 ## Commands
 - test: `.venv\Scripts\python.exe -m pytest -q` at end of every backend slice | lint: `.venv\Scripts\ruff.exe check .` | typecheck: `.venv\Scripts\mypy.exe` (app commands in PLAN.md)
+- Baseline after S1a Part 1: `.venv\Scripts\python.exe -m pytest -q` -> 14 failed, 11 errors; failures are migration tests with hard-coded latest-version `30`/applied ranges through `30`, plus `test_role_tokens_are_the_srs_vocabulary` matching the former CHECK error text; the 11 task-schema setup errors assert the same migration range. All appear caused by newly applied 0031 expectations/insert-guard error text, not feature behavior.
 - S1a Part 1: `.venv\Scripts\python.exe -m pytest tests\test_migrations_fcfco_roles.py tests\test_roster.py` -> 52 passed in 12.89s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `git diff --check` -> exit 0 (trailing blank line in PROGRESS fixed before commit).
 ## Slices
 - [ ] S1a role model, default-deny allowlist, task ineligibility — Part 1 done, commit 9d5dbba; 52 tests + ruff + mypy passed; Part 2 pending
@@ -20,7 +21,7 @@ Status: S1a PART 1 COMMITTED — 9d5dbba; S1a Part 2 next
 ## Current slice
 S1a part 2 (matrix + default-deny + gate-module denial tests)
 ## In-flight
-None; S1a Part 1 committed as 9d5dbba. Current slice is S1a Part 2; no Part 2 work started. PLAN_APPROVED remains human-set yes.
+Baseline completed on clean branch; 14 failures and 11 errors are recorded above. `pre-s1a-part2` tag created. Next inspect only S1a Part 2 plan and the matrix/gate facts, update migration-version assertions affected by 0031, then implement FC/FCO denial coverage. No production database used.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
