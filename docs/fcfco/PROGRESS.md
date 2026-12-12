@@ -21,7 +21,7 @@ Status: S1a PART 1 COMMITTED — 9d5dbba; S1a Part 2 next
 ## Current slice
 S1a part 2 (matrix + default-deny + gate-module denial tests)
 ## In-flight
-Baseline completed on clean branch; 14 failures and 11 errors are recorded above. `pre-s1a-part2` tag created. Next inspect only S1a Part 2 plan and the matrix/gate facts, update migration-version assertions affected by 0031, then implement FC/FCO denial coverage. No production database used.
+Baseline completed and recorded; `pre-s1a-part2` tag created. I am updating only migration tests whose expected current version is 0030 and adapting the legacy invalid-role assertion to the required persistent guard. Then run those focused tests before implementing Part 2 matrix/gate denial behavior. No production database used.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
