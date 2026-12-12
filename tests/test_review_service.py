@@ -1473,6 +1473,27 @@ def test_fc_fco_cannot_create_vertical_tasks(
     assert _count(conn, "task") == 0
 
 
+@pytest.mark.parametrize("role,assignee_id", [("FC", 20), ("FCO", 21)])
+def test_fc_fco_cannot_be_assigned_to_vertical_tasks(
+    conn: sqlite3.Connection, role: str, assignee_id: int
+) -> None:
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (assignee_id, role, f"ph-{role}", role, f"R-{role}"),
+    )
+    proposal_id = _make_proposal(
+        conn,
+        assignees=((f"{role} Person", "RESOLVED", assignee_id, "NAME_MATCH"),),
+    )
+
+    with pytest.raises(AcceptanceBlockedError) as excinfo:
+        _accept(conn, proposal_id)
+
+    assert excinfo.value.code == "ASSIGNEE_NOT_ELIGIBLE"
+    assert _count(conn, "task") == 0
+
+
 @pytest.mark.parametrize(
     ("person_id", "role"),
     [(AH, "AH"), (HEAD, "Head")],
