@@ -42,3 +42,7 @@ Put this file at `docs/DECISIONS.md`. Dated 25 Oct 2026. The owner delegated the
 ## D. SRS wording for the owner to fix (nothing here is changed by agents)
 
 "Section 12" reference that does not exist · roll number "fallback" vs primary credential · assignee "cancelled" value · who may cancel a task (FR-TSK-08 vs FR-TSK-16/matrix) · Admin status rights · the ≤ 30 s target (bucket wait alone is 17–32 s) · invalid-proposal handling (FR-PRP-05 vs EIR-03) · task type vs responsible vertical · name matching only in the source vertical · the clock for "closed when e + C has passed" · sender role missing from the AI input · availability ≥ 99% vs Colab best effort · candidate models too large for one Colab-class GPU · "archived" vs "transfer for training" · FR-TSK-01 "creator is the reviewer who accepted" (OD-REV-6 reading) · bucket state for a two-stage pipeline · announcement audience.
+
+## E. FC/FCO role extension (owner-approved)
+
+FC/FCO roles (owner decision, 2026-12-12): FC and FCO are added as organisation-wide roles per docs/fcfco/SPEC.md, additive to Admin/Head/AH/Volunteer. The FR-AUT-04 matrix rows and the four existing roles are unchanged. No SRS text was modified.
