@@ -17,6 +17,8 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from backend import team  # noqa: E402
+from backend.db.connection import connect  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH2_ROLL,
@@ -195,6 +197,24 @@ def test_an_admin_is_refused_the_team_view(harness: ApiHarness) -> None:
 
     assert response.status == 403
     assert _denials(harness) == ["TEAM_READ"]
+
+
+@pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
+def test_fc_fco_are_denied_by_the_team_service(
+    harness: ApiHarness, role: str, person_id: int
+) -> None:
+    connection = connect(harness.database)
+    try:
+        connection.execute(
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (?, ?, ?, ?, 1, ?)",
+            (person_id, role, f"ph-{role}", role, f"R-{role}"),
+        )
+        with pytest.raises(team.TeamAuthorizationError) as caught:
+            team.team_overview(connection, actor_person_id=person_id)
+        assert caught.value.reason == team.REASON_NOT_VERTICAL
+    finally:
+        connection.close()
 
 
 def test_an_inactive_volunteer_is_not_listed(harness: ApiHarness) -> None:

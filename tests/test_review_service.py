@@ -40,6 +40,7 @@ from backend.review import (
     AcceptResult,
     AssigneeSelection,
     InvalidEditError,
+    ManualTaskAuthorizationError,
     NoChangesError,
     ProposalEdit,
     ProposalNotFoundError,
@@ -50,6 +51,7 @@ from backend.review import (
     StaleRevisionError,
     TerminalStateError,
     accept_proposal,
+    create_task,
     get_proposal_review,
     list_reviewed_proposals_for_eval,
     load_review_policy,
@@ -1419,17 +1421,56 @@ def test_accept_announcement_with_assignees_is_blocked(
 
 
 @pytest.mark.parametrize(
-    "sender_person_id", [VOLUNTEER3, ADMIN, None], ids=["volunteer", "admin", "missing"]
+    "sender_person_id,role",
+    [
+        (VOLUNTEER3, "Volunteer"),
+        (ADMIN, "Admin"),
+        (None, "missing"),
+        (20, "FC"),
+        (21, "FCO"),
+    ],
+    ids=["volunteer", "admin", "missing", "fc", "fco"],
 )
 def test_unsupported_sender_role_is_fail_closed(
-    conn: sqlite3.Connection, sender_person_id: int | None
+    conn: sqlite3.Connection, sender_person_id: int | None, role: str
 ) -> None:
     """A13: any sender token other than exactly AH/Head blocks before any write."""
+    if role in {"FC", "FCO"}:
+        conn.execute(
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (?, ?, ?, ?, 1, ?)",
+            (sender_person_id, role, f"ph-{role}", role, f"R-{role}"),
+        )
     proposal_id = _make_proposal(conn, sender_person_id=sender_person_id)
     with pytest.raises(AcceptanceBlockedError) as excinfo:
         _accept(conn, proposal_id, actor=ADMIN)
     assert excinfo.value.code == "SENDER_ROLE_UNSUPPORTED"
     _assert_no_entity_writes(conn)
+
+
+@pytest.mark.parametrize("role,actor", [("FC", 20), ("FCO", 21)])
+def test_fc_fco_cannot_create_vertical_tasks(
+    conn: sqlite3.Connection, role: str, actor: int
+) -> None:
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (actor, role, f"ph-{role}", role, f"R-{role}"),
+    )
+
+    with pytest.raises(ManualTaskAuthorizationError) as excinfo:
+        create_task(
+            conn,
+            actor_person_id=actor,
+            source_vertical_id=1,
+            task_type="INTERNAL",
+            assignment_mode="OPEN",
+            description="Arrange equipment",
+            people_needed=1,
+        )
+
+    assert str(excinfo.value) == "NOT_ROLE"
+    assert _count(conn, "task") == 0
 
 
 @pytest.mark.parametrize(

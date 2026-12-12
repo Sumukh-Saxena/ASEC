@@ -157,6 +157,16 @@ def test_me_returns_the_callers_own_name_and_phone(harness: ApiHarness) -> None:
     assert body["person"]["phone"] == "ph-4"
 
 
+@pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
+def test_fc_fco_cannot_view_other_people_or_their_phone(
+    harness: ApiHarness, role: str, person_id: int
+) -> None:
+    actor = _actor(person_id, role, ())
+
+    assert not _can_view(harness, actor, 4)
+    assert visibility.CONTACT_FIELD not in _fields(harness, actor, 4)
+
+
 def test_the_head_dashboard_phones_everyone_in_the_vertical_only(
     harness: ApiHarness,
 ) -> None:

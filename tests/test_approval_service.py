@@ -299,6 +299,32 @@ def test_non_recipient_read_is_denied_and_recorded(
     assert int(denial["actor_person_id"]) == actor
 
 
+@pytest.mark.parametrize("role,actor", [("FC", 50), ("FCO", 51)])
+def test_fc_fco_are_denied_from_approval_reads_and_decisions(
+    conn: sqlite3.Connection, role: str, actor: int
+) -> None:
+    request_id, _ = _accept_request(conn)
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (actor, role, f"ph-{role}", role, f"R-{role}"),
+    )
+
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.get_approval_request(conn, request_id, actor_person_id=actor)
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.decide_request(
+            conn, request_id, actor_person_id=actor, decision="APPROVED"
+        )
+
+    denials = _denials(conn)
+    assert len(denials) == 2
+    assert [str(row["reason"]) for row in denials] == [
+        approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED,
+        approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED,
+    ]
+
+
 def test_inactive_recipient_read_is_denied_and_recorded(
     conn: sqlite3.Connection,
 ) -> None:
