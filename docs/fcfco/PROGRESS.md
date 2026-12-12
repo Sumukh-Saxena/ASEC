@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S1b COMPLETE — S2a next
+Status: S2a — writing approval authority tests
 ## Commands
 - S1a Part 2 final: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, reached 100% with no failures (quiet mode suppressed count); `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S1b final: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, reached 100% with no failures (quiet mode suppressed count); `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -25,9 +25,9 @@ Status: S1b COMPLETE — S2a next
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S2a backend FCO cross-vertical approval authority; inspect only the S2a PLAN section and required AUDIT facts after creating `pre-s2a`.
+S2a backend FCO cross-vertical approval authority.
 ## In-flight
-S1b is closed and committed; full slice checks are green. Next create `pre-s2a`, read only S2a's PLAN section and its relevant AUDIT facts, then implement that slice in small committed steps.
+`pre-s2a` exists. S2a plan/audit confirm: extend current pending AH cross-vertical approval list/read/decision for active FCO only; preserve original Head/AH recipients, atomic decision and first-decision-wins; notify requester plus target Head/AHs and name the deciding FCO. No same-vertical approval access and no schema change. Next inspect implementation/tests and add focused positive/negative coverage first.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
