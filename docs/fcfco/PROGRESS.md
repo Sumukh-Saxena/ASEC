@@ -25,7 +25,7 @@ Status: S1a COMPLETE — S1b next
 ## Current slice
 S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-S1b failure fixes applied: existing migration tests now expect version 32, API route inventory includes the 3 S1b routes, and the production dashboard assert was removed. The one full-run demo phone trace failure passed isolated rerun. Next run migration, route inventory, runtime guard and S1b tests; if green, rerun full suite and all slice checks.
+S1b focused repair command `& .venv\Scripts\python.exe -m pytest (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py tests\test_api_routes.py tests\test_runtime_guards.py tests\test_api_fcfco_directory.py -q -ra` reached 100% with no failures. It covers migration version updates, route inventory, production runtime guard and S1b directory. Next rerun full suite, then Ruff, mypy and OpenAPI check.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
