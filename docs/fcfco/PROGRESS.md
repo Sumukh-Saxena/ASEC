@@ -25,7 +25,7 @@ Status: S1a COMPLETE — S1b next
 ## Current slice
 S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-S1a closed: `.venv\Scripts\python.exe -m pytest -q` -> exit 0, 100% complete and no failure summary in quiet mode; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date. First full run found one route-coverage test failure; fixed in `7a3f9e6`, focused test passed, second full run green. S1b not started; create `pre-s1b` tag, then read its plan/audit facts.
+S1a checks are green and committed. `pre-s1b` tag created. Read S1b PLAN/AUDIT; plan names the read models and privacy rules but not the API route paths or exact read-model fields. Next consult only SPEC §§4.2–4.3 to resolve those contracts before writing tests. No S1b code started.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
