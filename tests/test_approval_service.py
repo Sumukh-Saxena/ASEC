@@ -310,7 +310,7 @@ def test_non_recipient_read_is_denied_and_recorded(
 
 
 @pytest.mark.parametrize("role,actor", [("FC", 50), ("FCO", 51)])
-def test_fc_fco_are_denied_from_approval_reads_and_decisions(
+def test_fc_denied_but_fco_can_use_pending_cross_vertical_approval(
     conn: sqlite3.Connection, role: str, actor: int
 ) -> None:
     request_id, _ = _accept_request(conn)
@@ -320,19 +320,28 @@ def test_fc_fco_are_denied_from_approval_reads_and_decisions(
         (actor, role, f"ph-{role}", role, f"R-{role}"),
     )
 
-    with pytest.raises(approvals.ApprovalAuthorizationError):
-        approvals.get_approval_request(conn, request_id, actor_person_id=actor)
-    with pytest.raises(approvals.ApprovalAuthorizationError):
-        approvals.decide_request(
+    if role == "FC":
+        with pytest.raises(approvals.ApprovalAuthorizationError):
+            approvals.get_approval_request(conn, request_id, actor_person_id=actor)
+        with pytest.raises(approvals.ApprovalAuthorizationError):
+            approvals.decide_request(
+                conn, request_id, actor_person_id=actor, decision="APPROVED"
+            )
+        denials = _denials(conn)
+        assert len(denials) == 2
+        assert all(
+            str(row["reason"]) == approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED
+            for row in denials
+        )
+    else:
+        assert approvals.get_approval_request(
+            conn, request_id, actor_person_id=actor
+        ).request_id == request_id
+        result = approvals.decide_request(
             conn, request_id, actor_person_id=actor, decision="APPROVED"
         )
-
-    denials = _denials(conn)
-    assert len(denials) == 2
-    assert [str(row["reason"]) for row in denials] == [
-        approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED,
-        approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED,
-    ]
+        assert result.changed is True
+        assert _denials(conn) == []
 
 
 def test_inactive_recipient_read_is_denied_and_recorded(

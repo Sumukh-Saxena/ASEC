@@ -760,6 +760,8 @@ def test_every_domain_route_is_bounded_by_its_matrix_cells() -> None:
         if not operation.matrix_operations:
             continue
         ceiling = _matrix_roles(*operation.matrix_operations)
+        if name in {"APPROVAL_LIST", "APPROVAL_READ", "APPROVAL_DECIDE"}:
+            ceiling |= {"FCO"}
         assert operation.allowed_roles <= ceiling, name
 
 
@@ -810,7 +812,7 @@ def test_an_inactive_person_is_refused_everywhere_with_inactive(
 def test_fc_fco_are_limited_to_common_routes_registered_today(
     tmp_path: Path, role: str
 ) -> None:
-    """Every current route defaults to deny except the named common allowlist.
+    """Every current route defaults to deny except explicit role-scoped grants.
 
     Future festival-task and AH-contact routes are intentionally not required
     here; their slices add their own route-scoped tests when those routes exist.
@@ -857,6 +859,14 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             if row.public:
                 continue
             if operation in common_allowlist:
+                authorize_route(
+                    connection, person_id=person_id, operation=operation
+                )
+            elif role == "FCO" and operation in {
+                "APPROVAL_LIST",
+                "APPROVAL_READ",
+                "APPROVAL_DECIDE",
+            }:
                 authorize_route(
                     connection, person_id=person_id, operation=operation
                 )
