@@ -22,6 +22,8 @@ from backend.dashboards import (
     AHDashboard,
     AssigneeView,
     BacklogSummary,
+    FestivalHeadsDirectory,
+    FestivalOverview,
     HeadDashboard,
     ReviewQueueItem,
     TaskProgressView,
@@ -435,6 +437,61 @@ def dashboard_head_payload(view: HeadDashboard) -> dict[str, object]:
         "counts": dict(view.counts),
         "attention": dict(view.attention),
         "has_more": dict(view.has_more),
+    }
+
+
+def festival_overview_payload(view: FestivalOverview) -> dict[str, object]:
+    """The aggregate festival glance; no task details or volunteer identities."""
+    return {
+        "verticals": [
+            {
+                "vertical_id": vertical.vertical_id,
+                "name": vertical.name,
+                "heads": [
+                    {"person_id": person_id, "name": name}
+                    for person_id, name in vertical.heads
+                ],
+                "task_progress": dict(vertical.task_progress),
+            }
+            for vertical in view.verticals
+        ]
+    }
+
+
+def festival_heads_directory_payload(
+    view: FestivalHeadsDirectory,
+) -> dict[str, object]:
+    """The organization-wide active Heads directory, including phone."""
+    return {
+        "heads": [
+            {
+                "person_id": head.person_id,
+                "name": head.name,
+                "phone": head.phone,
+                "verticals": [
+                    {"vertical_id": vertical_id, "name": name}
+                    for vertical_id, name in head.verticals
+                ],
+            }
+            for head in view.heads
+        ]
+    }
+
+
+def ah_contacts_payload(
+    vertical_id: int, contacts: tuple[dict[str, object], ...]
+) -> dict[str, object]:
+    """Explicit FCO-only single-vertical AH contact allow-list."""
+    return {
+        "vertical_id": vertical_id,
+        "ah_contacts": [
+            {
+                "person_id": contact["person_id"],
+                "name": contact["name"],
+                "phone": contact["phone"],
+            }
+            for contact in contacts
+        ],
     }
 
 

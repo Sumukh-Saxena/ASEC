@@ -65,8 +65,11 @@ from backend.api.serializers import (
     dashboard_ah_payload,
     dashboard_head_payload,
     dashboard_volunteer_payload,
+    ah_contacts_payload,
     decision_payload,
     edit_result_payload,
+    festival_heads_directory_payload,
+    festival_overview_payload,
     eval_proposal_payload,
     notification_payload,
     proposal_review_payload,
@@ -845,6 +848,51 @@ def list_verticals(
             {"id": int(row["id"]), "name": str(row["name"])} for row in rows
         ]
     }
+
+
+@router.get("/festival/overview")
+def festival_overview(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC/FCO high-level vertical and aggregate task progress view."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_OVERVIEW")
+        view = dashboards.festival_overview(state.connection)
+    return festival_overview_payload(view)
+
+
+@router.get("/festival/heads")
+def festival_heads_directory(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC/FCO organization-wide directory of active Heads and phone contacts."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_HEADS_DIRECTORY")
+        view = dashboards.festival_heads_directory(state.connection)
+    return festival_heads_directory_payload(view)
+
+
+@router.get("/verticals/{vertical_id}/ah-contacts")
+def fco_ah_contacts(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Audited active AH name/phone lookup for one selected vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "AH_CONTACT_LOOKUP")
+        contacts = read_models.fco_ah_contacts(
+            state.connection,
+            actor_person_id=person.person_id,
+            actor_role=person.role,
+            vertical_id=vertical_id,
+            looked_up_at=state.now,
+        )
+        if contacts is None:
+            raise ApiError("NOT_FOUND")
+    return ah_contacts_payload(vertical_id, contacts)
 
 
 # ---------------------------------------------------------------------------

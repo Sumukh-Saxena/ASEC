@@ -25,7 +25,7 @@ Status: S1a COMPLETE — S1b next
 ## Current slice
 S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-S1b migration `0032_fco_ah_contact_lookups.sql` created the actor/vertical/time-only access table and indexes. `.venv\Scripts\python.exe -m pytest tests\test_migrations_fcfco_ah_contact_lookups.py -q` -> 1 passed. Next implement dashboard, visibility, read model, handler, serializer and matrix pieces; migration is committed with this checkpoint.
+S1b implementation step added aggregate overview/Heads read models and serializers, the audited FCO lookup and role operations. Focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_directory.py tests\test_migrations_fcfco_ah_contact_lookups.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py -q` reached 100% with no failures (quiet output omitted count). First check: mypy succeeded (55 source files); Ruff found import ordering and two test style issues; OpenAPI check reports expected drift from the 3 added routes. Next fix Ruff, regenerate OpenAPI, run `--check`, then rerun focused tests and slice checks.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
