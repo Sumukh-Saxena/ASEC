@@ -25,7 +25,7 @@ Status: S1a COMPLETE — S1b next
 ## Current slice
 S1b backend overview, Heads directory and auditable AH lookup; inspect only its PLAN section and required AUDIT facts after creating `pre-s1b`.
 ## In-flight
-S1b full-suite attempt `.venv\Scripts\python.exe -m pytest -q` -> 17 failed, 11 errors (100%). Migration failures/errors are version-count assertions still ending at 31; `test_runtime_guards::test_no_production_assert_statements_remain` found a dashboard assert; route inventory test omitted 3 new routes. `test_demo_pipeline::test_trace_never_prints_a_phone_number` passed on immediate isolated rerun, currently suspected flaky. Next update migration expectations to 32, route inventory, and remove the assert; run targeted affected tests before repeating the full suite.
+S1b failure fixes applied: existing migration tests now expect version 32, API route inventory includes the 3 S1b routes, and the production dashboard assert was removed. The one full-run demo phone trace failure passed isolated rerun. Next run migration, route inventory, runtime guard and S1b tests; if green, rerun full suite and all slice checks.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.

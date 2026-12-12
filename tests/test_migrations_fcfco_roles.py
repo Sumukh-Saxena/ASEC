@@ -42,7 +42,7 @@ def test_0031_rebuilds_roles_and_keeps_insert_guard(
             "INSERT INTO person_vertical (person_id, vertical_id) VALUES (2, 1)"
         )
 
-        assert apply_migrations(connection) == [31]
+        assert apply_migrations(connection) == [31, 32]
 
         preserved = connection.execute(
             "SELECT id, role, reports_to FROM person ORDER BY id"

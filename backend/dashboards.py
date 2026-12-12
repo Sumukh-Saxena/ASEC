@@ -391,24 +391,22 @@ def festival_heads_directory(connection: sqlite3.Connection) -> FestivalHeadsDir
         " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
         " ORDER BY p.id, v.id"
     ).fetchall()
-    entries: dict[int, dict[str, object]] = {}
+    entries: dict[int, tuple[str, str, list[tuple[int, str]]]] = {}
     for row in rows:
         person_id = int(row["id"])
-        entry = entries.setdefault(
-            person_id,
-            {"name": str(row["name"]), "phone": str(row["phone"]), "verticals": []},
-        )
+        entry = entries.get(person_id)
+        if entry is None:
+            entry = (str(row["name"]), str(row["phone"]), [])
+            entries[person_id] = entry
         if row["vertical_id"] is not None:
-            cast_verticals = entry["verticals"]
-            assert isinstance(cast_verticals, list)
-            cast_verticals.append((int(row["vertical_id"]), str(row["vertical_name"])))
+            entry[2].append((int(row["vertical_id"]), str(row["vertical_name"])))
     return FestivalHeadsDirectory(
         heads=tuple(
             FestivalHeadContact(
                 person_id=person_id,
-                name=str(entry["name"]),
-                phone=str(entry["phone"]),
-                verticals=tuple(entry["verticals"]),  # type: ignore[arg-type]
+                name=entry[0],
+                phone=entry[1],
+                verticals=tuple(entry[2]),
             )
             for person_id, entry in sorted(entries.items())
         )

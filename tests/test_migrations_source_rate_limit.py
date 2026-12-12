@@ -12,7 +12,7 @@ def test_0029_adds_only_a_hashed_source_attempt_ledger(tmp_path: Path) -> None:
     connection = connect(database)
     try:
         applied = apply_migrations(connection)
-        assert applied[-1] == 31
+        assert applied[-1] == 32
         assert apply_migrations(connection) == []
         columns = {
             str(row[1])
