@@ -376,6 +376,66 @@
         ],
         "type": "object"
       },
+      "FestivalTaskCancelBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-tasks/{task_id}/cancel``; the reason stays optional.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "FestivalTaskCancelBody",
+        "type": "object"
+      },
+      "FestivalTaskCreateBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-tasks`` (S2c): one FC festival-level assignment.",
+        "properties": {
+          "assignee_person_id": {
+            "minimum": 1.0,
+            "title": "Assignee Person Id",
+            "type": "integer"
+          },
+          "description": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignee_person_id",
+          "description"
+        ],
+        "title": "FestivalTaskCreateBody",
+        "type": "object"
+      },
+      "FestivalTaskStatusBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-tasks/{task_id}/status`` (S2c).",
+        "properties": {
+          "status": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "FestivalTaskStatusBody",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1491,6 +1551,181 @@
           }
         },
         "summary": "Volunteer Dashboard"
+      }
+    },
+    "/festival-tasks": {
+      "post": {
+        "description": "FC assigns one festival-level task to an active Head or FCO.",
+        "operationId": "create_festival_task_festival_tasks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalTaskCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Festival Task"
+      }
+    },
+    "/festival-tasks/assigned-by-me": {
+      "get": {
+        "description": "FC sees only festival tasks they assigned.",
+        "operationId": "list_festival_tasks_assigned_by_me_festival_tasks_assigned_by_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Festival Tasks Assigned By Me Festival Tasks Assigned By Me Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Festival Tasks Assigned By Me"
+      }
+    },
+    "/festival-tasks/assigned-to-me": {
+      "get": {
+        "description": "Head/FCO sees only received festival tasks, including cancelled ones.",
+        "operationId": "list_festival_tasks_assigned_to_me_festival_tasks_assigned_to_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Festival Tasks Assigned To Me Festival Tasks Assigned To Me Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Festival Tasks Assigned To Me"
+      }
+    },
+    "/festival-tasks/{task_id}/cancel": {
+      "post": {
+        "description": "The assigning FC cancels their unfinished festival task.",
+        "operationId": "cancel_festival_task_festival_tasks__task_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalTaskCancelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Festival Task"
+      }
+    },
+    "/festival-tasks/{task_id}/status": {
+      "post": {
+        "description": "Head/FCO assignee advances their own festival task status.",
+        "operationId": "update_festival_task_status_festival_tasks__task_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalTaskStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Festival Task Status"
       }
     },
     "/festival/heads": {

@@ -25,7 +25,7 @@ Status: S2c WIP present; reconcile route wiring and known failures
 S2c backend FC festival-task creation, assignment, status and cancellation.
 
 ## In-flight
-S2c OpenAPI write failed with `PermissionError` on `docs/api/openapi.json`; subsequent check reports drift for the five new routes. Mypy exited 2 with INTERNAL ERROR (version 2.4.0); next rerun with `--show-traceback` to diagnose. Requesting the authorized OpenAPI generation command with escalation due the existing file ACL, then rerun check. Focused S2c tests and changed-file Ruff are green as recorded above.
+S2c OpenAPI regenerated after an initial workspace ACL denial (`.venv\Scripts\python.exe -m backend openapi` with escalation) and `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. Mypy default cache failed because it could not open its DB; diagnosis showed cache-path `sqlite3.OperationalError`. Rerun `$env:MYPY_CACHE_DIR=Join-Path $env:TEMP 'asec-mypy-cache-s2c'; .venv\Scripts\mypy.exe --cache-dir $env:MYPY_CACHE_DIR` -> Success, no issues in 57 source files. Next record this check step, commit the generated OpenAPI, then run the required full S2c pytest suite, full Ruff, mypy with temp cache and OpenAPI check.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
