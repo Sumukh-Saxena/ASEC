@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S2c WIP present; reconcile route wiring and known failures
+Status: S2c complete with known deferred CR1 demo failure; S3 next
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -14,7 +14,7 @@ Status: S2c WIP present; reconcile route wiring and known failures
 - [x] S1b overview, Heads directory and auditable AH lookup — done; migration `891a4f1`, routes/models `e7b2442`, checks/regressions `1184cdf`/`86d84cd`/`920e622`; full pytest, Ruff, mypy, OpenAPI green
 - [x] S2a FCO approval authority — done; implementation `2ec8cb4`, decision record `1b690cd`; 2450 passed, Ruff/mypy/OpenAPI green
 - [x] S2b tracking read model and in-app nudges — done; implementation `0d869e1`; 2469 passed, Ruff/mypy/OpenAPI green
-- [ ] S2c FC festival-task assignment — plan amended
+- [x] S2c FC festival-task assignment — base `f8c05a2`, routes/history-linked notifications `0a289a6`, migration expectations `2e7639a`; full pytest 2532 passed, 1 failed, 8 errors (deferred CR1 demo), Ruff/mypy/OpenAPI green
 - [ ] S3 announcement audience, feed, sent view and fan-out — plan amended
 - [ ] S4a escalation record, eligibility and read APIs — plan amended
 - [ ] S4b escalation lifecycle and notifications — plan amended; last backend slice
@@ -22,10 +22,10 @@ Status: S2c WIP present; reconcile route wiring and known failures
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S2c backend FC festival-task creation, assignment, status and cancellation.
+S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-S2c full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2532 passed, 1 failed, 8 errors in 799.44s. All nine failures are `tests/test_demo_pipeline.py`; root cause is the demo's old cross-vertical volunteer assignments now rejected by CR1 (`ASSIGNEE_NOT_ELIGIBLE`). Per instruction, defer demo fix until after S4b. Festival-task focused suite is green. OpenAPI check is current; mypy succeeded with temp cache. Next run full Ruff, temp-cache mypy and OpenAPI check; then close S2c with the known deferred demo failure explicitly recorded and proceed S3.
+S2c full `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2532 passed, 1 failed, 8 errors in 799.44s. All nine failures are `tests/test_demo_pipeline.py`, caused by old cross-vertical volunteer assignments now rejected by CR1 (`ASSIGNEE_NOT_ELIGIBLE`); fix deferred until after S4b. Focused S2c API/service/migration/route/authorization/notification run reached 100% without failure. Full `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe --cache-dir $env:MYPY_CACHE_DIR` with `$env:MYPY_CACHE_DIR=Join-Path $env:TEMP 'asec-mypy-cache-s2c'` -> Success, no issues in 57 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. S2c is closed; next tag `pre-s3` and start S3 tests first.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
