@@ -25,7 +25,7 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-S3 contract tests are committed in `abf5a0f`. An earlier focused test process ended with the prior session; rerun the focused S3 contracts to collect the RED result, then implement migration 0034, handlers, audience fan-out/read side, and finish with full checks.
+About to implement S3 direct announcement persistence and migration 0034, audience join/snapshot, member feed and sender view, notification fan-out, and three API routes. Files expected: new `backend/migrations/0034_fcfco_announcements.sql`, `backend/api/handlers.py`, `backend/api/matrix.py`, announcement/notification delivery modules, plus OpenAPI output and tests as needed. After each coherent step, update this record and commit; run focused contracts while developing, then full pytest, Ruff, mypy and OpenAPI check for S3.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
