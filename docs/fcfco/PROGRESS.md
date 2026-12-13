@@ -1,13 +1,13 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S2c complete with known deferred CR1 demo failure; S3 next
+Status: S3 complete with known deferred CR1 demo failure; S4a next
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a legacy invalid-role proof: `tests/test_migrations_roster_integrity.py` (lines 206-207) inserts `admin`/`VOLUNTEER`/`Coordinator`/`Moderator` into a fully migrated database and expects `sqlite3.IntegrityError` matching `person_role_known`; 0031's widened CHECK admits only Admin/Head/AH/Volunteer/FC/FCO, so `Coordinator`/`Moderator` still fail. `tests/test_migrations_fcfco_roles.py` also proves invalid insert and update raise.
 - Harness note: `pyproject.toml` sets `addopts = "-q"`; adding another `-q` makes `-qq` and suppresses the count. Final full runs here omit the extra flag so the summary line is captured.
-- S3 first full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2543 passed, 6 failed, 8 errors in 823.53s. S3-related failures were fixed and passed 38 focused regressions; remaining suite failures/errors are the known deferred CR1 demo `ASSIGNEE_NOT_ELIGIBLE` cases.
+- S3 final full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2548 passed, 1 failed, 8 errors in 744.10s. All non-demo tests pass; the one failure and eight errors are the known deferred CR1 `ASSIGNEE_NOT_ELIGIBLE` demo cases. Ruff `.venv\Scripts\ruff.exe check .` -> All checks passed; mypy `.venv\Scripts\mypy.exe --cache-dir $env:MYPY_CACHE_DIR` -> Success, no issues found in 58 source files; OpenAPI `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. Focused S3 contracts -> 164 passed in 105.95s; correction regression pack -> 38 passed in 23.79s.
 - S1b: full pytest exit 0 with no failures; focused migration/push/API regressions reached 100% with no failures; Ruff, mypy (55 files), OpenAPI green.
 - S1a: full pytest exit 0 with no failures; focused role/FCO tests 27 passed, matrix default-deny 2 passed; Ruff, mypy (55 files), OpenAPI green.
 ## Slices
@@ -16,17 +16,17 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 - [x] S2a FCO approval authority — done; implementation `2ec8cb4`, decision record `1b690cd`; 2450 passed, Ruff/mypy/OpenAPI green
 - [x] S2b tracking read model and in-app nudges — done; implementation `0d869e1`; 2469 passed, Ruff/mypy/OpenAPI green
 - [x] S2c FC festival-task assignment — base `f8c05a2`, routes/history-linked notifications `0a289a6`, migration expectations `2e7639a`; full pytest 2532 passed, 1 failed, 8 errors (deferred CR1 demo), Ruff/mypy/OpenAPI green
-- [ ] S3 announcement audience, feed, sent view and fan-out — plan amended
+- [x] S3 announcement audience, feed, sent view and fan-out — done; migration 0034 `989187e`, implementation `5f31baf`, fixes `05d536e`/`e6f3a51`; full checks green except deferred CR1 demo (2548 passed, 1 failed, 8 errors)
 - [ ] S4a escalation record, eligibility and read APIs — plan amended
 - [ ] S4b escalation lifecycle and notifications — plan amended; last backend slice
 - [ ] S5a role foundation/API contracts — after backend
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S3 backend targeted announcements, audience feed, sent view and fan-out.
+S4a escalation record, eligibility and read APIs. Before code, create `pre-s4a`, then read only PLAN S4a and required AUDIT facts; write test-first contracts and implement migration 0035 plus records and reads. Eligibility remains limited to pending cross-vertical requests and live, not-completed cross-vertical tasks. “Involved Head/AH” is requester, target-vertical recipient, or Head of source/responsible vertical. End with full pytest, Ruff, mypy and OpenAPI check; defer CR1 demo fix until backend slices finish.
 
 ## In-flight
-S3 code and lint/type corrections committed through `e6f3a51`; full Ruff passed, mypy passed (58 files), OpenAPI `--check` passed. Re-running full pytest `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` to verify all S3 corrections; expected remaining issue is the documented deferred CR1 demo tests only.
+S3 is closed. Next exact action: create tag `pre-s4a`, read the S4a plan/AUDIT subset, then start escalation tests. Last full check has only CR1 demo failures described above; do not change their behavior until S4b is complete.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
