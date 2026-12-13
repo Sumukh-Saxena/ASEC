@@ -25,7 +25,7 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-`pre-s3` exists. S3 test-first step: inspect only the existing announcement schema/service/delivery/read route test contracts and add tests for FC/FCO one/multiple/all vertical publication, snapshot feed boundaries, sender-owned view, deduped member fan-out and migration. No feature code until RED contracts are recorded.
+S3 contracts added in `tests/test_api_fcfco_announcements.py` and `tests/test_migrations_fcfco_announcements.py`; updated route-table and FC/FCO default-deny role tests for planned routes/allowlists. Tests cover FC/FCO publish, one/multiple/all audiences, immutable all-vertical snapshot, member feed scoping, own sent history, non-publisher denial, malformed audiences, unique recipients and idempotent retry. Next run these contracts RED and commit the evidence before implementation.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.

@@ -849,6 +849,7 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "NOTIFICATION_READ",
             "PUSH_ENDPOINT_REGISTER",
             "PUSH_ENDPOINT_DEACTIVATE",
+            "FESTIVAL_ANNOUNCEMENT_FEED",
         }
         fco_allowlist = {
             "APPROVAL_LIST",
@@ -861,6 +862,8 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "AH_CONTACT_LOOKUP",
             "FESTIVAL_TASK_LIST_ASSIGNED_TO",
             "FESTIVAL_TASK_STATUS",
+            "FESTIVAL_ANNOUNCEMENT_PUBLISH",
+            "FESTIVAL_ANNOUNCEMENT_SENT",
         }
         fc_allowlist = {
             "FESTIVAL_OVERVIEW",
@@ -868,6 +871,8 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "FESTIVAL_TASK_CREATE",
             "FESTIVAL_TASK_LIST_ASSIGNED_BY",
             "FESTIVAL_TASK_CANCEL",
+            "FESTIVAL_ANNOUNCEMENT_PUBLISH",
+            "FESTIVAL_ANNOUNCEMENT_SENT",
         }
         for _route, operation in sorted(ROUTE_OPERATIONS.items()):
             row = OPERATIONS[operation]
