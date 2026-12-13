@@ -131,7 +131,7 @@ def test_audience_feed_is_membership_scoped_and_sender_list_is_private(
     logistics_feed = harness.call("GET", "/festival-announcements/feed", headers=_headers(harness, VOLUNTEER_ROLL))
     assert logistics_feed.status == 200, logistics_feed.body
     assert [item["id"] for item in logistics_feed.json()["announcements"]] == [first["id"], other["id"]]
-    assert "Design tent update" not in logistics_feed.text
+    assert b"Design tent update" not in logistics_feed.body
     second_vertical_feed = harness.call(
         "GET", "/festival-announcements/feed", headers=_headers(harness, ADMIN_ROLL)
     )

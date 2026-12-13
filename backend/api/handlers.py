@@ -38,6 +38,7 @@ from backend import (
     auth,
     coordination,
     dashboards,
+    festival_announcements,
     festival_tasks,
     notification_delivery,
     privacy,
@@ -72,6 +73,7 @@ from backend.api.serializers import (
     decision_payload,
     edit_result_payload,
     eval_proposal_payload,
+    festival_announcement_payload,
     festival_heads_directory_payload,
     festival_overview_payload,
     festival_task_list_payload,
@@ -321,6 +323,16 @@ class FestivalTaskCancelBody(BaseModel):
     reason: str | None = Field(default=None, max_length=200)
 
 
+class FestivalAnnouncementBody(BaseModel):
+    """``POST /festival-announcements`` with a strict, explicit audience."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=4000)
+    vertical_ids: list[int] | None = Field(default=None, min_length=1)
+    all_verticals: bool = False
+
+
 class PushEndpointBody(BaseModel):
     """``POST /push-endpoints``; the token is accepted, never echoed."""
 
@@ -346,6 +358,7 @@ _DOMAIN_ERRORS = (
     approvals.ApprovalError,
     coordination.CoordinationError,
     festival_tasks.FestivalTaskError,
+    festival_announcements.FestivalAnnouncementError,
     notification_delivery.NotificationError,
     team.TeamError,
 )
@@ -490,6 +503,7 @@ def _api_error(error: Exception) -> ApiError:
             approvals.ApprovalNotFoundError,
             coordination.CoordinationNotFoundError,
             festival_tasks.FestivalTaskNotFoundError,
+            festival_announcements.FestivalAnnouncementNotFoundError,
             notification_delivery.NotificationNotFoundError,
         ),
     ):
@@ -502,6 +516,7 @@ def _api_error(error: Exception) -> ApiError:
             approvals.ApprovalAuthorizationError,
             coordination.CoordinationAuthorizationError,
             festival_tasks.FestivalTaskAuthorizationError,
+            festival_announcements.FestivalAnnouncementAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
         ),
@@ -529,6 +544,7 @@ def _api_error(error: Exception) -> ApiError:
             review.InvalidEditError,
             approvals.InvalidDecisionError,
             festival_tasks.InvalidFestivalTaskError,
+            festival_announcements.InvalidFestivalAnnouncementError,
         ),
     ):
         return ApiError("INVALID_REQUEST")
@@ -1120,6 +1136,63 @@ def cancel_festival_task(
             return 200, {"festival_task": festival_task_payload(view)}
 
         return _run_mutation(request, state, person, "FESTIVAL_TASK_CANCEL", work)
+
+
+@router.post("/festival-announcements", status_code=201)
+def publish_festival_announcement(
+    body: FestivalAnnouncementBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FC/FCO publishes to one/multiple selected verticals or all snapshot IDs."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_ANNOUNCEMENT_PUBLISH")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view, notification_count = festival_announcements.publish(
+                state.connection,
+                actor_person_id=person.person_id,
+                content=body.content,
+                vertical_ids=None if body.vertical_ids is None else tuple(body.vertical_ids),
+                all_verticals=body.all_verticals,
+                now=state.now,
+            )
+            return 201, {
+                "announcement": festival_announcement_payload(view),
+                "notification_count": notification_count,
+            }
+
+        return _run_mutation(
+            request, state, person, "FESTIVAL_ANNOUNCEMENT_PUBLISH", work
+        )
+
+
+@router.get("/festival-announcements/feed")
+def festival_announcement_feed(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Feed of direct festival announcements matching current membership."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_ANNOUNCEMENT_FEED")
+        views = festival_announcements.audience_feed(
+            state.connection, actor_person_id=person.person_id
+        )
+    return {"announcements": [festival_announcement_payload(item) for item in views]}
+
+
+@router.get("/festival-announcements/sent")
+def festival_announcements_sent(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Private sent view for the requesting FC/FCO."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_ANNOUNCEMENT_SENT")
+        views = festival_announcements.sent_by(
+            state.connection, actor_person_id=person.person_id
+        )
+    return {"announcements": [festival_announcement_payload(item) for item in views]}
 
 
 # ---------------------------------------------------------------------------

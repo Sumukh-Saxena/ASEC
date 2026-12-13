@@ -37,6 +37,7 @@ from backend.dashboards import (
     VisiblePerson,
     VolunteerDashboard,
 )
+from backend.festival_announcements import FestivalAnnouncementView
 from backend.festival_tasks import FestivalTaskView
 from backend.notification_delivery import NotificationView
 from backend.review import (
@@ -604,6 +605,20 @@ def festival_task_payload(task: FestivalTaskView) -> dict[str, object]:
         "cancelled_at": task.cancelled_at,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
+    }
+
+
+def festival_announcement_payload(
+    announcement: FestivalAnnouncementView,
+) -> dict[str, object]:
+    """Direct festival announcement allow-list for feed and sent views."""
+    return {
+        "id": announcement.id,
+        "sender_person_id": announcement.sender_person_id,
+        "sender_name": announcement.sender_name,
+        "content": announcement.content,
+        "published_at": announcement.published_at,
+        "vertical_ids": list(announcement.vertical_ids),
     }
 
 

@@ -376,6 +376,43 @@
         ],
         "type": "object"
       },
+      "FestivalAnnouncementBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-announcements`` with a strict, explicit audience.",
+        "properties": {
+          "all_verticals": {
+            "default": false,
+            "title": "All Verticals",
+            "type": "boolean"
+          },
+          "content": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "vertical_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Ids"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "FestivalAnnouncementBody",
+        "type": "object"
+      },
       "FestivalTaskCancelBody": {
         "additionalProperties": false,
         "description": "``POST /festival-tasks/{task_id}/cancel``; the reason stays optional.",
@@ -1551,6 +1588,85 @@
           }
         },
         "summary": "Volunteer Dashboard"
+      }
+    },
+    "/festival-announcements": {
+      "post": {
+        "description": "FC/FCO publishes to one/multiple selected verticals or all snapshot IDs.",
+        "operationId": "publish_festival_announcement_festival_announcements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalAnnouncementBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Festival Announcement"
+      }
+    },
+    "/festival-announcements/feed": {
+      "get": {
+        "description": "Feed of direct festival announcements matching current membership.",
+        "operationId": "festival_announcement_feed_festival_announcements_feed_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Announcement Feed Festival Announcements Feed Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Announcement Feed"
+      }
+    },
+    "/festival-announcements/sent": {
+      "get": {
+        "description": "Private sent view for the requesting FC/FCO.",
+        "operationId": "festival_announcements_sent_festival_announcements_sent_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Announcements Sent Festival Announcements Sent Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Announcements Sent"
       }
     },
     "/festival-tasks": {

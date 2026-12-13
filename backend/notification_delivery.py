@@ -17,6 +17,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -635,6 +636,13 @@ def _render_event(
         announcement = _subject_row(
             connection, "announcement", int(row["announcement_id"])
         )
+        if announcement["audience_type"] == "FCFCO":
+            content = announcement["content"]
+            if content is None:
+                raise NotificationRenderError(
+                    f"announcement {int(announcement['id'])} has no content"
+                )
+            return ("Festival announcement", str(content), None)
         proposal = _subject_row(
             connection, "proposal", int(announcement["proposal_id"])
         )
@@ -1235,6 +1243,15 @@ def _announcement_recipients(
             " AND reports_to = ? ORDER BY id",
             (int(ah_person_id),),
         ).fetchall()
+    elif audience_type == "FCFCO":
+        rows = connection.execute(
+            "SELECT DISTINCT p.id FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " JOIN announcement_audience_vertical AS av"
+            " ON av.vertical_id = pv.vertical_id"
+            " WHERE av.announcement_id = ? AND p.active = 1 ORDER BY p.id",
+            (int(announcement["id"]),),
+        ).fetchall()
     else:
         raise NotificationRenderError(f"unknown audience type {audience_type!r}")
     return tuple(int(row["id"]) for row in rows)
@@ -1254,27 +1271,34 @@ def fan_out_announcement(
     """
     announcement = connection.execute(
         "SELECT id, proposal_id, audience_type, audience_vertical_id,"
-        " audience_ah_person_id FROM announcement WHERE id = ?",
+        " audience_ah_person_id, content FROM announcement WHERE id = ?",
         (announcement_id,),
     ).fetchone()
     if announcement is None:
         raise AnnouncementNotFoundError(announcement_id)
-    proposal = connection.execute(
-        "SELECT description FROM proposal WHERE id = ?",
-        (int(announcement["proposal_id"]),),
-    ).fetchone()
-    if proposal is None:
-        raise NotificationRenderError(
-            f"announcement {announcement_id} has no proposal"
-        )
-    if proposal["description"] is None:
-        raise NotificationRenderError(
-            f"announcement {announcement_id} has no accepted description"
-        )
+    if announcement["audience_type"] == "FCFCO":
+        if announcement["content"] is None:
+            raise NotificationRenderError(
+                f"announcement {announcement_id} has no content"
+            )
+    else:
+        proposal = connection.execute(
+            "SELECT description FROM proposal WHERE id = ?",
+            (int(announcement["proposal_id"]),),
+        ).fetchone()
+        if proposal is None or proposal["description"] is None:
+            raise NotificationRenderError(
+                f"announcement {announcement_id} has no accepted description"
+            )
 
     recipients = _announcement_recipients(connection, announcement)
     created_at = _utc_now() if now is None else now
-    with transaction(connection):
+    write_scope = (
+        nullcontext(connection)
+        if connection.in_transaction
+        else transaction(connection)
+    )
+    with write_scope:
         staged = 0
         for person_id in recipients:
             if stage_notification(
