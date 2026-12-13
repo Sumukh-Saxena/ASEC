@@ -26,7 +26,7 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-Ruff full run found 6 long lines in the S3 API test. Mypy found possible None from SQLite `lastrowid` in `backend/festival_announcements.py`; OpenAPI `--check` passed. Next wrap the test lines and explicitly reject absent `lastrowid`, rerun Ruff/mypy, commit corrections, then repeat full pytest for S3. The demo remains deferred.
+The six test lines are wrapped and missing `lastrowid` now fails explicitly. Full Ruff `.venv\Scripts\ruff.exe check .` -> All checks passed; mypy `.venv\Scripts\mypy.exe --cache-dir $env:MYPY_CACHE_DIR` -> Success, no issues found in 58 source files; OpenAPI `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. Commit these corrections, then repeat full pytest for S3. The demo remains deferred.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.

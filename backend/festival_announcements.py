@@ -108,6 +108,8 @@ def publish(
             " VALUES (NULL, ?, ?, 'FCFCO', NULL, NULL, ?)",
             (actor_person_id, now, content.strip()),
         )
+        if cursor.lastrowid is None:
+            raise FestivalAnnouncementError("announcement insert returned no id")
         announcement_id = int(cursor.lastrowid)
         connection.executemany(
             "INSERT INTO announcement_audience_vertical (announcement_id, vertical_id)"

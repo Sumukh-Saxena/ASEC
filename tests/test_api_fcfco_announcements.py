@@ -125,23 +125,36 @@ def test_audience_feed_is_membership_scoped_and_sender_list_is_private(
 ) -> None:
     harness = _harness(tmp_path)
     first = _publish(harness, FC_ROLL, vertical_ids=[1]).json()["announcement"]
-    second = _publish(harness, FCO_ROLL, vertical_ids=[2], content="Design tent update").json()["announcement"]
-    other = _publish(harness, FC2_ROLL, vertical_ids=[1], content="Second FC only").json()["announcement"]
+    second = _publish(
+        harness, FCO_ROLL, vertical_ids=[2], content="Design tent update"
+    ).json()["announcement"]
+    other = _publish(
+        harness, FC2_ROLL, vertical_ids=[1], content="Second FC only"
+    ).json()["announcement"]
 
-    logistics_feed = harness.call("GET", "/festival-announcements/feed", headers=_headers(harness, VOLUNTEER_ROLL))
+    logistics_feed = harness.call(
+        "GET", "/festival-announcements/feed",
+        headers=_headers(harness, VOLUNTEER_ROLL),
+    )
     assert logistics_feed.status == 200, logistics_feed.body
-    assert [item["id"] for item in logistics_feed.json()["announcements"]] == [first["id"], other["id"]]
+    assert [item["id"] for item in logistics_feed.json()["announcements"]] == [
+        first["id"], other["id"]
+    ]
     assert b"Design tent update" not in logistics_feed.body
     second_vertical_feed = harness.call(
         "GET", "/festival-announcements/feed", headers=_headers(harness, ADMIN_ROLL)
     )
     assert [item["id"] for item in second_vertical_feed.json()["announcements"]] == [second["id"]]
-    global_feed = harness.call("GET", "/festival-announcements/feed", headers=_headers(harness, FCO_ROLL))
+    global_feed = harness.call(
+        "GET", "/festival-announcements/feed", headers=_headers(harness, FCO_ROLL)
+    )
     assert global_feed.json()["announcements"] == []
 
     sent = harness.call("GET", "/festival-announcements/sent", headers=_headers(harness, FC_ROLL))
     assert [item["id"] for item in sent.json()["announcements"]] == [first["id"]]
-    fco_sent = harness.call("GET", "/festival-announcements/sent", headers=_headers(harness, FCO_ROLL))
+    fco_sent = harness.call(
+        "GET", "/festival-announcements/sent", headers=_headers(harness, FCO_ROLL)
+    )
     assert [item["id"] for item in fco_sent.json()["announcements"]] == [second["id"]]
 
 
