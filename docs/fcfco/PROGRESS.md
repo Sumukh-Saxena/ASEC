@@ -25,7 +25,7 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-S2c full `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2532 passed, 1 failed, 8 errors in 799.44s. All nine failures are `tests/test_demo_pipeline.py`, caused by old cross-vertical volunteer assignments now rejected by CR1 (`ASSIGNEE_NOT_ELIGIBLE`); fix deferred until after S4b. Focused S2c API/service/migration/route/authorization/notification run reached 100% without failure. Full `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe --cache-dir $env:MYPY_CACHE_DIR` with `$env:MYPY_CACHE_DIR=Join-Path $env:TEMP 'asec-mypy-cache-s2c'` -> Success, no issues in 57 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. S2c is closed; next tag `pre-s3` and start S3 tests first.
+`pre-s3` exists. S3 test-first step: inspect only the existing announcement schema/service/delivery/read route test contracts and add tests for FC/FCO one/multiple/all vertical publication, snapshot feed boundaries, sender-owned view, deduped member fan-out and migration. No feature code until RED contracts are recorded.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
