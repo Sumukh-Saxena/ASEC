@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S2b done; starting S2c
+Status: S2c WIP present; reconcile route wiring and known failures
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -25,7 +25,8 @@ Status: S2b done; starting S2c
 S2c backend FC festival-task creation, assignment, status and cancellation.
 
 ## In-flight
-S2c not started. Focused S2b evidence retained above.
+S2c WIP is committed as `f8c05a2`; human CR1-CR4 commit `89e0aab` is on top. Orientation found a clean tree. Prior session's S2a full-suite command was interrupted around 8%; no result is claimed. Before any full suite, reconcile known pending failures and finish S2c route wiring, notification details and cancel/complete race coverage.
+- Known pending at `89e0aab`/`f8c05a2`: festival-task API tests and `tests/test_api_routes.py` fail while S2c routes are not wired; migration tests still contain hard-coded latest version 32 although migration 0033 exists; `tests/test_demo_pipeline.py` errors with `ASSIGNEE_NOT_ELIGIBLE` after CR1 disallowed volunteer assignees on cross-vertical tasks.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
