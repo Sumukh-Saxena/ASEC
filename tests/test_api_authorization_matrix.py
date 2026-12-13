@@ -110,6 +110,15 @@ def harness(tmp_path: Path) -> ApiHarness:
         vertical_id=1,
         reports_to=9,
     )
+    add_person(
+        built.database,
+        person_id=12,
+        name="AH Three",
+        role="AH",
+        roll_number="R-AH3",
+        discord_id="100000000000000012",
+        vertical_id=2,
+    )
     return built
 
 
@@ -244,11 +253,10 @@ def _acceptance_proposal(harness: ApiHarness, sender: int, kind: str) -> int:
             harness.database,
             sender_person_id=sender,
             ptype="TASK",
-            assignment_mode="OPEN",
-            people_needed=1,
-            people_needed_unlimited=0,
+            assignment_mode="EXPLICIT",
             task_type="CROSS_VERTICAL",
             responsible_vertical_id=2,
+            assignees=(("AH Three", "RESOLVED", 12, "NAME_MATCH"),),
         )
     return make_proposal(
         harness.database,
@@ -861,7 +869,7 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "FESTIVAL_TASK_LIST_ASSIGNED_BY",
             "FESTIVAL_TASK_CANCEL",
         }
-        for route, operation in sorted(ROUTE_OPERATIONS.items()):
+        for _route, operation in sorted(ROUTE_OPERATIONS.items()):
             row = OPERATIONS[operation]
             if row.public:
                 continue

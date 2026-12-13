@@ -91,6 +91,7 @@ function makeFakeDashboardApi(
     decideApproval: jest.fn(),
     head: jest.fn(),
     manager: jest.fn(async () => ({ manager: null })),
+    ahs: jest.fn(async () => ({ ahs: [] })),
   };
 }
 

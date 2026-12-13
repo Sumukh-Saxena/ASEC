@@ -47,6 +47,7 @@ describe('U4 role mapping and HomeScreen', () => {
     ]);
     expect(getRoleHomeConfig('Head').actions).toEqual([
       'verticalOverview',
+      'createTask',
       'approvals',
       'team',
       'notifications',

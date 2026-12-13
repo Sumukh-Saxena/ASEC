@@ -52,7 +52,7 @@ from backend.review import (
 )
 from backend.system_control import SystemState
 from backend.tasks import MyAssignment, TaskSummary
-from backend.team import TeamView
+from backend.team import PersonTasks, TeamView
 from backend.visibility import PersonRecord
 
 
@@ -625,6 +625,24 @@ def team_payload(view: TeamView) -> dict[str, object]:
             }
             for member in view.members
         ]
+    }
+
+
+def person_tasks_payload(view: PersonTasks) -> dict[str, object]:
+    """CR3: one subordinate's current tasks, explicit allow-list only."""
+    return {
+        "person_id": view.person_id,
+        "tasks": [
+            {
+                "id": task.task_id,
+                "description": task.description,
+                "status": task.status,
+                "vertical": {"id": task.vertical_id, "name": task.vertical_name},
+                "task_state": task.task_state,
+                "assignment_status": task.assignment_status,
+            }
+            for task in view.tasks
+        ],
     }
 
 

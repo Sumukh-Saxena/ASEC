@@ -21,6 +21,7 @@ from tests.api_fixtures import (  # noqa: E402
     VOLUNTEER2_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
+    add_person,
     build_harness,
     count,
     query,
@@ -29,6 +30,7 @@ from tests.api_fixtures import (  # noqa: E402
 )
 
 KEY = "manual-task-key-0123456789"
+AH_VERT2_ID = 12
 
 
 @pytest.fixture()
@@ -36,6 +38,15 @@ def harness(tmp_path: Path) -> ApiHarness:
     built = build_harness(tmp_path)
     seed_world(built.database)
     seed_team(built.database)
+    add_person(
+        built.database,
+        person_id=AH_VERT2_ID,
+        name="AH Three",
+        role="AH",
+        roll_number="R-AH3",
+        discord_id="100000000000000012",
+        vertical_id=2,
+    )
     return built
 
 
@@ -138,7 +149,7 @@ def test_a_head_creates_a_cross_vertical_task_directly(harness: ApiHarness) -> N
         json_body=_body(
             task_type="CROSS_VERTICAL",
             responsible_vertical_id=2,
-            assignee_person_ids=[10],
+            assignee_person_ids=[AH_VERT2_ID],
         ),
     )
 
@@ -151,6 +162,9 @@ def test_a_head_creates_a_cross_vertical_task_directly(harness: ApiHarness) -> N
     assert ("HEAD_CROSS_VERTICAL_TASK", 8) in _notifications(
         harness, payload["task"]["id"]
     )
+    assert ("TASK_ASSIGNED", AH_VERT2_ID) in _notifications(
+        harness, payload["task"]["id"]
+    )
 
 
 def test_an_ah_cross_vertical_task_opens_an_approval(harness: ApiHarness) -> None:
@@ -161,7 +175,7 @@ def test_an_ah_cross_vertical_task_opens_an_approval(harness: ApiHarness) -> Non
         json_body=_body(
             task_type="CROSS_VERTICAL",
             responsible_vertical_id=2,
-            assignee_person_ids=[10],
+            assignee_person_ids=[AH_VERT2_ID],
             request_message="Please approve",
         ),
     )
@@ -179,7 +193,10 @@ def test_an_ah_cross_vertical_task_opens_an_approval(harness: ApiHarness) -> Non
     assert len(request) == 1
     assert request[0]["requested_by"] == 3
     assert request[0]["request_message"] == "Please approve"
-    assert _notifications(harness, task_id) == [("CROSS_VERTICAL_REQUEST", 8)]
+    assert _notifications(harness, task_id) == [
+        ("CROSS_VERTICAL_REQUEST", 8),
+        ("CROSS_VERTICAL_REQUEST", AH_VERT2_ID),
+    ]
 
 
 def test_the_created_task_is_listed_and_on_the_ah_dashboard(
@@ -315,23 +332,33 @@ def test_a_cross_vertical_task_without_approvers_is_a_409(
     connection = None
     from backend.db.connection import connect
 
+    add_person(
+        harness.database,
+        person_id=13,
+        name="Solo AH",
+        role="AH",
+        roll_number="R-SOLO",
+        discord_id="100000000000000013",
+        vertical_id=1,
+    )
     connection = connect(harness.database)
     try:
         with connection:
             connection.execute("INSERT INTO vertical (id, name) VALUES (3, 'Empty')")
+            connection.execute(
+                "INSERT INTO person_vertical (person_id, vertical_id) VALUES (13, 3)"
+            )
     finally:
         connection.close()
 
     response = harness.call(
         "POST",
         "/tasks",
-        headers=_headers(harness, AH_ROLL),
+        headers=_headers(harness, "R-SOLO"),
         json_body=_body(
             task_type="CROSS_VERTICAL",
             responsible_vertical_id=3,
-            assignment_mode="OPEN",
-            assignee_person_ids=[],
-            people_needed=2,
+            assignee_person_ids=[13],
         ),
     )
 

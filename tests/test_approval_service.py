@@ -30,7 +30,7 @@ from backend import approvals
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
 from backend.notification_events import EVENT_CROSS_VERTICAL_DECISION
-from backend.review import accept_proposal
+from backend.review import AcceptanceBlockedError, accept_proposal
 from backend.tasks import visible_tasks
 
 # --- scenario constants ---------------------------------------------------
@@ -185,8 +185,10 @@ def _make_proposal(
         (message_id,),
     )
     if assignees is None:
+        # CR1 (owner 2026-12-13): a cross-vertical task is assigned to a named
+        # active AH of the responsible vertical, never to a volunteer.
         assignees = (
-            (("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),)
+            (("Kabir", "RESOLVED", AH_V2, "NAME_MATCH"),)
             if assignment_mode == "EXPLICIT"
             else ()
         )
@@ -605,7 +607,7 @@ def test_approve_flips_state_without_bumping_version_and_goes_live(
     assert int(task["version"]) == 1
     assert result.changed is True
 
-    visible = visible_tasks(conn, viewer_person_id=VOL_V2)
+    visible = visible_tasks(conn, viewer_person_id=HEAD_V2)
     assert [summary.id for summary in visible] == [task_id]
 
 
@@ -624,7 +626,7 @@ def test_deny_keeps_task_hidden_and_keeps_the_decision(
     task = conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
     assert str(task["approval_state"]) == "DENIED"
     assert str(task["cancellation"]) == "ACTIVE"
-    assert visible_tasks(conn, viewer_person_id=VOL_V2) == ()
+    assert visible_tasks(conn, viewer_person_id=HEAD_V2) == ()
     (decision,) = _decision_rows(conn)
     assert str(decision["decision"]) == "DENIED"
     assert str(decision["decision_message"]) == "not this week"
@@ -834,38 +836,26 @@ def test_approval_stages_requester_and_explicit_assignee_rows(
 
     assignments = _events(conn, "TASK_ASSIGNED")
     (assignee_row,) = assignments
-    assert int(assignee_row["recipient_person_id"]) == VOL_V2
+    assert int(assignee_row["recipient_person_id"]) == AH_V2
     assert int(assignee_row["task_id"]) == task_id
     assert assignee_row["approval_request_id"] is None
-    assert str(assignee_row["dedupe_key"]) == f"TASK_ASSIGNED:{task_id}:{VOL_V2}"
+    assert str(assignee_row["dedupe_key"]) == f"TASK_ASSIGNED:{task_id}:{AH_V2}"
 
     assert _events(conn, "OPEN_TASK_AVAILABLE") == []
     assert result.notified == 2
 
 
-def test_approval_of_open_task_notifies_responsible_volunteers(
+def test_cross_vertical_open_request_can_never_reach_an_approval(
     conn: sqlite3.Connection,
 ) -> None:
-    """FR-XV-05: OPEN approval goes live to the responsible vertical's pool."""
-    request_id, task_id = _accept_request(
-        conn, assignment_mode="OPEN", people_needed=2
-    )
-    result = approvals.decide_request(
-        conn, request_id, actor_person_id=HEAD_V2, decision="APPROVED"
-    )
+    """CR1: OPEN is not a cross-vertical mode, so nothing is staged at all."""
+    with pytest.raises(AcceptanceBlockedError) as excinfo:
+        _accept_request(conn, assignment_mode="OPEN", people_needed=2)
 
-    available = _events(conn, "OPEN_TASK_AVAILABLE")
-    assert sorted(int(row["recipient_person_id"]) for row in available) == [
-        VOL_V2,
-        VOL_V2_B,
-    ]
-    assert all(int(row["task_id"]) == task_id for row in available)
-    assert all(
-        str(row["dedupe_key"]) == f"OPEN_TASK_AVAILABLE:{task_id}:{int(row['recipient_person_id'])}"
-        for row in available
-    )
-    assert _events(conn, "TASK_ASSIGNED") == []
-    assert result.notified == 3  # requester + two responsible volunteers
+    assert excinfo.value.code == "TASK_MODE_CONTRADICTION"
+    assert _notifications(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM approval_request").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM task").fetchone()[0] == 0
 
 
 def test_denial_notifies_only_the_requester(
@@ -921,9 +911,9 @@ def test_inactive_assignee_is_not_notified_on_approval(
 ) -> None:
     """FR-XV-05: only active assignees are told; inactive rows stay intact."""
     request_id, _ = _accept_request(conn)
-    conn.execute("UPDATE person SET active = 0 WHERE id = ?", (VOL_V2,))
+    conn.execute("UPDATE person SET active = 0 WHERE id = ?", (AH_V2,))
     result = approvals.decide_request(
-        conn, request_id, actor_person_id=AH_V2, decision="APPROVED"
+        conn, request_id, actor_person_id=HEAD_V2, decision="APPROVED"
     )
     assert _events(conn, "TASK_ASSIGNED") == []
     assert result.notified == 1  # requester only

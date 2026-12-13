@@ -46,3 +46,5 @@ Put this file at `docs/DECISIONS.md`. Dated 25 Oct 2026. The owner delegated the
 ## E. FC/FCO role extension (owner-approved)
 
 FC/FCO roles (owner decision, 2026-12-12): FC and FCO are added as organisation-wide roles per docs/fcfco/SPEC.md, additive to Admin/Head/AH/Volunteer. The FR-AUT-04 matrix rows and the four existing roles are unchanged. No SRS text was modified.
+
+CR1-CR4 (owner decision, 2026-12-13): changes to cross-vertical task creation, Head task creation and My Team task visibility, as listed in docs/CHANGE_REQUESTS.md. These are approved exceptions to FR-AUT-04/FR-XV/FR-TSK baseline behaviour.

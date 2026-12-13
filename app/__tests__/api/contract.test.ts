@@ -78,6 +78,16 @@ describe('contract endpoints', () => {
       path: '/healthz',
       operation: 'healthz_healthz_get',
     });
+    expect(ENDPOINTS.verticalAhs).toMatchObject({
+      method: 'GET',
+      path: '/verticals/{vertical_id}/ahs',
+      operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
+    });
+    expect(ENDPOINTS.teamPersonTasks).toMatchObject({
+      method: 'GET',
+      path: '/team/{person_id}/tasks',
+      operation: 'team_person_tasks_team__person_id__tasks_get',
+    });
   });
 
   it('marks exactly the token-bearing endpoints as session-bearing', () => {
@@ -89,6 +99,8 @@ describe('contract endpoints', () => {
     expect(ENDPOINTS.meConsent.sessionBearing).toBe(true);
     expect(ENDPOINTS.acceptConsent.sessionBearing).toBe(true);
     expect(ENDPOINTS.privacyNotice.sessionBearing).toBe(false);
+    expect(ENDPOINTS.verticalAhs.sessionBearing).toBe(true);
+    expect(ENDPOINTS.teamPersonTasks.sessionBearing).toBe(true);
   });
 });
 

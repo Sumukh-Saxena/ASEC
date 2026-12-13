@@ -64,7 +64,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.head,
-      actions: ['verticalOverview', 'approvals', 'team', 'notifications', 'settings'],
+      actions: ['verticalOverview', 'createTask', 'approvals', 'team', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }

@@ -22,6 +22,7 @@ REASON_NOT_AH = "NOT_AH"
 
 OPERATION_TEAM_READ = "TEAM_READ"
 OPERATION_TEAM_MEMBERS_READ = "TEAM_MEMBERS_READ"
+OPERATION_TEAM_PERSON_TASKS_READ = "TEAM_PERSON_TASKS_READ"
 SUBJECT_TYPE_PERSON = "PERSON"
 
 
@@ -51,6 +52,27 @@ class TeamView:
     """The members the caller may see at one level of the hierarchy."""
 
     members: tuple[TeamMember, ...]
+
+
+@dataclass(frozen=True)
+class PersonTask:
+    """One current task of a person in the viewer's team scope (CR3)."""
+
+    task_id: int
+    description: str | None
+    status: str
+    vertical_id: int
+    vertical_name: str
+    task_state: str
+    assignment_status: str
+
+
+@dataclass(frozen=True)
+class PersonTasks:
+    """A subordinate's current tasks; only the CR3 allow-list fields."""
+
+    person_id: int
+    tasks: tuple[PersonTask, ...]
 
 
 def _role(connection: sqlite3.Connection, person_id: int) -> str:
@@ -165,6 +187,119 @@ def team_members(
         " WHERE p.active = 1 AND p.reports_to = ?"
         " AND lower(trim(p.role)) = 'volunteer' ORDER BY p.id",
         (ah_person_id,),
+    )
+
+
+def person_tasks(
+    connection: sqlite3.Connection,
+    *,
+    actor_person_id: int,
+    person_id: int,
+) -> PersonTasks:
+    """CR3: a subordinate's current tasks, strictly inside the viewer's scope.
+
+    Reuses the ``GET /team`` hierarchy: a Head may read a subordinate AH in one
+    of the Head's verticals, or a volunteer reporting to such an AH; an AH may
+    read their own direct volunteer reports. COMPLETED, CANCELLED, DENIED and
+    still-PENDING (not yet approved) tasks are excluded, and so is every task
+    whose responsible vertical is outside the viewer's own verticals.
+    """
+    actor_role = _role(connection, actor_person_id)
+    if actor_role not in ("Head", "AH"):
+        _deny(
+            connection,
+            actor_person_id,
+            OPERATION_TEAM_PERSON_TASKS_READ,
+            person_id,
+            REASON_NOT_VERTICAL,
+        )
+        raise TeamAuthorizationError(REASON_NOT_VERTICAL)
+
+    target = connection.execute(
+        "SELECT id, role, active, reports_to FROM person WHERE id = ?",
+        (person_id,),
+    ).fetchone()
+    if target is None or int(target["active"]) != 1:
+        _deny(
+            connection,
+            actor_person_id,
+            OPERATION_TEAM_PERSON_TASKS_READ,
+            person_id,
+            REASON_NOT_VERTICAL,
+        )
+        raise TeamAuthorizationError(REASON_NOT_VERTICAL)
+
+    target_role = str(target["role"]).strip().lower()
+    if actor_role == "AH":
+        if target_role != "volunteer" or target["reports_to"] != actor_person_id:
+            _deny(
+                connection,
+                actor_person_id,
+                OPERATION_TEAM_PERSON_TASKS_READ,
+                person_id,
+                REASON_NOT_VERTICAL,
+            )
+            raise TeamAuthorizationError(REASON_NOT_VERTICAL)
+        viewer_verticals = _vertical_ids(connection, actor_person_id)
+    else:
+        viewer_verticals = _vertical_ids(connection, actor_person_id)
+        allowed = False
+        if target_role == "ah":
+            allowed = bool(_vertical_ids(connection, person_id) & viewer_verticals)
+        elif target_role == "volunteer" and target["reports_to"] is not None:
+            ah_id = int(target["reports_to"])
+            allowed = (
+                _role(connection, ah_id).strip().lower() == "ah"
+                and bool(_vertical_ids(connection, ah_id) & viewer_verticals)
+            )
+        if not allowed:
+            _deny(
+                connection,
+                actor_person_id,
+                OPERATION_TEAM_PERSON_TASKS_READ,
+                person_id,
+                REASON_NOT_VERTICAL,
+            )
+            raise TeamAuthorizationError(REASON_NOT_VERTICAL)
+
+    if not viewer_verticals:
+        return PersonTasks(person_id=person_id, tasks=())
+
+    placeholders = ", ".join("?" for _ in viewer_verticals)
+    rows = connection.execute(
+        "SELECT t.id, t.description, t.approval_state,"
+        " COALESCE(t.responsible_vertical_id, t.source_vertical_id)"
+        "   AS vertical_id,"
+        " v.name AS vertical_name, a.work_status, a.agreement"
+        " FROM task_assignee AS a"
+        " JOIN task AS t ON t.id = a.task_id"
+        " JOIN vertical AS v ON v.id ="
+        "   COALESCE(t.responsible_vertical_id, t.source_vertical_id)"
+        " WHERE a.person_id = ? AND a.cancelled = 0"
+        " AND a.agreement != 'DENIED' AND a.work_status != 'COMPLETED'"
+        " AND t.cancellation = 'ACTIVE'"
+        " AND t.approval_state NOT IN ('PENDING', 'DENIED')"
+        f" AND COALESCE(t.responsible_vertical_id, t.source_vertical_id)"
+        f" IN ({placeholders})"
+        " ORDER BY t.id",
+        (person_id, *tuple(sorted(viewer_verticals))),
+    ).fetchall()
+    return PersonTasks(
+        person_id=person_id,
+        tasks=tuple(
+            PersonTask(
+                task_id=int(row["id"]),
+                description=(
+                    None if row["description"] is None else str(row["description"])
+                ),
+                status=str(row["approval_state"]),
+                vertical_id=int(row["vertical_id"]),
+                vertical_name=str(row["vertical_name"]),
+                task_state=str(row["work_status"]),
+                assignment_status=str(row["agreement"]),
+            )
+            for row in rows
+        ),
     )
 
 

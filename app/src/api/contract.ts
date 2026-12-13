@@ -222,6 +222,29 @@ export interface MyAssignment {
 export interface TeamMember { person_id: number; name: string; role: string }
 export interface TeamResponse { members: TeamMember[] }
 
+/** CR1: active AH id/name pairs of one vertical, for assignee selection only. */
+export interface AhSummary { person_id: number; name: string }
+export interface VerticalAhListResponse { ahs: AhSummary[] }
+
+/** CR3: one subordinate's current task, read-only and without contacts. */
+export interface PersonTaskItem {
+  id: number;
+  description: string;
+  status: string;
+  vertical: { id: number; name: string };
+  task_state: string;
+  assignment_status: string;
+}
+
+export interface PersonTasksResponse {
+  person_id: number;
+  tasks: PersonTaskItem[];
+}
+
+export function personTasksPath(personId: number): string {
+  return `/team/${personId}/tasks`;
+}
+
 export interface TaskItem {
   id: number;
   proposal_id: number | null;
@@ -315,6 +338,10 @@ export interface VerticalSummary {
 
 export interface VerticalListResponse {
   verticals: VerticalSummary[];
+}
+
+export function verticalAhsPath(verticalId: number): string {
+  return `/verticals/${verticalId}/ahs`;
 }
 
 export interface ApprovalRequest {
@@ -583,6 +610,12 @@ export const ENDPOINTS = {
     operation: 'list_verticals_verticals_get',
     sessionBearing: true,
   },
+  verticalAhs: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/ahs',
+    operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
+    sessionBearing: true,
+  },
   healthz: {
     method: 'GET',
     path: '/healthz',
@@ -711,6 +744,7 @@ export const ENDPOINTS = {
   },
   team: { method: 'GET', path: '/team', operation: 'team_overview_team_get', sessionBearing: true },
   teamMembers: { method: 'GET', path: '/team/{person_id}/members', operation: 'team_members_team__person_id__members_get', sessionBearing: true },
+  teamPersonTasks: { method: 'GET', path: '/team/{person_id}/tasks', operation: 'team_person_tasks_team__person_id__tasks_get', sessionBearing: true },
 } as const;
 
 export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];

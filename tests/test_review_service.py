@@ -1523,7 +1523,7 @@ def test_ah_cross_vertical_task_is_pending_and_requests_approval(
         conn,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),),
+        assignees=(("Kabir", "RESOLVED", AH_V2, "NAME_MATCH"),),
     )
     result = _accept(conn, proposal_id, request_message="need two hands")
 
@@ -1560,7 +1560,7 @@ def test_approval_requested_by_is_sender_when_admin_accepts(
         conn,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),),
+        assignees=(("Kabir", "RESOLVED", AH_V2, "NAME_MATCH"),),
     )
     _accept(conn, proposal_id, actor=ADMIN)
     request = conn.execute("SELECT * FROM approval_request").fetchone()
@@ -1578,7 +1578,7 @@ def test_approval_recipient_snapshot_excludes_requester(
         sender_person_id=AH_V2,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),),
+        assignees=(("Nikhil", "RESOLVED", AH_V2_B, "NAME_MATCH"),),
     )
     _accept(conn, proposal_id, actor=AH_V2)
 
@@ -1592,15 +1592,25 @@ def test_approval_recipient_snapshot_excludes_requester(
 def test_empty_approval_recipient_snapshot_blocks_accept(
     conn: sqlite3.Connection,
 ) -> None:
-    """A4 / OD-REV-7: no hidden task that can never be approved."""
+    """A4 / OD-REV-7: no hidden task that can never be approved.
+
+    CR1 requires the assignee to be an active AH of the responsible vertical,
+    so an empty recipient set needs the requester to be the only AH/Head of that
+    vertical while also creating from another vertical.
+    """
+    _person(conn, 17, "Urmi", "AH", 1)
+    conn.execute(
+        "INSERT INTO person_vertical (person_id, vertical_id) VALUES (17, 3)"
+    )
     proposal_id = _make_proposal(
         conn,
+        sender_person_id=17,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=3,
-        assignees=(("Tara", "RESOLVED", VOL_V3, "NAME_MATCH"),),
+        assignees=(("Urmi", "RESOLVED", 17, "NAME_MATCH"),),
     )
     with pytest.raises(AcceptanceBlockedError) as excinfo:
-        _accept(conn, proposal_id)
+        _accept(conn, proposal_id, actor=17)
     assert excinfo.value.code == "NO_APPROVAL_RECIPIENTS"
     _assert_no_entity_writes(conn)
     assert _count(conn, "approval_request") == 0
@@ -1615,7 +1625,7 @@ def test_head_cross_vertical_task_goes_live_and_notifies_heads(
         sender_person_id=HEAD,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),),
+        assignees=(("Kabir", "RESOLVED", AH_V2, "NAME_MATCH"),),
     )
     result = _accept(conn, proposal_id, actor=HEAD)
 
@@ -1632,20 +1642,21 @@ def test_head_cross_vertical_task_goes_live_and_notifies_heads(
     assert head_recipients == [HEAD_V2, HEAD_V2_B]
 
 
-def test_hidden_pending_task_stages_no_assignment_or_availability_rows(
+def test_cross_vertical_open_mode_is_refused(
     conn: sqlite3.Connection,
 ) -> None:
-    """A8/FR-XV-03: a hidden PENDING task is not announced to volunteers."""
+    """CR1: a cross-vertical task is EXPLICIT with named AHs only."""
     proposal_id = _make_proposal(
         conn, task_type="CROSS_VERTICAL", responsible_vertical_id=2,
         assignment_mode="OPEN", people_needed=5,
     )
-    _accept(conn, proposal_id)
 
-    event_types = [str(row["event_type"]) for row in _notifications(conn)]
-    assert "TASK_ASSIGNED" not in event_types
-    assert "OPEN_TASK_AVAILABLE" not in event_types
-    assert event_types.count("CROSS_VERTICAL_REQUEST") == 4
+    with pytest.raises(AcceptanceBlockedError) as excinfo:
+        _accept(conn, proposal_id)
+
+    assert excinfo.value.code == "TASK_MODE_CONTRADICTION"
+    _assert_no_entity_writes(conn)
+    assert _count(conn, "approval_request") == 0
 
 
 def test_hidden_pending_explicit_task_has_no_task_assigned_row(
@@ -1655,7 +1666,7 @@ def test_hidden_pending_explicit_task_has_no_task_assigned_row(
         conn,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),),
+        assignees=(("Kabir", "RESOLVED", AH_V2, "NAME_MATCH"),),
     )
     _accept(conn, proposal_id)
     event_types = [str(row["event_type"]) for row in _notifications(conn)]
@@ -1679,7 +1690,7 @@ def test_open_internal_task_targets_source_vertical_volunteers(
     assert recipients == [VOLUNTEER, VOLUNTEER2, VOLUNTEER3, DUPLICATE_NAME]
 
 
-def test_open_cross_vertical_task_targets_responsible_volunteers(
+def test_head_open_cross_vertical_task_is_refused(
     conn: sqlite3.Connection,
 ) -> None:
     proposal_id = _make_proposal(
@@ -1690,14 +1701,12 @@ def test_open_cross_vertical_task_targets_responsible_volunteers(
         assignment_mode="OPEN",
         people_needed=3,
     )
-    _accept(conn, proposal_id, actor=HEAD)
 
-    recipients = sorted(
-        int(row["recipient_person_id"])
-        for row in _notifications(conn)
-        if str(row["event_type"]) == "OPEN_TASK_AVAILABLE"
-    )
-    assert recipients == [VOL_V2, VOL_V2_B]
+    with pytest.raises(AcceptanceBlockedError) as excinfo:
+        _accept(conn, proposal_id, actor=HEAD)
+
+    assert excinfo.value.code == "TASK_MODE_CONTRADICTION"
+    _assert_no_entity_writes(conn)
 
 
 def test_no_announcement_notification_rows(conn: sqlite3.Connection) -> None:
@@ -1717,7 +1726,7 @@ def test_notification_rows_are_pending_and_single_anchored(
         conn,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),),
+        assignees=(("Kabir", "RESOLVED", AH_V2, "NAME_MATCH"),),
     )
     _accept(conn, proposal_id)
 

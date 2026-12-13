@@ -30,11 +30,14 @@ from backend.notification_events import (
     EVENT_WORK_COMPLETED,
 )
 from tests.api_fixtures import (
+    add_person,
     make_proposal,
     seed_database,
     seed_team,
     seed_world,
 )
+
+AH_VERT2_ID = 12
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -47,6 +50,15 @@ def database(tmp_path: Path) -> Path:
     seed_database(path)
     seed_world(path)
     seed_team(path)
+    add_person(
+        path,
+        person_id=AH_VERT2_ID,
+        name="AH Three",
+        role="AH",
+        roll_number="R-AH3",
+        discord_id="100000000000000012",
+        vertical_id=2,
+    )
     return path
 
 
@@ -458,13 +470,13 @@ def test_ah_cross_vertical_notifications_match_before_and_after_approval(
         connection,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Volunteer Three", "RESOLVED", 10, "NAME_MATCH"),),
+        assignees=(("AH Three", "RESOLVED", AH_VERT2_ID, "NAME_MATCH"),),
     )
     manual = _manual(
         connection,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignee_person_ids=(10,),
+        assignee_person_ids=(AH_VERT2_ID,),
     )
 
     assert manual.approval_state == "PENDING"
@@ -506,14 +518,14 @@ def test_head_cross_vertical_notifications_match_the_accepted_path(
         sender_person_id=2,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Volunteer Three", "RESOLVED", 10, "NAME_MATCH"),),
+        assignees=(("AH Three", "RESOLVED", AH_VERT2_ID, "NAME_MATCH"),),
     )
     manual = _manual(
         connection,
         actor_person_id=2,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignee_person_ids=(10,),
+        assignee_person_ids=(AH_VERT2_ID,),
     )
 
     assert manual.approval_state == "NOT_REQUIRED"
@@ -581,13 +593,13 @@ def test_the_creator_hears_the_same_approval_decision(
         connection,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignees=(("Volunteer Three", "RESOLVED", 10, "NAME_MATCH"),),
+        assignees=(("AH Three", "RESOLVED", AH_VERT2_ID, "NAME_MATCH"),),
     )
     manual = _manual(
         connection,
         task_type="CROSS_VERTICAL",
         responsible_vertical_id=2,
-        assignee_person_ids=(10,),
+        assignee_person_ids=(AH_VERT2_ID,),
     )
     for task_id in (accepted_task, manual.task_id):
         request = connection.execute(
@@ -771,14 +783,21 @@ def test_an_ah_cross_vertical_task_without_approvers_is_blocked(
     connection: sqlite3.Connection,
 ) -> None:
     connection.execute("INSERT INTO vertical (id, name) VALUES (3, 'Empty')")
+    connection.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (13, 'Solo AH', 'ph-13', 'AH', 1, 'R-SOLO')"
+    )
+    connection.execute(
+        "INSERT INTO person_vertical (person_id, vertical_id)"
+        " VALUES (13, 1), (13, 3)"
+    )
     with pytest.raises(review.AcceptanceBlockedError) as caught:
         _manual(
             connection,
+            actor_person_id=13,
             task_type="CROSS_VERTICAL",
             responsible_vertical_id=3,
-            assignment_mode="OPEN",
-            assignee_person_ids=(),
-            people_needed=2,
+            assignee_person_ids=(13,),
         )
     assert caught.value.code == "NO_APPROVAL_RECIPIENTS"
 

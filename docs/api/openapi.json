@@ -2527,6 +2527,48 @@
         "summary": "Team Members"
       }
     },
+    "/team/{person_id}/tasks": {
+      "get": {
+        "description": "CR3: a subordinate's current tasks, read-only and scope-filtered.",
+        "operationId": "team_person_tasks_team__person_id__tasks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Team Person Tasks Team  Person Id  Tasks Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Team Person Tasks"
+      }
+    },
     "/verticals": {
       "get": {
         "description": "Read-only picker data: vertical ids and names only (all roles).",
@@ -2588,6 +2630,48 @@
           }
         },
         "summary": "Fco Ah Contacts"
+      }
+    },
+    "/verticals/{vertical_id}/ahs": {
+      "get": {
+        "description": "CR1/CR2: active AH id/name selection for one vertical (no contacts).",
+        "operationId": "vertical_ah_list_verticals__vertical_id__ahs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Vertical Ah List Verticals  Vertical Id  Ahs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Vertical Ah List"
       }
     }
   },

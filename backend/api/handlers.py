@@ -74,10 +74,9 @@ from backend.api.serializers import (
     eval_proposal_payload,
     festival_heads_directory_payload,
     festival_overview_payload,
-    festival_task_list_payload,
-    festival_task_payload,
     notification_payload,
     nudge_payload,
+    person_tasks_payload,
     proposal_review_payload,
     push_endpoint_payload,
     reject_result_payload,
@@ -900,6 +899,34 @@ def list_verticals(
     }
 
 
+@router.get("/verticals/{vertical_id}/ahs")
+def vertical_ah_list(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """CR1/CR2: active AH id/name selection for one vertical (no contacts)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VERTICAL_AH_LIST", vertical_id)
+        exists = state.connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vertical_id,)
+        ).fetchone()
+        if exists is None:
+            raise ApiError("NOT_FOUND")
+        rows = state.connection.execute(
+            "SELECT DISTINCT p.id, p.name FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE pv.vertical_id = ? AND p.active = 1"
+            " AND lower(trim(p.role)) = 'ah' ORDER BY p.id",
+            (vertical_id,),
+        ).fetchall()
+    return {
+        "ahs": [
+            {"person_id": int(row["id"]), "name": str(row["name"])} for row in rows
+        ]
+    }
+
+
 @router.get("/festival/overview")
 def festival_overview(
     request: Request,
@@ -1616,6 +1643,30 @@ def team_members(
                         state.connection,
                         actor_person_id=person.person_id,
                         ah_person_id=person_id,
+                    )
+                ),
+            )
+        )
+    return payload
+
+
+@router.get("/team/{person_id}/tasks")
+def team_person_tasks(
+    person_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """CR3: a subordinate's current tasks, read-only and scope-filtered."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TEAM_PERSON_TASKS_READ", person_id)
+        _status, payload = _execute(
+            lambda: (
+                200,
+                person_tasks_payload(
+                    team.person_tasks(
+                        state.connection,
+                        actor_person_id=person.person_id,
+                        person_id=person_id,
                     )
                 ),
             )
