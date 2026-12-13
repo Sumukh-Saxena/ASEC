@@ -26,7 +26,7 @@ Status: S3 complete with known deferred CR1 demo failure; S4a next
 S4a escalation record, eligibility and read APIs. Before code, create `pre-s4a`, then read only PLAN S4a and required AUDIT facts; write test-first contracts and implement migration 0035 plus records and reads. Eligibility remains limited to pending cross-vertical requests and live, not-completed cross-vertical tasks. “Involved Head/AH” is requester, target-vertical recipient, or Head of source/responsible vertical. End with full pytest, Ruff, mypy and OpenAPI check; defer CR1 demo fix until backend slices finish.
 
 ## In-flight
-S3 is closed. Next exact action: create tag `pre-s4a`, read the S4a plan/AUDIT subset, then start escalation tests. Last full check has only CR1 demo failures described above; do not change their behavior until S4b is complete.
+`pre-s4a` tag is created. About to inspect only the S4a data structures from AUDIT and existing approval/task migrations plus service/API test patterns to write focused eligibility/read tests. Expected files: new escalation service/tests and migration tests; no feature code until the contracts are committed.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
