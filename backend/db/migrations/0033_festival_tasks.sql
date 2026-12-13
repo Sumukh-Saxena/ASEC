@@ -83,6 +83,8 @@ CREATE TABLE notification_new (
     approval_request_id INTEGER,
     announcement_id     INTEGER,
     festival_task_id    INTEGER,
+    festival_task_history_id INTEGER
+        REFERENCES festival_task_history (id) ON DELETE RESTRICT,
     delivery_state      TEXT NOT NULL DEFAULT 'PENDING',
     created_at          TEXT NOT NULL,
     CHECK (
@@ -106,12 +108,12 @@ CREATE TABLE notification_new (
 
 INSERT INTO notification_new (
     id, event_type, recipient_person_id, dedupe_key, proposal_id, task_id,
-    approval_request_id, announcement_id, festival_task_id, delivery_state,
-    created_at
+    approval_request_id, announcement_id, festival_task_id,
+    festival_task_history_id, delivery_state, created_at
 )
 SELECT
     id, event_type, recipient_person_id, dedupe_key, proposal_id, task_id,
-    approval_request_id, announcement_id, NULL, delivery_state, created_at
+    approval_request_id, announcement_id, NULL, NULL, delivery_state, created_at
 FROM notification;
 
 DROP TABLE notification;

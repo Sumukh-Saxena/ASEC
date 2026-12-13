@@ -74,6 +74,8 @@ from backend.api.serializers import (
     eval_proposal_payload,
     festival_heads_directory_payload,
     festival_overview_payload,
+    festival_task_list_payload,
+    festival_task_payload,
     notification_payload,
     nudge_payload,
     person_tasks_payload,
@@ -1014,6 +1016,110 @@ def send_coordination_nudge(
         return _run_mutation(
             request, state, person, "COORDINATION_NUDGE", work
         )
+
+
+# ---------------------------------------------------------------------------
+# Festival-level FC assignments (S2c; SPEC §§4.6, 5.8)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/festival-tasks", status_code=201)
+def create_festival_task(
+    body: FestivalTaskCreateBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FC assigns one festival-level task to an active Head or FCO."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_CREATE")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = festival_tasks.create_festival_task(
+                state.connection,
+                actor_person_id=person.person_id,
+                assignee_person_id=body.assignee_person_id,
+                description=body.description,
+                now=state.now,
+            )
+            return 201, {"festival_task": festival_task_payload(view)}
+
+        return _run_mutation(request, state, person, "FESTIVAL_TASK_CREATE", work)
+
+
+@router.get("/festival-tasks/assigned-by-me")
+def list_festival_tasks_assigned_by_me(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC sees only festival tasks they assigned."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_LIST_ASSIGNED_BY")
+        views = festival_tasks.list_assigned_by(
+            state.connection, actor_person_id=person.person_id
+        )
+    return festival_task_list_payload(views)
+
+
+@router.get("/festival-tasks/assigned-to-me")
+def list_festival_tasks_assigned_to_me(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Head/FCO sees only received festival tasks, including cancelled ones."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_LIST_ASSIGNED_TO")
+        views = festival_tasks.list_assigned_to(
+            state.connection, actor_person_id=person.person_id
+        )
+    return festival_task_list_payload(views)
+
+
+@router.post("/festival-tasks/{task_id}/status")
+def update_festival_task_status(
+    task_id: int,
+    body: FestivalTaskStatusBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Head/FCO assignee advances their own festival task status."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_STATUS", task_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = festival_tasks.update_festival_task_status(
+                state.connection,
+                task_id,
+                actor_person_id=person.person_id,
+                status=body.status,
+                now=state.now,
+            )
+            return 200, {"festival_task": festival_task_payload(view)}
+
+        return _run_mutation(request, state, person, "FESTIVAL_TASK_STATUS", work)
+
+
+@router.post("/festival-tasks/{task_id}/cancel")
+def cancel_festival_task(
+    task_id: int,
+    body: FestivalTaskCancelBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """The assigning FC cancels their unfinished festival task."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_CANCEL", task_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = festival_tasks.cancel_festival_task(
+                state.connection,
+                task_id,
+                actor_person_id=person.person_id,
+                reason=body.reason,
+                now=state.now,
+            )
+            return 200, {"festival_task": festival_task_payload(view)}
+
+        return _run_mutation(request, state, person, "FESTIVAL_TASK_CANCEL", work)
 
 
 # ---------------------------------------------------------------------------

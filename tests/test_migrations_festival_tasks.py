@@ -184,6 +184,43 @@ def test_0033_notification_still_requires_exactly_one_subject(
         connection.close()
 
 
+def test_0033_notification_can_point_to_the_event_history_snapshot(
+    tmp_path: Path,
+) -> None:
+    connection = connect(tmp_path / "festival-event-history.db")
+    try:
+        apply_migrations(connection)
+        _seed_people(connection)
+        connection.execute(
+            "INSERT INTO festival_task (id, assigner_person_id,"
+            " assignee_person_id, description, status, created_at, updated_at)"
+            " VALUES (1, 4, 2, 'Set up the stage', 'IN_PROGRESS', ?, ?)",
+            (CREATED_AT, CREATED_AT),
+        )
+        history_id = int(
+            connection.execute(
+                "INSERT INTO festival_task_history (festival_task_id, field_name,"
+                " old_value, new_value, changed_at, actor_person_id, actor_role)"
+                " VALUES (1, 'status', 'NOT_STARTED', 'IN_PROGRESS', ?, 2, 'Head')",
+                (CREATED_AT,),
+            ).lastrowid
+            or 0
+        )
+        connection.execute(
+            "INSERT INTO notification (event_type, recipient_person_id, dedupe_key,"
+            " festival_task_id, festival_task_history_id, delivery_state, created_at)"
+            " VALUES ('FESTIVAL_TASK_STATUS_CHANGED', 4, 'FTSC:1', 1, ?, 'PENDING', ?)",
+            (history_id, CREATED_AT),
+        )
+        row = connection.execute(
+            "SELECT festival_task_id, festival_task_history_id FROM notification"
+        ).fetchone()
+        assert tuple(row) == (1, history_id)
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        connection.close()
+
+
 def test_0033_festival_task_and_history_constraints(tmp_path: Path) -> None:
     connection = connect(tmp_path / "festival-constraints.db")
     try:

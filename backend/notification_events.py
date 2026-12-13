@@ -71,13 +71,14 @@ def stage_notification(
     approval_request_id: int | None = None,
     announcement_id: int | None = None,
     festival_task_id: int | None = None,
+    festival_task_history_id: int | None = None,
 ) -> bool:
     """Stage one notification row, returning whether it was newly inserted."""
     cursor = connection.execute(
         "INSERT INTO notification (event_type, recipient_person_id, dedupe_key,"
         " proposal_id, task_id, approval_request_id, announcement_id,"
-        " festival_task_id, delivery_state, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
+        " festival_task_id, festival_task_history_id, delivery_state, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
         " ON CONFLICT (dedupe_key) DO NOTHING",
         (
             event_type,
@@ -88,6 +89,7 @@ def stage_notification(
             approval_request_id,
             announcement_id,
             festival_task_id,
+            festival_task_history_id,
             created_at,
         ),
     )

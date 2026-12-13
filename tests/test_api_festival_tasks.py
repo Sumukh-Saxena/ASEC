@@ -395,21 +395,31 @@ def test_assignee_advances_own_status_and_notifies_assigning_fc(
 
     notifications = query(
         harness.database,
-        "SELECT event_type, recipient_person_id, festival_task_id"
+        "SELECT event_type, recipient_person_id, festival_task_id,"
+        " festival_task_history_id"
         " FROM notification WHERE recipient_person_id = ? ORDER BY id",
         (FC_ID,),
     )
-    assert [
-        (row["event_type"], row["festival_task_id"]) for row in notifications
-    ] == [
-        ("FESTIVAL_TASK_STATUS_CHANGED", task_id),
-        ("FESTIVAL_TASK_STATUS_CHANGED", task_id),
+    assert len(notifications) == 2
+    assert all(row["event_type"] == "FESTIVAL_TASK_STATUS_CHANGED" for row in notifications)
+    assert all(row["festival_task_id"] == task_id for row in notifications)
+    assert [row["festival_task_history_id"] for row in notifications] == [
+        row["id"] for row in query(
+            harness.database,
+            "SELECT id FROM festival_task_history WHERE festival_task_id = ?"
+            " AND new_value IN ('IN_PROGRESS', 'COMPLETED') ORDER BY id",
+            (task_id,),
+        )
     ]
     visible = harness.call(
         "GET", "/notifications", headers=_headers(harness, FC_ROLL)
     ).json()["notifications"]
-    assert any("IN_PROGRESS" in item["body"] for item in visible)
-    assert any("COMPLETED" in item["body"] for item in visible)
+    status_bodies = [
+        item["body"] for item in visible
+        if item["event_type"] == "FESTIVAL_TASK_STATUS_CHANGED"
+    ]
+    assert any("IN_PROGRESS" in body for body in status_bodies)
+    assert any("COMPLETED" in body for body in status_bodies)
 
 
 def test_fco_assignee_can_advance_own_status(tmp_path: Path) -> None:

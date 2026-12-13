@@ -311,6 +311,7 @@ def create_festival_task(
             ),
             created_at=now,
             festival_task_id=task_id,
+            festival_task_history_id=history_id,
         )
         return _load_view(connection, task_id)
 
@@ -417,6 +418,7 @@ def update_festival_task_status(
             ),
             created_at=now,
             festival_task_id=task_id,
+            festival_task_history_id=history_id,
         )
         return _load_view(connection, task_id)
 
@@ -489,6 +491,7 @@ def cancel_festival_task(
             ),
             created_at=now,
             festival_task_id=task_id,
+            festival_task_history_id=history_id,
         )
         return _load_view(connection, task_id)
 

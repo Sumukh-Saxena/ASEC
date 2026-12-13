@@ -370,7 +370,8 @@ def _notification_row(
     row = connection.execute(
         "SELECT n.id, n.event_type, n.recipient_person_id, n.proposal_id,"
         " n.task_id, n.approval_request_id, n.announcement_id,"
-        " n.festival_task_id, n.delivery_state, n.created_at, r.read_at"
+        " n.festival_task_id, n.festival_task_history_id,"
+        " n.delivery_state, n.created_at, r.read_at"
         " FROM notification AS n"
         " LEFT JOIN notification_read AS r ON r.notification_id = n.id"
         " WHERE n.id = ?",
@@ -703,7 +704,20 @@ def _render_event(
         task = _subject_row(
             connection, "festival_task", int(row["festival_task_id"])
         )
-        status = str(task["status"])
+        history_id = row["festival_task_history_id"]
+        if history_id is None:
+            status = str(task["status"])
+        else:
+            history = connection.execute(
+                "SELECT new_value FROM festival_task_history WHERE id = ?"
+                " AND festival_task_id = ?",
+                (int(history_id), int(task["id"])),
+            ).fetchone()
+            if history is None:
+                raise NotificationRenderError(
+                    f"festival task notification {int(row['id'])} has no matching history"
+                )
+            status = str(history["new_value"])
         if status == "CANCELLED":
             return (
                 "Festival task cancelled",
