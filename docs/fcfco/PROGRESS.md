@@ -25,7 +25,7 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-Migration 0034 is added in `backend/db/migrations/0034_fcfco_announcements.sql`: it rebuilds `announcement` while preserving legacy accepted records, permits direct FCFCO rows, and adds the audience join table. Next run the focused migration test; then implement service, routes/matrix and fan-out/read rendering.
+Migration 0034 is committed as `989187e`; migration test `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_migrations_fcfco_announcements.py` -> 1 passed in 0.69s. Service/routes/matrix/read models and fan-out are implemented but focused run found nested transaction errors in fan-out and an unknown-vertical status mismatch: `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_fcfco_announcements.py tests\test_migrations_fcfco_announcements.py tests\test_api_routes.py tests\test_api_authorization_matrix.py` -> 5 failed, 159 passed in 97.66s. Next fix fan-out to join caller transaction and classify unknown selected vertical as INVALID_REQUEST, then rerun focused tests.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
