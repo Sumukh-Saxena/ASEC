@@ -25,8 +25,8 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-S3 contracts added in `tests/test_api_fcfco_announcements.py` and `tests/test_migrations_fcfco_announcements.py`; updated route-table and FC/FCO default-deny role tests for planned routes/allowlists. Tests cover FC/FCO publish, one/multiple/all audiences, immutable all-vertical snapshot, member feed scoping, own sent history, non-publisher denial, malformed audiences, unique recipients and idempotent retry. Next run these contracts RED and commit the evidence before implementation.
-- Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
+S3 contract tests are committed in `abf5a0f`. An earlier focused test process ended with the prior session; rerun the focused S3 contracts to collect the RED result, then implement migration 0034, handlers, audience fan-out/read side, and finish with full checks.
+- Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
