@@ -25,7 +25,7 @@ Status: S2c WIP present; reconcile route wiring and known failures
 S2c backend FC festival-task creation, assignment, status and cancellation.
 
 ## In-flight
-S2c migration-version step done: shared file-derived expectations cover stale full-sequence assertions including 0033. Focused migration/push run `.venv\Scripts\python.exe -m pytest -p no:cacheprovider (Get-ChildItem tests -File -Filter 'test_*migration*.py' | ForEach-Object FullName) tests\test_push_endpoints.py -q` -> reached 100%, no failures; Ruff command over the affected test files with `$env:RUFF_CACHE_DIR=Join-Path $env:TEMP 'asec-ruff-cache'` -> All checks passed; `git diff --check` -> exit 0. Next step: wire the five festival-task routes in handlers using existing explicit serializers and matrix role operations, then run focused API/service/race/route tests.
+S2c migration-version step done and committed. Next step: wire the five festival-task routes in `backend/api/handlers.py` using existing explicit serializers and registered matrix operations. Then run `tests/test_api_festival_tasks.py`, `tests/test_festival_tasks.py`, `tests/test_api_routes.py`, route coverage and authorization tests. The existing race test covers status COMPLETED vs FC cancellation, with history and notifications.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
