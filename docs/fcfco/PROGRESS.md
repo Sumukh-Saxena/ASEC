@@ -25,7 +25,7 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-About to correct S3 feed tie ordering and import order in `backend/festival_announcements.py`, `backend/api/handlers.py`, and `backend/api/serializers.py`; then rerun announcement, migration, route-table and matrix tests plus Ruff. Transaction-aware fan-out and invalid vertical handling are already fixed in the working tree.
+Feed ordering and imports are corrected; targeted Ruff passed. Focused pytest `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_fcfco_announcements.py tests\test_migrations_fcfco_announcements.py tests\test_api_routes.py tests\test_api_authorization_matrix.py` -> 1 failed, 163 passed in 103.59s. Remaining failure is test code using nonexistent `ApiResponse.text` while checking audience isolation; switch to decoded `body` and rerun the focused contracts.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
