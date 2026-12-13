@@ -25,7 +25,7 @@ Status: S2c WIP present; reconcile route wiring and known failures
 S2c backend FC festival-task creation, assignment, status and cancellation.
 
 ## In-flight
-S2c route/notification focused command `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_festival_tasks.py tests\test_festival_tasks.py tests\test_migrations_festival_tasks.py tests\test_api_routes.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_notification_rendering.py -q` reached 100% without failures (quiet mode suppressed count). Ruff for the touched backend and test files -> All checks passed. Routes, migration history-link, notification staging/rendering and assertions are ready for this checkpoint; next regenerate OpenAPI and run `--check`.
+S2c OpenAPI write failed with `PermissionError` on `docs/api/openapi.json`; subsequent check reports drift for the five new routes. Mypy exited 2 with INTERNAL ERROR (version 2.4.0); next rerun with `--show-traceback` to diagnose. Requesting the authorized OpenAPI generation command with escalation due the existing file ACL, then rerun check. Focused S2c tests and changed-file Ruff are green as recorded above.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
