@@ -134,6 +134,11 @@ def test_involved_people_can_escalate_pending_request_without_mutating_it(
     assert [(row["recipient_person_id"], row["task_id"]) for row in notifications] == [
         (FCO_ID, task_id)
     ]
+    inbox_notifications = harness.call(
+        "GET", "/notifications", headers=_headers(harness, FCO_ROLL)
+    )
+    assert inbox_notifications.status == 200
+    assert "Need clarification on handoff" in inbox_notifications.body.decode("utf-8")
 
 
 @pytest.mark.parametrize(

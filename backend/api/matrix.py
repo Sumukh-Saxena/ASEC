@@ -58,6 +58,7 @@ SUBJECT_NOTIFICATION = "NOTIFICATION"
 SUBJECT_PUSH_ENDPOINT = "PUSH_ENDPOINT"
 SUBJECT_ADMIN = "ADMIN"
 SUBJECT_FESTIVAL_TASK = "FESTIVAL_TASK"
+SUBJECT_TASK_ESCALATION = "TASK_ESCALATION"
 
 
 class RouteAuthorizationError(Exception):
@@ -437,6 +438,9 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "FESTIVAL_ANNOUNCEMENT_PUBLISH",
         "FESTIVAL_ANNOUNCEMENT_FEED",
         "FESTIVAL_ANNOUNCEMENT_SENT",
+        "COORDINATION_ESCALATION_RAISE",
+        "COORDINATION_ESCALATION_LIST",
+        "COORDINATION_ESCALATION_READ",
         "TEAM_READ",
         "TEAM_MEMBERS_READ",
         "TEAM_PERSON_TASKS_READ",
@@ -563,6 +567,24 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "an FC or FCO reads only announcements they sent",
         SUBJECT_NONE,
         FC_FCO_ROLES,
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_RAISE",
+        "an involved Head or AH escalates eligible cross-vertical work to FCO",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"Head", "AH"}),
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_LIST",
+        "an FCO reads the organisation-wide escalation inbox",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_READ",
+        "an FCO reads escalation detail or its raiser reads status",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"Head", "AH", "FCO"}),
     ),
     _role_operation(
         "TEAM_READ",
@@ -781,6 +803,9 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/festival-announcements"): "FESTIVAL_ANNOUNCEMENT_PUBLISH",
     ("GET", "/festival-announcements/feed"): "FESTIVAL_ANNOUNCEMENT_FEED",
     ("GET", "/festival-announcements/sent"): "FESTIVAL_ANNOUNCEMENT_SENT",
+    ("POST", "/coordination/escalations"): "COORDINATION_ESCALATION_RAISE",
+    ("GET", "/coordination/escalations"): "COORDINATION_ESCALATION_LIST",
+    ("GET", "/coordination/escalations/{escalation_id}"): "COORDINATION_ESCALATION_READ",
     ("GET", "/team"): "TEAM_READ",
     ("GET", "/team/{person_id}/members"): "TEAM_MEMBERS_READ",
     ("GET", "/team/{person_id}/tasks"): "TEAM_PERSON_TASKS_READ",

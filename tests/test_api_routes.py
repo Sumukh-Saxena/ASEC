@@ -93,6 +93,8 @@ def test_route_table_is_exactly_the_classified_routes(
         "/verticals/{vertical_id}/ah-contacts": ("get",),
         "/coordination/tracking": ("get",),
         "/coordination/nudges": ("post",),
+        "/coordination/escalations": ("get", "post"),
+        "/coordination/escalations/{escalation_id}": ("get",),
         "/festival-tasks": ("post",),
         "/festival-tasks/assigned-by-me": ("get",),
         "/festival-tasks/assigned-to-me": ("get",),

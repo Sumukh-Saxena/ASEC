@@ -87,6 +87,9 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "FESTIVAL_TASK_CANCEL": {"FC"},
         "FESTIVAL_ANNOUNCEMENT_PUBLISH": {"FC", "FCO"},
         "FESTIVAL_ANNOUNCEMENT_SENT": {"FC", "FCO"},
+        "COORDINATION_ESCALATION_RAISE": {"Head", "AH"},
+        "COORDINATION_ESCALATION_LIST": {"FCO"},
+        "COORDINATION_ESCALATION_READ": {"Head", "AH", "FCO"},
     }
     # S2a: FCO is an added decider on the existing cross-vertical approval
     # surface. The twelve FR-AUT-04 rows keep their four columns; this explicit

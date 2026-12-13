@@ -1,0 +1,422 @@
+"""Formal escalation records for eligible cross-vertical work (S4a)."""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+
+from backend.authorization import record_denial
+from backend.db.connection import transaction
+from backend.notification_events import (
+    EVENT_FCO_ESCALATION_RECEIVED,
+    fco_escalation_received_key,
+    stage_notification,
+)
+
+ITEM_TYPES = frozenset({"APPROVAL_REQUEST", "TASK"})
+INITIAL_STATUS = "ESCALATED_TO_FCO"
+ACTIVE_APPROVAL_STATES = frozenset({"NOT_REQUIRED", "APPROVED"})
+
+
+class FestivalEscalationError(Exception):
+    """Base class for escalation domain failures."""
+
+
+class FestivalEscalationNotFoundError(FestivalEscalationError):
+    """The request, task or escalation does not exist."""
+
+
+class FestivalEscalationAuthorizationError(FestivalEscalationError):
+    """The actor is inactive, has the wrong role or is outside the read scope."""
+
+
+class FestivalEscalationIneligibleError(FestivalEscalationError):
+    """The task/request state or actor is outside the S4a eligibility rule."""
+
+
+class FestivalEscalationConflictError(FestivalEscalationError):
+    """The task already has an escalation record."""
+
+
+class InvalidFestivalEscalationError(FestivalEscalationError):
+    """The escalation item type or reason is invalid."""
+
+
+@dataclass(frozen=True)
+class Actor:
+    person_id: int
+    role: str
+    name: str
+    vertical_id: int | None
+
+
+def _actor(connection: sqlite3.Connection, person_id: int) -> Actor:
+    row = connection.execute(
+        "SELECT p.id, p.name, p.role, p.active,"
+        " (SELECT pv.vertical_id FROM person_vertical AS pv"
+        "   WHERE pv.person_id = p.id ORDER BY pv.vertical_id LIMIT 1) AS vertical_id"
+        " FROM person AS p WHERE p.id = ?",
+        (person_id,),
+    ).fetchone()
+    if row is None or int(row["active"]) != 1:
+        raise FestivalEscalationAuthorizationError("INACTIVE")
+    return Actor(
+        person_id=int(row["id"]),
+        role=str(row["role"]),
+        name=str(row["name"]),
+        vertical_id=None if row["vertical_id"] is None else int(row["vertical_id"]),
+    )
+
+
+def _is_involved(
+    connection: sqlite3.Connection,
+    *,
+    actor: Actor,
+    task_id: int,
+    requester_id: int,
+    request_id: int | None,
+    responsible_vertical_id: int,
+    source_vertical_id: int,
+) -> bool:
+    if actor.person_id == requester_id:
+        return True
+    if request_id is not None:
+        recipient = connection.execute(
+            "SELECT 1 FROM approval_recipient"
+            " WHERE request_id = ? AND person_id = ?",
+            (request_id, actor.person_id),
+        ).fetchone()
+        if recipient is not None:
+            return True
+    assigned = connection.execute(
+        "SELECT 1 FROM task_assignee AS a"
+        " JOIN person_vertical AS pv ON pv.person_id = a.person_id"
+        " WHERE a.task_id = ? AND a.person_id = ?"
+        " AND pv.vertical_id = ? AND a.cancelled = 0",
+        (task_id, actor.person_id, responsible_vertical_id),
+    ).fetchone()
+    if assigned is not None:
+        return True
+    if actor.role.strip().casefold() != "head":
+        return False
+    return connection.execute(
+        "SELECT 1 FROM person_vertical WHERE person_id = ?"
+        " AND vertical_id IN (?, ?) LIMIT 1",
+        (actor.person_id, source_vertical_id, responsible_vertical_id),
+    ).fetchone() is not None
+
+
+def _request_task(
+    connection: sqlite3.Connection, request_id: int
+) -> tuple[sqlite3.Row, int]:
+    row = connection.execute(
+        "SELECT r.id AS request_id, r.task_id, r.requested_by,"
+        " t.task_type, t.approval_state, t.cancellation,"
+        " t.source_vertical_id, t.responsible_vertical_id"
+        " FROM approval_request AS r JOIN task AS t ON t.id = r.task_id"
+        " WHERE r.id = ?",
+        (request_id,),
+    ).fetchone()
+    if row is None:
+        raise FestivalEscalationNotFoundError("approval request not found")
+    decided = connection.execute(
+        "SELECT 1 FROM approval_decision WHERE request_id = ?", (request_id,)
+    ).fetchone()
+    if (
+        str(row["task_type"]) != "CROSS_VERTICAL"
+        or str(row["approval_state"]) != "PENDING"
+        or str(row["cancellation"]) != "ACTIVE"
+        or decided is not None
+    ):
+        raise FestivalEscalationIneligibleError("request is not pending cross-vertical work")
+    return row, int(row["requested_by"])
+
+
+def _live_task(connection: sqlite3.Connection, task_id: int) -> sqlite3.Row:
+    row = connection.execute(
+        "SELECT id, creator_id, task_type, approval_state, cancellation,"
+        " source_vertical_id, responsible_vertical_id"
+        " FROM task WHERE id = ?",
+        (task_id,),
+    ).fetchone()
+    if row is None:
+        raise FestivalEscalationNotFoundError("task not found")
+    if (
+        str(row["task_type"]) != "CROSS_VERTICAL"
+        or str(row["cancellation"]) != "ACTIVE"
+        or str(row["approval_state"]) not in ACTIVE_APPROVAL_STATES
+    ):
+        raise FestivalEscalationIneligibleError("task is not live cross-vertical work")
+    work = connection.execute(
+        "SELECT SUM(CASE WHEN agreement = 'ACCEPTED' AND cancelled = 0"
+        " THEN 1 ELSE 0 END) AS accepted_count,"
+        " SUM(CASE WHEN agreement = 'ACCEPTED' AND cancelled = 0"
+        " AND work_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_count"
+        " FROM task_assignee WHERE task_id = ?",
+        (task_id,),
+    ).fetchone()
+    accepted = int(work["accepted_count"] or 0)
+    completed = int(work["completed_count"] or 0)
+    if accepted > 0 and completed >= accepted:
+        raise FestivalEscalationIneligibleError("task is completed")
+    return row
+
+
+def _append_action(
+    connection: sqlite3.Connection,
+    *,
+    escalation_id: int,
+    action_type: str,
+    old_status: str | None,
+    new_status: str | None,
+    details: str | None,
+    actor: Actor,
+    acted_at: str,
+) -> None:
+    connection.execute(
+        "INSERT INTO task_escalation_action"
+        " (escalation_id, action_type, old_status, new_status, details,"
+        " actor_person_id, actor_role, actor_vertical_id, acted_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            escalation_id, action_type, old_status, new_status, details,
+            actor.person_id, actor.role, actor.vertical_id, acted_at,
+        ),
+    )
+
+
+def raise_escalation(
+    connection: sqlite3.Connection,
+    *,
+    actor_person_id: int,
+    item_type: str,
+    item_id: int,
+    reason: str | None,
+    now: str,
+) -> tuple[dict[str, object], int]:
+    """Create an escalation without changing the original task/request state."""
+    actor = _actor(connection, actor_person_id)
+    if actor.role.strip().casefold() not in {"head", "ah"}:
+        raise FestivalEscalationAuthorizationError("NOT_HEAD_OR_AH")
+    if item_type not in ITEM_TYPES:
+        raise InvalidFestivalEscalationError("unknown escalation item type")
+    cleaned_reason = None if reason is None else reason.strip()
+    if reason is not None and (not cleaned_reason or len(cleaned_reason) > 1000):
+        raise InvalidFestivalEscalationError("reason must be nonblank and at most 1000 characters")
+
+    with transaction(connection):
+        if item_type == "APPROVAL_REQUEST":
+            item, requester_id = _request_task(connection, item_id)
+            task_id = int(item["task_id"])
+            request_id: int | None = item_id
+        else:
+            item = _live_task(connection, item_id)
+            task_id = item_id
+            requester_id = int(item["creator_id"])
+            request_id = None
+        if not _is_involved(
+            connection,
+            actor=actor,
+            task_id=task_id,
+            requester_id=requester_id,
+            request_id=request_id,
+            responsible_vertical_id=int(item["responsible_vertical_id"]),
+            source_vertical_id=int(item["source_vertical_id"]),
+        ):
+            raise FestivalEscalationAuthorizationError("NOT_INVOLVED")
+        existing = connection.execute(
+            "SELECT id FROM task_escalation WHERE task_id = ?", (task_id,)
+        ).fetchone()
+        if existing is not None:
+            raise FestivalEscalationConflictError("task already has an escalation")
+        cursor = connection.execute(
+            "INSERT INTO task_escalation"
+            " (task_id, approval_request_id, reason, raised_by_person_id,"
+            " status, raised_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (task_id, request_id, cleaned_reason, actor.person_id, INITIAL_STATUS, now, now),
+        )
+        escalation_id = cursor.lastrowid
+        if escalation_id is None:
+            raise FestivalEscalationError("escalation insert returned no id")
+        escalation_id = int(escalation_id)
+        _append_action(
+            connection,
+            escalation_id=escalation_id,
+            action_type="RAISED",
+            old_status=None,
+            new_status=INITIAL_STATUS,
+            details=cleaned_reason,
+            actor=actor,
+            acted_at=now,
+        )
+        fcos = connection.execute(
+            "SELECT id FROM person WHERE active = 1"
+            " AND lower(trim(role)) = 'fco' ORDER BY id"
+        ).fetchall()
+        notified = 0
+        for fco in fcos:
+            recipient_id = int(fco["id"])
+            if stage_notification(
+                connection,
+                event_type=EVENT_FCO_ESCALATION_RECEIVED,
+                recipient_person_id=recipient_id,
+                dedupe_key=fco_escalation_received_key(escalation_id, recipient_id),
+                created_at=now,
+                task_id=task_id,
+            ):
+                notified += 1
+        return {
+            "id": escalation_id,
+            "task_id": task_id,
+            "approval_request_id": request_id,
+            "reason": cleaned_reason,
+            "raised_by_person_id": actor.person_id,
+            "status": INITIAL_STATUS,
+            "raised_at": now,
+            "updated_at": now,
+        }, notified
+
+
+def _detail(connection: sqlite3.Connection, escalation_id: int) -> dict[str, object]:
+    row = connection.execute(
+        "SELECT e.id, e.task_id, e.approval_request_id, e.reason,"
+        " e.raised_by_person_id, e.status, e.raised_at, e.updated_at,"
+        " e.handler_person_id, raiser.name AS raiser_name, raiser.role AS raiser_role,"
+        " t.description, t.task_type, t.approval_state, t.cancellation, t.created_at,"
+        " t.source_vertical_id, source.name AS source_vertical_name,"
+        " t.responsible_vertical_id, responsible.name AS responsible_vertical_name,"
+        " r.request_message"
+        " FROM task_escalation AS e"
+        " JOIN task AS t ON t.id = e.task_id"
+        " JOIN person AS raiser ON raiser.id = e.raised_by_person_id"
+        " JOIN vertical AS source ON source.id = t.source_vertical_id"
+        " JOIN vertical AS responsible ON responsible.id = t.responsible_vertical_id"
+        " LEFT JOIN approval_request AS r ON r.id = e.approval_request_id"
+        " WHERE e.id = ?",
+        (escalation_id,),
+    ).fetchone()
+    if row is None:
+        raise FestivalEscalationNotFoundError("escalation not found")
+    actions = connection.execute(
+        "SELECT a.id, a.action_type, a.old_status, a.new_status, a.details,"
+        " a.actor_person_id, p.name AS actor_name, a.actor_role, a.acted_at"
+        " FROM task_escalation_action AS a"
+        " JOIN person AS p ON p.id = a.actor_person_id"
+        " WHERE a.escalation_id = ? ORDER BY a.acted_at, a.id",
+        (escalation_id,),
+    ).fetchall()
+    task_history = connection.execute(
+        "SELECT id, field_name, old_value, new_value, changed_at, actor_role"
+        " FROM task_history WHERE task_id = ?"
+        " AND field_name IN ('approval_state', 'work_status', 'cancellation')"
+        " ORDER BY changed_at, id",
+        (int(row["task_id"]),),
+    ).fetchall()
+    return {
+        "id": int(row["id"]),
+        "task_id": int(row["task_id"]),
+        "approval_request_id": (
+            None if row["approval_request_id"] is None else int(row["approval_request_id"])
+        ),
+        "reason": row["reason"],
+        "status": str(row["status"]),
+        "raised_at": str(row["raised_at"]),
+        "updated_at": str(row["updated_at"]),
+        "raised_by": {
+            "person_id": int(row["raised_by_person_id"]),
+            "name": str(row["raiser_name"]),
+            "role": str(row["raiser_role"]),
+        },
+        "handler_person_id": (
+            None if row["handler_person_id"] is None else int(row["handler_person_id"])
+        ),
+        "task": {
+            "id": int(row["task_id"]),
+            "description": str(row["description"]),
+            "task_type": str(row["task_type"]),
+            "approval_state": str(row["approval_state"]),
+            "cancellation": str(row["cancellation"]),
+            "created_at": str(row["created_at"]),
+            "source_vertical_id": int(row["source_vertical_id"]),
+            "source_vertical_name": str(row["source_vertical_name"]),
+            "responsible_vertical_id": int(row["responsible_vertical_id"]),
+            "responsible_vertical_name": str(row["responsible_vertical_name"]),
+            "request_message": row["request_message"],
+        },
+        "history": [
+            {
+                "id": int(item["id"]),
+                "action_type": str(item["action_type"]),
+                "old_status": item["old_status"],
+                "new_status": item["new_status"],
+                "details": item["details"],
+                "actor_person_id": int(item["actor_person_id"]),
+                "actor_name": str(item["actor_name"]),
+                "actor_role": str(item["actor_role"]),
+                "acted_at": str(item["acted_at"]),
+            }
+            for item in actions
+        ],
+        "task_history": [
+            {
+                "id": int(item["id"]),
+                "field_name": str(item["field_name"]),
+                "old_value": item["old_value"],
+                "new_value": item["new_value"],
+                "changed_at": str(item["changed_at"]),
+                "actor_role": str(item["actor_role"]),
+            }
+            for item in task_history
+        ],
+    }
+
+
+def fco_inbox(
+    connection: sqlite3.Connection, *, actor_person_id: int
+) -> tuple[dict[str, object], ...]:
+    actor = _actor(connection, actor_person_id)
+    if actor.role.strip().casefold() != "fco":
+        raise FestivalEscalationAuthorizationError("NOT_FCO")
+    rows = connection.execute(
+        "SELECT id FROM task_escalation ORDER BY raised_at, id"
+    ).fetchall()
+    return tuple(_detail(connection, int(row["id"])) for row in rows)
+
+
+def read_escalation(
+    connection: sqlite3.Connection,
+    escalation_id: int,
+    *,
+    actor_person_id: int,
+) -> dict[str, object]:
+    actor = _actor(connection, actor_person_id)
+    row = connection.execute(
+        "SELECT id, raised_by_person_id, status, reason, raised_at, updated_at"
+        " FROM task_escalation WHERE id = ?",
+        (escalation_id,),
+    ).fetchone()
+    if row is None:
+        raise FestivalEscalationNotFoundError("escalation not found")
+    if actor.role.strip().casefold() == "fco":
+        return _detail(connection, escalation_id)
+    if (
+        actor.role.strip().casefold() not in {"head", "ah"}
+        or int(row["raised_by_person_id"]) != actor.person_id
+    ):
+        record_denial(
+            connection,
+            actor_person_id=actor.person_id,
+            operation="COORDINATION_ESCALATION_READ",
+            subject_type="TASK_ESCALATION",
+            subject_id=escalation_id,
+            reason="NOT_OWNER",
+        )
+        raise FestivalEscalationAuthorizationError("NOT_OWNER")
+    return {
+        "id": int(row["id"]),
+        "reason": row["reason"],
+        "status": str(row["status"]),
+        "raised_at": str(row["raised_at"]),
+        "updated_at": str(row["updated_at"]),
+    }

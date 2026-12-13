@@ -864,6 +864,8 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "FESTIVAL_TASK_STATUS",
             "FESTIVAL_ANNOUNCEMENT_PUBLISH",
             "FESTIVAL_ANNOUNCEMENT_SENT",
+            "COORDINATION_ESCALATION_LIST",
+            "COORDINATION_ESCALATION_READ",
         }
         fc_allowlist = {
             "FESTIVAL_OVERVIEW",

@@ -39,6 +39,7 @@ from backend import (
     coordination,
     dashboards,
     festival_announcements,
+    festival_escalations,
     festival_tasks,
     notification_delivery,
     privacy,
@@ -298,6 +299,16 @@ class NudgeBody(BaseModel):
     item_id: int = Field(ge=1)
 
 
+class FestivalEscalationRaiseBody(BaseModel):
+    """One eligible cross-vertical task/request and an optional reason."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_type: Literal["APPROVAL_REQUEST", "TASK"]
+    item_id: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
 class FestivalTaskCreateBody(BaseModel):
     """``POST /festival-tasks`` (S2c): one FC festival-level assignment."""
 
@@ -359,6 +370,7 @@ _DOMAIN_ERRORS = (
     coordination.CoordinationError,
     festival_tasks.FestivalTaskError,
     festival_announcements.FestivalAnnouncementError,
+    festival_escalations.FestivalEscalationError,
     notification_delivery.NotificationError,
     team.TeamError,
 )
@@ -504,6 +516,7 @@ def _api_error(error: Exception) -> ApiError:
             coordination.CoordinationNotFoundError,
             festival_tasks.FestivalTaskNotFoundError,
             festival_announcements.FestivalAnnouncementNotFoundError,
+            festival_escalations.FestivalEscalationNotFoundError,
             notification_delivery.NotificationNotFoundError,
         ),
     ):
@@ -517,6 +530,7 @@ def _api_error(error: Exception) -> ApiError:
             coordination.CoordinationAuthorizationError,
             festival_tasks.FestivalTaskAuthorizationError,
             festival_announcements.FestivalAnnouncementAuthorizationError,
+            festival_escalations.FestivalEscalationAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
         ),
@@ -534,6 +548,8 @@ def _api_error(error: Exception) -> ApiError:
             coordination.CoordinationIneligibleError,
             coordination.CoordinationCooldownError,
             festival_tasks.FestivalTaskStateError,
+            festival_escalations.FestivalEscalationIneligibleError,
+            festival_escalations.FestivalEscalationConflictError,
         ),
     ):
         return ApiError("CONFLICT")
@@ -545,6 +561,7 @@ def _api_error(error: Exception) -> ApiError:
             approvals.InvalidDecisionError,
             festival_tasks.InvalidFestivalTaskError,
             festival_announcements.InvalidFestivalAnnouncementError,
+            festival_escalations.InvalidFestivalEscalationError,
         ),
     ):
         return ApiError("INVALID_REQUEST")
@@ -1032,6 +1049,68 @@ def send_coordination_nudge(
         return _run_mutation(
             request, state, person, "COORDINATION_NUDGE", work
         )
+
+
+@router.post("/coordination/escalations", status_code=201)
+def raise_coordination_escalation(
+    body: FestivalEscalationRaiseBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """An involved Head/AH escalates eligible cross-vertical work to FCO."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_ESCALATION_RAISE")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            escalation, notified = festival_escalations.raise_escalation(
+                state.connection,
+                actor_person_id=person.person_id,
+                item_type=body.item_type,
+                item_id=body.item_id,
+                reason=body.reason,
+                now=state.now,
+            )
+            return 201, {"escalation": escalation, "notified": notified}
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_ESCALATION_RAISE", work
+        )
+
+
+@router.get("/coordination/escalations")
+def list_coordination_escalations(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """The FCO inbox with task details, reason and relevant history."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_ESCALATION_LIST")
+        items = festival_escalations.fco_inbox(
+            state.connection, actor_person_id=person.person_id
+        )
+    return {"escalations": list(items)}
+
+
+@router.get("/coordination/escalations/{escalation_id}")
+def get_coordination_escalation(
+    escalation_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FCO sees full detail; the raiser sees status only."""
+    with _request_state(request) as state:
+        _authorize(
+            state.connection,
+            person,
+            "COORDINATION_ESCALATION_READ",
+            escalation_id,
+        )
+        escalation = festival_escalations.read_escalation(
+            state.connection,
+            escalation_id,
+            actor_person_id=person.person_id,
+        )
+    return {"escalation": escalation}
 
 
 # ---------------------------------------------------------------------------

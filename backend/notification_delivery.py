@@ -39,6 +39,7 @@ from backend.notification_events import (
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_CROSS_VERTICAL_REQUEST,
     EVENT_FCO_COORDINATION_NUDGE,
+    EVENT_FCO_ESCALATION_RECEIVED,
     EVENT_FESTIVAL_TASK_ASSIGNED,
     EVENT_FESTIVAL_TASK_STATUS_CHANGED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
@@ -696,6 +697,27 @@ def _render_event(
             )
         raise NotificationRenderError(
             "coordination nudge has no approval request or task subject"
+        )
+
+    if event_type == EVENT_FCO_ESCALATION_RECEIVED:
+        task_id = row["task_id"]
+        if task_id is None:
+            raise NotificationRenderError("escalation notification has no task subject")
+        escalation = connection.execute(
+            "SELECT id, reason FROM task_escalation WHERE task_id = ?",
+            (int(task_id),),
+        ).fetchone()
+        if escalation is None:
+            raise NotificationRenderError("escalation notification has no record")
+        task = _task_row(connection, int(task_id))
+        reason = escalation["reason"]
+        body = f"A cross-vertical task was escalated: {_task_description(task)}"
+        if reason is not None:
+            body = f"{body} Reason: {reason}"
+        return (
+            "Cross-vertical task escalated",
+            body,
+            f"/coordination/escalations/{int(escalation['id'])}",
         )
 
     if event_type == EVENT_FESTIVAL_TASK_ASSIGNED:

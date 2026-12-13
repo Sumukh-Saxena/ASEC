@@ -34,6 +34,9 @@ EVENT_ANNOUNCEMENT = "ANNOUNCEMENT"
 # recipient; never a scheduled reminder.
 EVENT_FCO_COORDINATION_NUDGE = "FCO_COORDINATION_NUDGE"
 
+# S4a formal escalation receipt to active FCOs.
+EVENT_FCO_ESCALATION_RECEIVED = "FCO_ESCALATION_RECEIVED"
+
 # S2c festival-level task assignment (SPEC §4.6). Assignment and every
 # meaningful status change/cancellation reuse these two labels.
 EVENT_FESTIVAL_TASK_ASSIGNED = "FESTIVAL_TASK_ASSIGNED"
@@ -134,6 +137,11 @@ def fco_coordination_nudge_key(
         f"{EVENT_FCO_COORDINATION_NUDGE}:{item_type}:{item_id}:"
         f"{person_id}:{history_id}"
     )
+
+
+def fco_escalation_received_key(escalation_id: int, person_id: int) -> str:
+    """Dedupe key for one received-escalation notification per FCO."""
+    return f"{EVENT_FCO_ESCALATION_RECEIVED}:{escalation_id}:{person_id}"
 
 
 def festival_task_event_key(
