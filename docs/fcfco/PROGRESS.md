@@ -25,7 +25,7 @@ Status: S2c WIP present; reconcile route wiring and known failures
 S2c backend FC festival-task creation, assignment, status and cancellation.
 
 ## In-flight
-S2c step 1: replace hard-coded latest migration endpoints in stale migration tests with a shared value parsed from `backend/db/migrations/*.sql`. Files: add `tests/migration_expectations.py`; update `tests/test_db_migrations.py`, migration test modules, and `tests/test_push_endpoints.py`. Then run only affected migration tests and commit.
+S2c migration expectation tests revealed two more hard-coded cases: `test_migrations_task_schema.py` expects 16..32, and `test_migrations_fcfco_ah_contact_lookups.py` expects only [32] although 0033 now follows. The targeted run had 1 failure and 11 setup errors from these two expectations; remaining migration tests passed. Pytest cache also warns it cannot write `.pytest_cache`. Next convert these two expectations to the shared version helper, rerun affected tests, and retry Ruff using an allowed temp cache directory.
 - Known pending at `89e0aab`/`f8c05a2`: festival-task API tests and `tests/test_api_routes.py` fail while S2c routes are not wired; migration tests still contain hard-coded latest version 32 although migration 0033 exists; `tests/test_demo_pipeline.py` errors with `ASSIGNEE_NOT_ELIGIBLE` after CR1 disallowed volunteer assignees on cross-vertical tasks.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
