@@ -25,7 +25,7 @@ Status: S2c WIP present; reconcile route wiring and known failures
 S2c backend FC festival-task creation, assignment, status and cancellation.
 
 ## In-flight
-S2c OpenAPI regenerated and checked up to date. Mypy with system-temp cache -> Success, no issues in 57 source files. Starting required full S2c pytest now: `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` (verbose summary/count; the known CR1 demo failure may appear and is deferred until after S4b per instruction). After it completes, run full Ruff, mypy using system-temp cache and OpenAPI check; record exact outcomes.
+S2c full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2532 passed, 1 failed, 8 errors in 799.44s. All nine failures are `tests/test_demo_pipeline.py`; root cause is the demo's old cross-vertical volunteer assignments now rejected by CR1 (`ASSIGNEE_NOT_ELIGIBLE`). Per instruction, defer demo fix until after S4b. Festival-task focused suite is green. OpenAPI check is current; mypy succeeded with temp cache. Next run full Ruff, temp-cache mypy and OpenAPI check; then close S2c with the known deferred demo failure explicitly recorded and proceed S3.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
