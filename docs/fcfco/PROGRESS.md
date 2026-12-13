@@ -25,7 +25,7 @@ Status: S2c WIP present; reconcile route wiring and known failures
 S2c backend FC festival-task creation, assignment, status and cancellation.
 
 ## In-flight
-S2c migration-version step done and committed. Next step: wire the five festival-task routes in `backend/api/handlers.py` using existing explicit serializers and registered matrix operations. Then run `tests/test_api_festival_tasks.py`, `tests/test_festival_tasks.py`, `tests/test_api_routes.py`, route coverage and authorization tests. The existing race test covers status COMPLETED vs FC cancellation, with history and notifications.
+S2c focused run found 1 failure among 176 tests: status notification rendering reads the task's latest status, so both earlier and later status notices show the final state; test expected each event's own status. Fix notification event context using a nullable `festival_task_history_id` FK in 0033's notification rebuild, pass it during festival-task staging, and render from that history row. Update migration/notification tests, rerun focused S2c suites, then close with full checks.
 - Pending at orientation was recorded once: S2c API/routes not wired; hard-coded latest migration values (now resolved); CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` (defer until backend complete, as requested).
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
