@@ -10,6 +10,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import MIGRATIONS_DIR, apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 
 def _directory_through(tmp_path: Path, version: int) -> Path:
@@ -42,7 +43,7 @@ def test_0031_rebuilds_roles_and_keeps_insert_guard(
             "INSERT INTO person_vertical (person_id, vertical_id) VALUES (2, 1)"
         )
 
-        assert apply_migrations(connection) == [31, 32]
+        assert apply_migrations(connection) == list(range(31, LATEST_MIGRATION_VERSION + 1))
 
         preserved = connection.execute(
             "SELECT id, role, reports_to FROM person ORDER BY id"

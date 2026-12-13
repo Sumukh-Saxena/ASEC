@@ -10,6 +10,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import MIGRATIONS_DIR, apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 
 def _directory_through(tmp_path: Path, version: int) -> Path:
@@ -31,7 +32,7 @@ def test_0032_creates_phone_free_ah_lookup_access_log(tmp_path: Path) -> None:
             " VALUES (1, 'Coordinator', 'synthetic-phone', 'FCO', 1, 'R-FCO')"
         )
 
-        assert apply_migrations(connection) == [32]
+        assert apply_migrations(connection) == list(range(32, LATEST_MIGRATION_VERSION + 1))
         columns = {
             str(row["name"])
             for row in connection.execute(

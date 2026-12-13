@@ -16,6 +16,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 _NEW_TABLES = ("otp_challenge", "auth_session", "auth_attempt")
 _PERSON_ROLL = "R-VOL"
@@ -61,10 +62,10 @@ def _add_person(connection: sqlite3.Connection) -> int:
 
 
 def test_0024_applies_once_and_reapplies_as_a_no_op(conn: sqlite3.Connection) -> None:
-    assert _versions(conn) == list(range(1, 33))
+    assert _versions(conn) == list(range(1, LATEST_MIGRATION_VERSION + 1))
     assert set(_NEW_TABLES) <= _table_names(conn)
     assert apply_migrations(conn) == []
-    assert _versions(conn) == list(range(1, 33))
+    assert _versions(conn) == list(range(1, LATEST_MIGRATION_VERSION + 1))
 
 
 def test_0024_has_no_plaintext_code_or_token_column(conn: sqlite3.Connection) -> None:
