@@ -26,7 +26,7 @@ Status: S3 complete with known deferred CR1 demo failure; S4a next
 S4a escalation record, eligibility and read APIs. Before code, create `pre-s4a`, then read only PLAN S4a and required AUDIT facts; write test-first contracts and implement migration 0035 plus records and reads. Eligibility remains limited to pending cross-vertical requests and live, not-completed cross-vertical tasks. “Involved Head/AH” is requester, target-vertical recipient, or Head of source/responsible vertical. End with full pytest, Ruff, mypy and OpenAPI check; defer CR1 demo fix until backend slices finish.
 
 ## In-flight
-`pre-s4a` tag is created. About to inspect only the S4a data structures from AUDIT and existing approval/task migrations plus service/API test patterns to write focused eligibility/read tests. Expected files: new escalation service/tests and migration tests; no feature code until the contracts are committed.
+Corrected RED run `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_fcfco_escalations.py tests\test_migrations_fcfco_escalations.py` -> 18 failed in 8.13s: all 17 API cases receive 404 because routes are absent; migration case confirms 0035 is absent. Fixture setup now correctly inserts FC/FCO without verticals. Commit these tests as RED evidence before implementing.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.

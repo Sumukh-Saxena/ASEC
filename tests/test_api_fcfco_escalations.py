@@ -1,0 +1,244 @@
+"""S4a escalation eligibility, FCO reads and raiser status visibility."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+from backend.db.connection import connect  # noqa: E402
+from tests.api_fixtures import (  # noqa: E402
+    ADMIN_ROLL,
+    AH_ROLL,
+    HEAD_ROLL,
+    VOLUNTEER_ROLL,
+    ApiHarness,
+    add_person,
+    build_harness,
+    count,
+    make_approval,
+    make_task,
+    query,
+    seed_world,
+)
+
+FC_ID = 20
+FCO_ID = 21
+TARGET_HEAD_ID = 8
+TARGET_AH_ID = 9
+OTHER_AH_ID = 10
+FC_ROLL = "R-FC"
+FCO_ROLL = "R-FCO"
+TARGET_HEAD_ROLL = "R-TARGET-HEAD"
+TARGET_AH_ROLL = "R-TARGET-AH"
+OTHER_AH_ROLL = "R-OTHER-AH"
+NOW = "2026-11-13T09:00:00+00:00"
+
+
+def _harness(tmp_path: Path) -> ApiHarness:
+    harness = build_harness(tmp_path)
+    seed_world(harness.database)
+    connection = connect(harness.database)
+    try:
+        for person_id, name, role, roll_number in (
+            (FC_ID, "Festival Chief", "FC", FC_ROLL),
+            (FCO_ID, "Festival Coordinator", "FCO", FCO_ROLL),
+        ):
+            connection.execute(
+                "INSERT INTO person (id, name, discord_user_id, phone, role,"
+                " reports_to, active, roll_number)"
+                " VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+                (
+                    person_id, name, f"user-{person_id}",
+                    f"synthetic-phone-{person_id}", role, roll_number,
+                ),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+    add_person(
+        harness.database, person_id=TARGET_HEAD_ID, name="Target Head", role="Head",
+        roll_number=TARGET_HEAD_ROLL, discord_id="200000000000000008", vertical_id=2,
+    )
+    add_person(
+        harness.database, person_id=TARGET_AH_ID, name="Target AH", role="AH",
+        roll_number=TARGET_AH_ROLL, discord_id="200000000000000009", vertical_id=2,
+    )
+    add_person(
+        harness.database, person_id=OTHER_AH_ID, name="Unrelated AH", role="AH",
+        roll_number=OTHER_AH_ROLL, discord_id="200000000000000010", vertical_id=1,
+    )
+    return harness
+
+
+def _headers(harness: ApiHarness, roll: str) -> dict[str, str]:
+    return {"authorization": f"Bearer {harness.sign_in(roll)}"}
+
+
+def _pending_request(harness: ApiHarness) -> tuple[int, int]:
+    task_id = make_task(
+        harness.database, creator_id=3, source_vertical_id=1,
+        responsible_vertical_id=2, approval_state="PENDING",
+    )
+    request_id = make_approval(
+        harness.database, task_id, requested_by=3,
+        recipients=(TARGET_HEAD_ID, TARGET_AH_ID),
+    )
+    return task_id, request_id
+
+
+def _live_task(harness: ApiHarness, **overrides: object) -> int:
+    return make_task(
+        harness.database, creator_id=2, source_vertical_id=1,
+        responsible_vertical_id=2, **overrides,
+    )
+
+
+def _raise(
+    harness: ApiHarness, roll: str, *, item_type: str, item_id: int,
+    reason: str | None = "Need clarification on handoff",
+):
+    return harness.call(
+        "POST", "/coordination/escalations", headers=_headers(harness, roll),
+        json_body={"item_type": item_type, "item_id": item_id, "reason": reason},
+    )
+
+
+def test_involved_people_can_escalate_pending_request_without_mutating_it(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    task_id, request_id = _pending_request(harness)
+    response = _raise(
+        harness, TARGET_AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id
+    )
+    assert response.status == 201, response.body
+    escalation = response.json()["escalation"]
+    assert escalation["task_id"] == task_id
+    assert escalation["approval_request_id"] == request_id
+    assert escalation["status"] == "ESCALATED_TO_FCO"
+    assert escalation["reason"] == "Need clarification on handoff"
+    assert count(harness.database, "task_escalation_action") == 1
+    assert query(
+        harness.database,
+        "SELECT approval_state FROM task WHERE id = ?", (task_id,),
+    )[0]["approval_state"] == "PENDING"
+    assert count(harness.database, "approval_decision") == 0
+    notifications = query(
+        harness.database,
+        "SELECT recipient_person_id, task_id FROM notification"
+        " WHERE event_type = 'FCO_ESCALATION_RECEIVED'",
+    )
+    assert [(row["recipient_person_id"], row["task_id"]) for row in notifications] == [
+        (FCO_ID, task_id)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("roll", "item_type", "item_builder"),
+    [
+        (HEAD_ROLL, "APPROVAL_REQUEST", "source_head"),
+        (TARGET_HEAD_ROLL, "APPROVAL_REQUEST", "target_head"),
+        (AH_ROLL, "APPROVAL_REQUEST", "requester"),
+        (TARGET_AH_ROLL, "APPROVAL_REQUEST", "target_ah"),
+    ],
+)
+def test_requester_target_recipients_and_vertical_heads_are_involved(
+    tmp_path: Path, roll: str, item_type: str, item_builder: str
+) -> None:
+    harness = _harness(tmp_path)
+    _, request_id = _pending_request(harness)
+    response = _raise(harness, roll, item_type=item_type, item_id=request_id)
+    assert response.status == 201, (item_builder, response.body)
+
+
+@pytest.mark.parametrize("roll", [ADMIN_ROLL, FC_ROLL, FCO_ROLL, VOLUNTEER_ROLL, OTHER_AH_ROLL])
+def test_uninvolved_or_disallowed_people_cannot_raise(
+    tmp_path: Path, roll: str
+) -> None:
+    harness = _harness(tmp_path)
+    _, request_id = _pending_request(harness)
+    assert _raise(
+        harness, roll, item_type="APPROVAL_REQUEST", item_id=request_id
+    ).status == 403
+    assert count(harness.database, "task_escalation") == 0
+
+
+def test_head_of_responsible_vertical_can_escalate_live_task(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    task_id = _live_task(harness)
+    response = _raise(harness, TARGET_HEAD_ROLL, item_type="TASK", item_id=task_id)
+    assert response.status == 201, response.body
+    assert response.json()["escalation"]["approval_request_id"] is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"responsible_vertical_id": 1},
+        {"cancellation": "CANCELLED"},
+        {"approval_state": "PENDING"},
+        {"approval_state": "DENIED"},
+    ],
+)
+def test_non_cross_vertical_or_non_live_tasks_cannot_be_escalated(
+    tmp_path: Path, overrides: dict[str, object]
+) -> None:
+    harness = _harness(tmp_path)
+    task_id = _live_task(harness, **overrides)
+    response = _raise(harness, HEAD_ROLL, item_type="TASK", item_id=task_id)
+    assert response.status == 409
+    assert count(harness.database, "task_escalation") == 0
+
+
+def test_fco_reads_task_and_history_raiser_reads_status_only(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    task_id, request_id = _pending_request(harness)
+    raised = _raise(harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id)
+    assert raised.status == 201, raised.body
+    escalation_id = raised.json()["escalation"]["id"]
+
+    inbox = harness.call(
+        "GET", "/coordination/escalations", headers=_headers(harness, FCO_ROLL)
+    )
+    assert inbox.status == 200, inbox.body
+    detail = inbox.json()["escalations"][0]
+    assert detail["task"]["id"] == task_id
+    assert detail["reason"] == "Need clarification on handoff"
+    assert detail["history"][0]["action_type"] == "RAISED"
+    assert "phone" not in inbox.body.decode("utf-8").lower()
+    assert b"synthetic-phone" not in inbox.body
+
+    status = harness.call(
+        "GET", f"/coordination/escalations/{escalation_id}",
+        headers=_headers(harness, AH_ROLL),
+    )
+    assert status.status == 200, status.body
+    assert status.json()["escalation"]["status"] == "ESCALATED_TO_FCO"
+    assert "task" not in status.json()["escalation"]
+
+    denied = harness.call(
+        "GET", f"/coordination/escalations/{escalation_id}",
+        headers=_headers(harness, OTHER_AH_ROLL),
+    )
+    assert denied.status == 403
+
+
+def test_completed_task_cannot_be_escalated(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    task_id = _live_task(harness)
+    connection = connect(harness.database)
+    try:
+        connection.execute(
+            "INSERT INTO task_assignee"
+            " (task_id, person_id, agreement, agreed_at, work_status, cancelled, added_at)"
+            " VALUES (?, ?, 'ACCEPTED', ?, 'COMPLETED', 0, ?)",
+            (task_id, TARGET_AH_ID, NOW, NOW),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+    response = _raise(harness, TARGET_HEAD_ROLL, item_type="TASK", item_id=task_id)
+    assert response.status == 409
