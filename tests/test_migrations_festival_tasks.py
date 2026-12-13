@@ -97,7 +97,9 @@ def test_0033_preserves_existing_notifications_and_adds_festival_subject(
             (CREATED_AT,),
         )
 
-        assert apply_migrations(connection) == [33]
+        assert apply_migrations(
+            connection, directory=_directory_through(tmp_path, 33)
+        ) == [33]
 
         preserved = connection.execute(
             "SELECT id, event_type, proposal_id, festival_task_id"

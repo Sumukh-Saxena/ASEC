@@ -89,7 +89,8 @@ def publish(
                 for row in connection.execute("SELECT id FROM vertical ORDER BY id")
             )
         else:
-            assert vertical_ids is not None
+            if vertical_ids is None:
+                raise InvalidFestivalAnnouncementError
             if not vertical_ids or len(set(vertical_ids)) != len(vertical_ids):
                 raise InvalidFestivalAnnouncementError
             selected = tuple(sorted(vertical_ids))

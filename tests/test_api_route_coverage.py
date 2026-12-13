@@ -72,6 +72,7 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "NOTIFICATION_READ",
         "PUSH_ENDPOINT_REGISTER",
         "PUSH_ENDPOINT_DEACTIVATE",
+        "FESTIVAL_ANNOUNCEMENT_FEED",
     }
     festival_route_roles = {
         "FESTIVAL_OVERVIEW": {"FC", "FCO"},
@@ -84,6 +85,8 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "FESTIVAL_TASK_LIST_ASSIGNED_TO": {"Head", "FCO"},
         "FESTIVAL_TASK_STATUS": {"Head", "FCO"},
         "FESTIVAL_TASK_CANCEL": {"FC"},
+        "FESTIVAL_ANNOUNCEMENT_PUBLISH": {"FC", "FCO"},
+        "FESTIVAL_ANNOUNCEMENT_SENT": {"FC", "FCO"},
     }
     # S2a: FCO is an added decider on the existing cross-vertical approval
     # surface. The twelve FR-AUT-04 rows keep their four columns; this explicit
