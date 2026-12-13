@@ -25,7 +25,7 @@ Status: S2c complete with known deferred CR1 demo failure; S3 next
 S3 backend targeted announcements, audience feed, sent view and fan-out.
 
 ## In-flight
-S3 implementation is committed as `5f31baf`; targeted contracts passed (164 passed in 105.95s), targeted Ruff passed, and OpenAPI was regenerated. Now running the full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=`; then full Ruff, mypy and OpenAPI `--check`. The suite may include the already documented CR1 demo failures, deferred until backend completion.
+Full S3 suite result recorded above. Now inspect `tests/test_api_route_coverage.py`, `tests/test_migrations_announcement_audience.py`, and `tests/test_migrations_festival_tasks.py` plus exact failure output; replace the production assert with explicit validation. Then rerun just those regressions before full S3 checks. Demo remains deferred until backend complete.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
