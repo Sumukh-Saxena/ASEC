@@ -79,6 +79,11 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "AH_CONTACT_LOOKUP": {"FCO"},
         "COORDINATION_TRACKING": {"FCO"},
         "COORDINATION_NUDGE": {"FCO"},
+        "FESTIVAL_TASK_CREATE": {"FC"},
+        "FESTIVAL_TASK_LIST_ASSIGNED_BY": {"FC"},
+        "FESTIVAL_TASK_LIST_ASSIGNED_TO": {"Head", "FCO"},
+        "FESTIVAL_TASK_STATUS": {"Head", "FCO"},
+        "FESTIVAL_TASK_CANCEL": {"FC"},
     }
     # S2a: FCO is an added decider on the existing cross-vertical approval
     # surface. The twelve FR-AUT-04 rows keep their four columns; this explicit

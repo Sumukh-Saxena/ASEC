@@ -842,19 +842,26 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "PUSH_ENDPOINT_REGISTER",
             "PUSH_ENDPOINT_DEACTIVATE",
         }
-        future_feature_routes = {
-            ("GET", "/festival/overview"),
-            ("GET", "/festival/heads"),
-            ("GET", "/verticals/{vertical_id}/ah-contacts"),
-            ("POST", "/festival-tasks"),
-            ("GET", "/festival-tasks/assigned-by-me"),
-            ("GET", "/festival-tasks/assigned-to-me"),
-            ("POST", "/festival-tasks/{task_id}/status"),
-            ("POST", "/festival-tasks/{task_id}/cancel"),
+        fco_allowlist = {
+            "APPROVAL_LIST",
+            "APPROVAL_READ",
+            "APPROVAL_DECIDE",
+            "COORDINATION_TRACKING",
+            "COORDINATION_NUDGE",
+            "FESTIVAL_OVERVIEW",
+            "FESTIVAL_HEADS_DIRECTORY",
+            "AH_CONTACT_LOOKUP",
+            "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+            "FESTIVAL_TASK_STATUS",
+        }
+        fc_allowlist = {
+            "FESTIVAL_OVERVIEW",
+            "FESTIVAL_HEADS_DIRECTORY",
+            "FESTIVAL_TASK_CREATE",
+            "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+            "FESTIVAL_TASK_CANCEL",
         }
         for route, operation in sorted(ROUTE_OPERATIONS.items()):
-            if route in future_feature_routes:
-                continue
             row = OPERATIONS[operation]
             if row.public:
                 continue
@@ -862,13 +869,11 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
                 authorize_route(
                     connection, person_id=person_id, operation=operation
                 )
-            elif role == "FCO" and operation in {
-                "APPROVAL_LIST",
-                "APPROVAL_READ",
-                "APPROVAL_DECIDE",
-                "COORDINATION_TRACKING",
-                "COORDINATION_NUDGE",
-            }:
+            elif role == "FCO" and operation in fco_allowlist:
+                authorize_route(
+                    connection, person_id=person_id, operation=operation
+                )
+            elif role == "FC" and operation in fc_allowlist:
                 authorize_route(
                     connection, person_id=person_id, operation=operation
                 )

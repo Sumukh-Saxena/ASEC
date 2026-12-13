@@ -38,6 +38,7 @@ from backend import (
     auth,
     coordination,
     dashboards,
+    festival_tasks,
     notification_delivery,
     privacy,
     review,
@@ -73,6 +74,8 @@ from backend.api.serializers import (
     eval_proposal_payload,
     festival_heads_directory_payload,
     festival_overview_payload,
+    festival_task_list_payload,
+    festival_task_payload,
     notification_payload,
     nudge_payload,
     proposal_review_payload,
@@ -292,6 +295,31 @@ class NudgeBody(BaseModel):
     item_id: int = Field(ge=1)
 
 
+class FestivalTaskCreateBody(BaseModel):
+    """``POST /festival-tasks`` (S2c): one FC festival-level assignment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assignee_person_id: int = Field(ge=1)
+    description: str = Field(min_length=1, max_length=2000)
+
+
+class FestivalTaskStatusBody(BaseModel):
+    """``POST /festival-tasks/{task_id}/status`` (S2c)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(min_length=1, max_length=16)
+
+
+class FestivalTaskCancelBody(BaseModel):
+    """``POST /festival-tasks/{task_id}/cancel``; the reason stays optional."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=200)
+
+
 class PushEndpointBody(BaseModel):
     """``POST /push-endpoints``; the token is accepted, never echoed."""
 
@@ -316,6 +344,7 @@ _DOMAIN_ERRORS = (
     review.ReviewError,
     approvals.ApprovalError,
     coordination.CoordinationError,
+    festival_tasks.FestivalTaskError,
     notification_delivery.NotificationError,
     team.TeamError,
 )
@@ -459,6 +488,7 @@ def _api_error(error: Exception) -> ApiError:
             review.ProposalNotFoundError,
             approvals.ApprovalNotFoundError,
             coordination.CoordinationNotFoundError,
+            festival_tasks.FestivalTaskNotFoundError,
             notification_delivery.NotificationNotFoundError,
         ),
     ):
@@ -470,6 +500,7 @@ def _api_error(error: Exception) -> ApiError:
             review.ReviewAuthorizationError,
             approvals.ApprovalAuthorizationError,
             coordination.CoordinationAuthorizationError,
+            festival_tasks.FestivalTaskAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
         ),
@@ -486,6 +517,7 @@ def _api_error(error: Exception) -> ApiError:
             review.AcceptanceBlockedError,
             coordination.CoordinationIneligibleError,
             coordination.CoordinationCooldownError,
+            festival_tasks.FestivalTaskStateError,
         ),
     ):
         return ApiError("CONFLICT")
@@ -495,6 +527,7 @@ def _api_error(error: Exception) -> ApiError:
             task_service.InvalidAgreementError,
             review.InvalidEditError,
             approvals.InvalidDecisionError,
+            festival_tasks.InvalidFestivalTaskError,
         ),
     ):
         return ApiError("INVALID_REQUEST")

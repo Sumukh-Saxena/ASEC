@@ -57,6 +57,7 @@ SUBJECT_APPROVAL_REQUEST = "APPROVAL_REQUEST"
 SUBJECT_NOTIFICATION = "NOTIFICATION"
 SUBJECT_PUSH_ENDPOINT = "PUSH_ENDPOINT"
 SUBJECT_ADMIN = "ADMIN"
+SUBJECT_FESTIVAL_TASK = "FESTIVAL_TASK"
 
 
 class RouteAuthorizationError(Exception):
@@ -428,6 +429,11 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "AH_CONTACT_LOOKUP",
         "COORDINATION_TRACKING",
         "COORDINATION_NUDGE",
+        "FESTIVAL_TASK_CREATE",
+        "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+        "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+        "FESTIVAL_TASK_STATUS",
+        "FESTIVAL_TASK_CANCEL",
         "TEAM_READ",
         "TEAM_MEMBERS_READ",
         "NOTIFICATION_LIST",
@@ -504,6 +510,36 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "an FCO sends one explicit in-app nudge to an item's current Head/AH targets",
         SUBJECT_NONE,
         frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_CREATE",
+        "an FC assigns one festival-level task to an active Head or FCO",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"FC"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+        "an FC lists only the festival tasks they assigned",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"FC"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+        "a Head or FCO lists the festival tasks assigned to them",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"Head", "FCO"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_STATUS",
+        "the Head/FCO assignee advances their own festival task status",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"Head", "FCO"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_CANCEL",
+        "the assigning FC cancels their own unfinished festival task",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"FC"}),
     ),
     _role_operation(
         "TEAM_READ",
@@ -701,6 +737,11 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/verticals/{vertical_id}/ah-contacts"): "AH_CONTACT_LOOKUP",
     ("GET", "/coordination/tracking"): "COORDINATION_TRACKING",
     ("POST", "/coordination/nudges"): "COORDINATION_NUDGE",
+    ("POST", "/festival-tasks"): "FESTIVAL_TASK_CREATE",
+    ("GET", "/festival-tasks/assigned-by-me"): "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+    ("GET", "/festival-tasks/assigned-to-me"): "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+    ("POST", "/festival-tasks/{task_id}/status"): "FESTIVAL_TASK_STATUS",
+    ("POST", "/festival-tasks/{task_id}/cancel"): "FESTIVAL_TASK_CANCEL",
     ("GET", "/team"): "TEAM_READ",
     ("GET", "/team/{person_id}/members"): "TEAM_MEMBERS_READ",
     ("POST", "/tasks"): "TASK_CREATE",

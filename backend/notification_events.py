@@ -34,6 +34,11 @@ EVENT_ANNOUNCEMENT = "ANNOUNCEMENT"
 # recipient; never a scheduled reminder.
 EVENT_FCO_COORDINATION_NUDGE = "FCO_COORDINATION_NUDGE"
 
+# S2c festival-level task assignment (SPEC §4.6). Assignment and every
+# meaningful status change/cancellation reuse these two labels.
+EVENT_FESTIVAL_TASK_ASSIGNED = "FESTIVAL_TASK_ASSIGNED"
+EVENT_FESTIVAL_TASK_STATUS_CHANGED = "FESTIVAL_TASK_STATUS_CHANGED"
+
 # Phase 7 task lifecycle labels (plan §4.4). No other vocabulary is invented.
 EVENT_ASSIGNEE_ACCEPTED = "ASSIGNEE_ACCEPTED"
 EVENT_ASSIGNEE_DENIED = "ASSIGNEE_DENIED"
@@ -65,12 +70,14 @@ def stage_notification(
     task_id: int | None = None,
     approval_request_id: int | None = None,
     announcement_id: int | None = None,
+    festival_task_id: int | None = None,
 ) -> bool:
     """Stage one notification row, returning whether it was newly inserted."""
     cursor = connection.execute(
         "INSERT INTO notification (event_type, recipient_person_id, dedupe_key,"
         " proposal_id, task_id, approval_request_id, announcement_id,"
-        " delivery_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
+        " festival_task_id, delivery_state, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
         " ON CONFLICT (dedupe_key) DO NOTHING",
         (
             event_type,
@@ -80,6 +87,7 @@ def stage_notification(
             task_id,
             approval_request_id,
             announcement_id,
+            festival_task_id,
             created_at,
         ),
     )
@@ -124,3 +132,14 @@ def fco_coordination_nudge_key(
         f"{EVENT_FCO_COORDINATION_NUDGE}:{item_type}:{item_id}:"
         f"{person_id}:{history_id}"
     )
+
+
+def festival_task_event_key(
+    event_type: str, task_id: int, person_id: int, history_id: int
+) -> str:
+    """Dedupe key for one festival-task event delivered to one person.
+
+    The history row id distinguishes each legitimate status change/cancellation
+    while a retry of the same write still hits the same key and inserts nothing.
+    """
+    return f"{event_type}:{task_id}:{person_id}:{history_id}"

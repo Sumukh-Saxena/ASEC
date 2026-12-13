@@ -38,6 +38,8 @@ from backend.notification_events import (
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_CROSS_VERTICAL_REQUEST,
     EVENT_FCO_COORDINATION_NUDGE,
+    EVENT_FESTIVAL_TASK_ASSIGNED,
+    EVENT_FESTIVAL_TASK_STATUS_CHANGED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
     EVENT_OPEN_TASK_AVAILABLE,
     EVENT_PROPOSAL_READY,
@@ -368,7 +370,7 @@ def _notification_row(
     row = connection.execute(
         "SELECT n.id, n.event_type, n.recipient_person_id, n.proposal_id,"
         " n.task_id, n.approval_request_id, n.announcement_id,"
-        " n.delivery_state, n.created_at, r.read_at"
+        " n.festival_task_id, n.delivery_state, n.created_at, r.read_at"
         " FROM notification AS n"
         " LEFT JOIN notification_read AS r ON r.notification_id = n.id"
         " WHERE n.id = ?",
@@ -685,6 +687,33 @@ def _render_event(
             )
         raise NotificationRenderError(
             "coordination nudge has no approval request or task subject"
+        )
+
+    if event_type == EVENT_FESTIVAL_TASK_ASSIGNED:
+        task = _subject_row(
+            connection, "festival_task", int(row["festival_task_id"])
+        )
+        return (
+            "Festival task assigned",
+            f"Festival task assigned to you: {task['description']}",
+            f"/festival-tasks/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_FESTIVAL_TASK_STATUS_CHANGED:
+        task = _subject_row(
+            connection, "festival_task", int(row["festival_task_id"])
+        )
+        status = str(task["status"])
+        if status == "CANCELLED":
+            return (
+                "Festival task cancelled",
+                f"Festival task cancelled: {task['description']}",
+                f"/festival-tasks/{int(task['id'])}",
+            )
+        return (
+            "Festival task updated",
+            f"Festival task {status}: {task['description']}",
+            f"/festival-tasks/{int(task['id'])}",
         )
 
     raise NotificationRenderError(f"no renderer for event type {event_type!r}")

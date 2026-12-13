@@ -37,6 +37,7 @@ from backend.dashboards import (
     VisiblePerson,
     VolunteerDashboard,
 )
+from backend.festival_tasks import FestivalTaskView
 from backend.notification_delivery import NotificationView
 from backend.review import (
     AcceptResult,
@@ -580,6 +581,37 @@ def nudge_payload(result: NudgeResult) -> dict[str, object]:
         "skipped_person_ids": list(result.skipped_person_ids),
         "notified": result.notified,
     }
+
+
+def festival_task_payload(task: FestivalTaskView) -> dict[str, object]:
+    """One festival task with assigner/assignee identity and cancellation facts."""
+    return {
+        "id": task.id,
+        "assigner": {
+            "person_id": task.assigner_person_id,
+            "name": task.assigner_name,
+            "role": task.assigner_role,
+        },
+        "assignee": {
+            "person_id": task.assignee_person_id,
+            "name": task.assignee_name,
+            "role": task.assignee_role,
+        },
+        "description": task.description,
+        "status": task.status,
+        "cancellation_reason": task.cancellation_reason,
+        "cancelled_by_person_id": task.cancelled_by_person_id,
+        "cancelled_at": task.cancelled_at,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+    }
+
+
+def festival_task_list_payload(
+    tasks: tuple[FestivalTaskView, ...],
+) -> dict[str, object]:
+    """The caller-scoped festival-task list; no cross-owner rows."""
+    return {"festival_tasks": [festival_task_payload(task) for task in tasks]}
 
 
 def team_payload(view: TeamView) -> dict[str, object]:
