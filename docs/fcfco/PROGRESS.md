@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S4a closed; S4b lifecycle and notification tests next
+Status: S4a closed; S4b implemented; closing verification started
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -29,9 +29,9 @@ Status: S4a closed; S4b lifecycle and notification tests next
 S4b escalation handling lifecycle and notifications. Create `pre-s4b`; write lifecycle, route authorization, approval-service delegation, notification delivery and privacy tests first. Then implement only S4b plan files. Any FCO may act; first Received sets handler label without locking others out; statuses move forward only. Finish with 10 test chunks (covers S4a), Ruff, mypy, OpenAPI.
 
 ## In-flight
-S4a closed and pushed; `pre-s4b` tag pushed. S4b lifecycle implementation and focused tests are green. Next: checkpoint implementation, then run remaining focused regressions and 10-chunk closing verification with Ruff/mypy/OpenAPI. Do not poll running commands.
+S4a closed and pushed; `pre-s4b` tag pushed. S4b implementation committed as `cfa35c4`; focused lifecycle/approval tests (3), route/default-deny tests (3), and lifecycle notification-rendering test (1) passed. Closing chunk 1 command `python scripts/run_tests_chunked.py 1 10` returned running session without output; do not poll. Exact next action: run chunks 2–10, read only each summary, then run Ruff, mypy and OpenAPI once. Do not start other checks until chunk commands finish.
 
-RESUME HERE: S4b implementation; close with 10 chunks and Ruff/mypy/OpenAPI.
+RESUME HERE: S4b chunk 1 is still running and has no result; do not poll it. Continue with chunks 2–10, then Ruff/mypy/OpenAPI.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
