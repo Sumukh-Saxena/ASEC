@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import re
 import subprocess
 import sys
@@ -9,13 +11,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FAILURES = ROOT / ".pytest-chunk-failures"
+PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
+if not PYTHON.exists():
+    PYTHON = Path(sys.executable)
 SUMMARY = re.compile(r"(?m)^=+ .* in [^\n]+ =+$")
 FAILED = re.compile(r"(?m)^(?:FAILED|ERROR) (.+)$")
 
 
 def pytest(*args: str) -> subprocess.CompletedProcess[str]:
+    # pytest accepts arbitrary-length argument lists in-process; Windows limits
+    # subprocess command lines and the full node ID list can exceed that limit.
+    if args and args[0] != "--collect-only":
+        import pytest as pytest_module
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = pytest_module.main(["-p", "no:cacheprovider", "-o", "addopts=", *args])
+        return subprocess.CompletedProcess(args, int(code), output.getvalue())
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-o", "addopts=", *args],
+        [str(PYTHON), "-m", "pytest", "-p", "no:cacheprovider", "-o", "addopts=", *args],
         cwd=ROOT,
         text=True,
         stdout=subprocess.PIPE,
