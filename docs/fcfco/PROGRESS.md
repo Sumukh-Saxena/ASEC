@@ -28,7 +28,7 @@ Status: S4a closed; S4b lifecycle and notification tests next
 S4b escalation handling lifecycle and notifications. Create `pre-s4b`; write lifecycle, route authorization, approval-service delegation, notification delivery and privacy tests first. Then implement only S4b plan files. Any FCO may act; first Received sets handler label without locking others out; statuses move forward only. Finish with 10 test chunks (covers S4a), Ruff, mypy, OpenAPI.
 
 ## In-flight
-S4a closed per owner verification. S4b exact next action: create tag `pre-s4b`, inspect focused escalation service/API/notification test conventions, add failing tests for lifecycle, multiple FCO actors, first-received handler semantics, approval delegation, notifications/dedupe/preferences/privacy, then implement. Closing verification: chunks 1–10, then Ruff/mypy/OpenAPI; do not poll running commands.
+S4a closed and pushed; `pre-s4b` tag pushed. About to inspect escalation service/API and notification tests only, then write S4b tests first. Closing verification: chunks 1–10, then Ruff/mypy/OpenAPI; do not poll running commands.
 
 RESUME HERE: S4b test-first work; add lifecycle and notification tests, then implement the plan.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
