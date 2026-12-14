@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S4a implementation committed; chunked verification started but not collected
+Status: S4a closed; S4b lifecycle and notification tests next
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -9,6 +9,7 @@ Status: S4a implementation committed; chunked verification started but not colle
 - Harness note: `pyproject.toml` sets `addopts = "-q"`; adding another `-q` makes `-qq` and suppresses the count. Final full runs here omit the extra flag so the summary line is captured.
 - S3 final full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2548 passed, 1 failed, 8 errors in 744.10s. All non-demo tests pass; the one failure and eight errors are the known deferred CR1 `ASSIGNEE_NOT_ELIGIBLE` demo cases. Ruff `.venv\Scripts\ruff.exe check .` -> All checks passed; mypy `.venv\Scripts\mypy.exe --cache-dir $env:MYPY_CACHE_DIR` -> Success, no issues found in 58 source files; OpenAPI `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. Focused S3 contracts -> 164 passed in 105.95s; correction regression pack -> 38 passed in 23.79s.
 - S4a focused API/migration/matrix/rendering `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_fcfco_escalations.py tests\test_migrations_fcfco_escalations.py tests\test_api_routes.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_notification_rendering.py` -> 201 passed in 62.09s. Targeted Ruff passed; mypy Success, no issues found in 59 source files; OpenAPI regenerated. Final full pytest was attempted twice but runtime reset prevented exit summaries; do not report either as a test result. After fixing the stale 0034 expectation, `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_migrations_fcfco_announcements.py tests\test_migrations_fcfco_escalations.py tests\test_api_fcfco_announcements.py` -> 14 passed in 7.56s; targeted Ruff -> All checks passed.
+- S4a closed. Independently verified by the owner/reviewer at 48cdf36 (backend code identical to e0b25a2; only scripts/run_tests_chunked.py and PROGRESS.md differ): 2,566 passed, 0 failed (excluding tests/test_demo_pipeline.py; its 1 failed + 8 errors are the known CR1 issue), ruff clean, mypy clean (59 files), openapi up to date.
 - S1b: full pytest exit 0 with no failures; focused migration/push/API regressions reached 100% with no failures; Ruff, mypy (55 files), OpenAPI green.
 - S1a: full pytest exit 0 with no failures; focused role/FCO tests 27 passed, matrix default-deny 2 passed; Ruff, mypy (55 files), OpenAPI green.
 ## Slices
@@ -18,18 +19,18 @@ Status: S4a implementation committed; chunked verification started but not colle
 - [x] S2b tracking read model and in-app nudges — done; implementation `0d869e1`; 2469 passed, Ruff/mypy/OpenAPI green
 - [x] S2c FC festival-task assignment — base `f8c05a2`, routes/history-linked notifications `0a289a6`, migration expectations `2e7639a`; full pytest 2532 passed, 1 failed, 8 errors (deferred CR1 demo), Ruff/mypy/OpenAPI green
 - [x] S3 announcement audience, feed, sent view and fan-out — done; migration 0034 `989187e`, implementation `5f31baf`, fixes `05d536e`/`e6f3a51`; full checks green except deferred CR1 demo (2548 passed, 1 failed, 8 errors)
-- [ ] S4a escalation record, eligibility and read APIs — plan amended
+- [x] S4a escalation record, eligibility and read APIs — owner/reviewer verified at 48cdf36: 2,566 passed, 0 failed excluding demo; Ruff/mypy/OpenAPI clean
 - [ ] S4b escalation lifecycle and notifications — plan amended; last backend slice
 - [ ] S5a role foundation/API contracts — after backend
 - [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S4a escalation record, eligibility and read APIs. Before code, create `pre-s4a`, then read only PLAN S4a and required AUDIT facts; write test-first contracts and implement migration 0035 plus records and reads. Eligibility remains limited to pending cross-vertical requests and live, not-completed cross-vertical tasks. “Involved Head/AH” is requester, target-vertical recipient, or Head of source/responsible vertical. End with full pytest, Ruff, mypy and OpenAPI check; defer CR1 demo fix until backend slices finish.
+S4b escalation handling lifecycle and notifications. Create `pre-s4b`; write lifecycle, route authorization, approval-service delegation, notification delivery and privacy tests first. Then implement only S4b plan files. Any FCO may act; first Received sets handler label without locking others out; statuses move forward only. Finish with 10 test chunks (covers S4a), Ruff, mypy, OpenAPI.
 
 ## In-flight
-S4a verification pending. Added equivalent chunk runner in commits c3ba7f8, 239e42a, 1819744 after the requested script was absent (fixed Windows argument length and project interpreter). `python scripts/run_tests_chunked.py 1 5 --skip-demo` returned a running session without output; per instruction do not poll it, so no result is recorded. Known limitation: escalation is limited to one per task (`task_id UNIQUE`). Exact next action: rerun/collect verification under a tool that completes chunks synchronously, then chunks 1–5 with demo skipped, Ruff/mypy/OpenAPI, and only then S4b.
+S4a closed per owner verification. S4b exact next action: create tag `pre-s4b`, inspect focused escalation service/API/notification test conventions, add failing tests for lifecycle, multiple FCO actors, first-received handler semantics, approval delegation, notifications/dedupe/preferences/privacy, then implement. Closing verification: chunks 1–10, then Ruff/mypy/OpenAPI; do not poll running commands.
 
-RESUME HERE: S4a is implemented; no chunk result has been collected. Complete S4a verification without polling the running session, then proceed to S4b.
+RESUME HERE: S4b test-first work; add lifecycle and notification tests, then implement the plan.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
@@ -65,5 +66,6 @@ RESUME HERE: S4a is implemented; no chunk result has been collected. Complete S4
 - S1a implementation is authorized by the human-set `PLAN_APPROVED: yes` flag.
 ## Known limitations
 - FCO contact lookup deliberately permits access to active AH names and phone numbers in any one selected vertical; each lookup is auditable by actor/vertical/time, and phone numbers must not enter logs. No bulk or all-AH-list endpoint is planned.
+- One escalation per task (`task_id UNIQUE`).
 - Festival-task cancellation is limited to the assigning FC before completion or prior cancellation; cancelled tasks remain visible to the assignee but the assignee cannot update them. No restore, edit, or re-assignment route is planned.
 - Initial audit was source inspection only. Part 1 checks recorded above; full pytest is deferred until S1a Part 2 ends.
