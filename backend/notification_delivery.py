@@ -40,6 +40,7 @@ from backend.notification_events import (
     EVENT_CROSS_VERTICAL_REQUEST,
     EVENT_FCO_COORDINATION_NUDGE,
     EVENT_FCO_ESCALATION_RECEIVED,
+    EVENT_FCO_ESCALATION_STATUS_CHANGED,
     EVENT_FESTIVAL_TASK_ASSIGNED,
     EVENT_FESTIVAL_TASK_STATUS_CHANGED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
@@ -370,7 +371,7 @@ def _notification_row(
     connection: sqlite3.Connection, notification_id: int
 ) -> sqlite3.Row:
     row = connection.execute(
-        "SELECT n.id, n.event_type, n.recipient_person_id, n.proposal_id,"
+        "SELECT n.id, n.event_type, n.recipient_person_id, n.dedupe_key, n.proposal_id,"
         " n.task_id, n.approval_request_id, n.announcement_id,"
         " n.festival_task_id, n.festival_task_history_id,"
         " n.delivery_state, n.created_at, r.read_at"
@@ -717,6 +718,37 @@ def _render_event(
         return (
             "Cross-vertical task escalated",
             body,
+            f"/coordination/escalations/{int(escalation['id'])}",
+        )
+
+    if event_type == EVENT_FCO_ESCALATION_STATUS_CHANGED:
+        task_id = row["task_id"]
+        if task_id is None:
+            raise NotificationRenderError("escalation status notice has no task subject")
+        key_parts = str(row["dedupe_key"]).rsplit(":", 3)
+        if len(key_parts) != 4:
+            raise NotificationRenderError("escalation status notice has an invalid dedupe key")
+        try:
+            escalation_id = int(key_parts[1])
+            action_id = int(key_parts[2])
+        except ValueError as error:
+            raise NotificationRenderError(
+                "escalation status notice has an invalid dedupe key"
+            ) from error
+        escalation = connection.execute(
+            "SELECT e.id, a.new_status, p.name AS actor_name"
+            " FROM task_escalation AS e"
+            " JOIN task_escalation_action AS a ON a.escalation_id = e.id"
+            " JOIN person AS p ON p.id = a.actor_person_id"
+            " WHERE e.id = ? AND e.task_id = ? AND a.id = ?"
+            " AND a.action_type = 'STATUS_CHANGED'",
+            (escalation_id, int(task_id), action_id),
+        ).fetchone()
+        if escalation is None:
+            raise NotificationRenderError("escalation status notice has no status history")
+        return (
+            "Escalation status updated",
+            f"FCO {escalation['actor_name']} updated the escalation to {escalation['new_status']}.",
             f"/coordination/escalations/{int(escalation['id'])}",
         )
 

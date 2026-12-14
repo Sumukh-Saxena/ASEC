@@ -9,6 +9,8 @@ from backend.authorization import record_denial
 from backend.db.connection import transaction
 from backend.notification_events import (
     EVENT_FCO_ESCALATION_RECEIVED,
+    EVENT_FCO_ESCALATION_STATUS_CHANGED,
+    fco_escalation_status_changed_key,
     fco_escalation_received_key,
     stage_notification,
 )
@@ -16,6 +18,12 @@ from backend.notification_events import (
 ITEM_TYPES = frozenset({"APPROVAL_REQUEST", "TASK"})
 INITIAL_STATUS = "ESCALATED_TO_FCO"
 ACTIVE_APPROVAL_STATES = frozenset({"NOT_REQUIRED", "APPROVED"})
+NEXT_STATUS = {
+    INITIAL_STATUS: "RECEIVED",
+    "RECEIVED": "UNDER_REVIEW",
+    "UNDER_REVIEW": "COORDINATION_IN_PROGRESS",
+    "COORDINATION_IN_PROGRESS": "RESOLVED",
+}
 
 
 class FestivalEscalationError(Exception):
@@ -420,3 +428,164 @@ def read_escalation(
         "raised_at": str(row["raised_at"]),
         "updated_at": str(row["updated_at"]),
     }
+
+
+def _require_fco(actor: Actor) -> None:
+    if actor.role.strip().casefold() != "fco":
+        raise FestivalEscalationAuthorizationError("NOT_FCO")
+
+
+def _status_recipients(
+    connection: sqlite3.Connection, escalation_id: int
+) -> tuple[tuple[int, ...], int]:
+    row = connection.execute(
+        "SELECT e.task_id, e.raised_by_person_id, e.approval_request_id,"
+        " t.source_vertical_id, t.responsible_vertical_id"
+        " FROM task_escalation AS e JOIN task AS t ON t.id = e.task_id"
+        " WHERE e.id = ?",
+        (escalation_id,),
+    ).fetchone()
+    if row is None:
+        raise FestivalEscalationNotFoundError("escalation not found")
+    recipients = {int(row["raised_by_person_id"])}
+    request_id = row["approval_request_id"]
+    if request_id is not None:
+        recipients.update(
+            int(item["person_id"])
+            for item in connection.execute(
+                "SELECT person_id FROM approval_recipient WHERE request_id = ?",
+                (int(request_id),),
+            ).fetchall()
+        )
+    recipients.update(
+        int(item["person_id"])
+        for item in connection.execute(
+            "SELECT DISTINCT pv.person_id FROM person_vertical AS pv"
+            " JOIN person AS p ON p.id = pv.person_id"
+            " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
+            " AND pv.vertical_id IN (?, ?)",
+            (int(row["source_vertical_id"]), int(row["responsible_vertical_id"])),
+        ).fetchall()
+    )
+    active = connection.execute(
+        "SELECT id FROM person WHERE active = 1 AND id IN ("
+        + ",".join("?" for _ in recipients)
+        + ")",
+        tuple(sorted(recipients)),
+    ).fetchall()
+    return tuple(int(item["id"]) for item in active), int(row["task_id"])
+
+
+def _stage_status_notifications(
+    connection: sqlite3.Connection,
+    *,
+    escalation_id: int,
+    history_id: int,
+    task_id: int,
+    recipients: tuple[int, ...],
+    now: str,
+) -> int:
+    staged = 0
+    for recipient_id in recipients:
+        if stage_notification(
+            connection,
+            event_type=EVENT_FCO_ESCALATION_STATUS_CHANGED,
+            recipient_person_id=recipient_id,
+            dedupe_key=fco_escalation_status_changed_key(
+                escalation_id, history_id, recipient_id
+            ),
+            created_at=now,
+            task_id=task_id,
+        ):
+            staged += 1
+    return staged
+
+
+def advance_escalation(
+    connection: sqlite3.Connection,
+    escalation_id: int,
+    *,
+    actor_person_id: int,
+    new_status: str,
+    now: str,
+) -> dict[str, object]:
+    """Advance one escalation exactly one step and audit its FCO actor."""
+    actor = _actor(connection, actor_person_id)
+    _require_fco(actor)
+    with transaction(connection):
+        row = connection.execute(
+            "SELECT status, handler_person_id FROM task_escalation WHERE id = ?",
+            (escalation_id,),
+        ).fetchone()
+        if row is None:
+            raise FestivalEscalationNotFoundError("escalation not found")
+        old_status = str(row["status"])
+        if NEXT_STATUS.get(old_status) != new_status:
+            raise FestivalEscalationIneligibleError("status is not the next forward state")
+        _append_action(
+            connection,
+            escalation_id=escalation_id,
+            action_type="STATUS_CHANGED",
+            old_status=old_status,
+            new_status=new_status,
+            details=None,
+            actor=actor,
+            acted_at=now,
+        )
+        history_id = int(connection.execute("SELECT last_insert_rowid()").fetchone()[0])
+        handler_id = row["handler_person_id"]
+        if new_status == "RECEIVED" and handler_id is None:
+            handler_id = actor.person_id
+        connection.execute(
+            "UPDATE task_escalation SET status = ?, updated_at = ?,"
+            " handler_person_id = ? WHERE id = ? AND status = ?",
+            (new_status, now, handler_id, escalation_id, old_status),
+        )
+        recipients, task_id = _status_recipients(connection, escalation_id)
+        _stage_status_notifications(
+            connection,
+            escalation_id=escalation_id,
+            history_id=history_id,
+            task_id=task_id,
+            recipients=recipients,
+            now=now,
+        )
+        return {
+            "id": escalation_id,
+            "status": new_status,
+            "handler_person_id": handler_id,
+            "updated_at": now,
+        }
+
+
+def record_coordination_action(
+    connection: sqlite3.Connection,
+    escalation_id: int,
+    *,
+    actor_person_id: int,
+    details: str,
+    now: str,
+) -> dict[str, object]:
+    """Append an FCO coordination action without changing escalation state."""
+    actor = _actor(connection, actor_person_id)
+    _require_fco(actor)
+    cleaned = details.strip()
+    if not cleaned or len(cleaned) > 1000:
+        raise InvalidFestivalEscalationError("action details must be nonblank and at most 1000 characters")
+    with transaction(connection):
+        row = connection.execute(
+            "SELECT status FROM task_escalation WHERE id = ?", (escalation_id,)
+        ).fetchone()
+        if row is None:
+            raise FestivalEscalationNotFoundError("escalation not found")
+        cursor = connection.execute(
+            "INSERT INTO task_escalation_action"
+            " (escalation_id, action_type, old_status, new_status, details,"
+            " actor_person_id, actor_role, actor_vertical_id, acted_at)"
+            " VALUES (?, 'COORDINATION_NOTE', ?, ?, ?, ?, ?, ?, ?)",
+            (
+                escalation_id, str(row["status"]), str(row["status"]), cleaned,
+                actor.person_id, actor.role, actor.vertical_id, now,
+            ),
+        )
+        return {"id": int(cursor.lastrowid), "details": cleaned, "acted_at": now}

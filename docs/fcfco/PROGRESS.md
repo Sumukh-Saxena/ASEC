@@ -10,6 +10,7 @@ Status: S4a closed; S4b lifecycle and notification tests next
 - S3 final full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` -> 2548 passed, 1 failed, 8 errors in 744.10s. All non-demo tests pass; the one failure and eight errors are the known deferred CR1 `ASSIGNEE_NOT_ELIGIBLE` demo cases. Ruff `.venv\Scripts\ruff.exe check .` -> All checks passed; mypy `.venv\Scripts\mypy.exe --cache-dir $env:MYPY_CACHE_DIR` -> Success, no issues found in 58 source files; OpenAPI `.venv\Scripts\python.exe -m backend openapi --check` -> up to date. Focused S3 contracts -> 164 passed in 105.95s; correction regression pack -> 38 passed in 23.79s.
 - S4a focused API/migration/matrix/rendering `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_fcfco_escalations.py tests\test_migrations_fcfco_escalations.py tests\test_api_routes.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_notification_rendering.py` -> 201 passed in 62.09s. Targeted Ruff passed; mypy Success, no issues found in 59 source files; OpenAPI regenerated. Final full pytest was attempted twice but runtime reset prevented exit summaries; do not report either as a test result. After fixing the stale 0034 expectation, `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_migrations_fcfco_announcements.py tests\test_migrations_fcfco_escalations.py tests\test_api_fcfco_announcements.py` -> 14 passed in 7.56s; targeted Ruff -> All checks passed.
 - S4a closed. Independently verified by the owner/reviewer at 48cdf36 (backend code identical to e0b25a2; only scripts/run_tests_chunked.py and PROGRESS.md differ): 2,566 passed, 0 failed (excluding tests/test_demo_pipeline.py; its 1 failed + 8 errors are the known CR1 issue), ruff clean, mypy clean (59 files), openapi up to date.
+- S4b focused `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= --tb=short tests\test_api_fcfco_escalations.py::test_any_fco_can_advance_and_record_actions_without_handler_lockout tests\test_api_fcfco_escalations.py::test_escalation_lifecycle_rejects_non_fco_and_non_forward_statuses tests\test_api_fcfco_escalations.py::test_fco_decides_escalated_request_through_existing_approval_service` -> 3 passed in 11.80s; `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= --tb=short tests\test_api_routes.py::test_route_table_is_exactly_the_classified_routes tests\test_api_authorization_matrix.py::test_fc_fco_are_limited_to_common_routes_registered_today` -> 3 passed in 4.21s; single lifecycle notification-rendering regression -> 1 passed in 6.27s.
 - S1b: full pytest exit 0 with no failures; focused migration/push/API regressions reached 100% with no failures; Ruff, mypy (55 files), OpenAPI green.
 - S1a: full pytest exit 0 with no failures; focused role/FCO tests 27 passed, matrix default-deny 2 passed; Ruff, mypy (55 files), OpenAPI green.
 ## Slices
@@ -28,9 +29,9 @@ Status: S4a closed; S4b lifecycle and notification tests next
 S4b escalation handling lifecycle and notifications. Create `pre-s4b`; write lifecycle, route authorization, approval-service delegation, notification delivery and privacy tests first. Then implement only S4b plan files. Any FCO may act; first Received sets handler label without locking others out; statuses move forward only. Finish with 10 test chunks (covers S4a), Ruff, mypy, OpenAPI.
 
 ## In-flight
-S4a closed and pushed; `pre-s4b` tag pushed. Wrote S4b API tests for the complete forward lifecycle, independent FCO actors, stable first handler, action actor audit, notification recipients/privacy, FC denial, invalid skip transition, and use of the existing approval decision endpoint. Next run the focused API file to confirm expected red routes, then implement. Closing verification: chunks 1–10, then Ruff/mypy/OpenAPI; do not poll running commands.
+S4a closed and pushed; `pre-s4b` tag pushed. S4b lifecycle implementation and focused tests are green. Next: checkpoint implementation, then run remaining focused regressions and 10-chunk closing verification with Ruff/mypy/OpenAPI. Do not poll running commands.
 
-RESUME HERE: S4b test-first work; add lifecycle and notification tests, then implement the plan.
+RESUME HERE: S4b implementation; close with 10 chunks and Ruff/mypy/OpenAPI.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
@@ -54,6 +55,8 @@ RESUME HERE: S4b test-first work; add lifecycle and notification tests, then imp
 - FCO AH-contact lookup is deliberately open across any single selected vertical: active AH name/phone only, one vertical ID per request, no bulk or all-AH list; store actor/vertical/time in a dedicated S1b access table, without phone numbers.
 - Escalation eligibility is pending cross-vertical requests and live, not-completed cross-vertical tasks only.
 - “Remind” means an explicit in-app nudge; no scheduled reminders.
+- S4b statuses advance one step at a time from `ESCALATED_TO_FCO` through `RECEIVED`, `UNDER_REVIEW`, `COORDINATION_IN_PROGRESS`, and `RESOLVED`. The first Received sets the handler label once; any FCO can continue status/action work. Approval decisions stay on `/approvals/{request_id}/decision` through `approvals.decide_request`.
+- S4b status notices go to the raiser, active approval recipients, and active Heads of the source/responsible verticals. Dedupe identifies the matching status action; messages omit task and volunteer details.
 - “All verticals” announcement audience snapshots vertical IDs at publication.
 - Festival-level FC assignments use separate task/history storage because existing task rows require vertical IDs and encode vertical workflow invariants.
 - No existing audit/event table fits AH contact reads (`authorization_denial` is denials-only; `task_history` is task-bound). Latest existing migration is 0030; 0031 is reserved for S1a roles, 0032 is S1b access logging, then 0033 festival tasks, 0034 announcements, 0035 escalations.
@@ -64,6 +67,7 @@ RESUME HERE: S4b test-first work; add lifecycle and notification tests, then imp
 ## Deviations / open questions for the human
 - `backend/__main__.py` is an operator CLI with no roster-actor role gate, so a refusal test per actor role is inapplicable there; its test covers FC/FCO role display. Dependency/delay reporting remains limited by absent explicit dependency edges and due dates.
 - S1a implementation is authorized by the human-set `PLAN_APPROVED: yes` flag.
+- No backend notification-preference table/service exists. S4b uses existing staged in-app notifications and dedupe; preference-based suppression cannot be applied without a new preference feature.
 ## Known limitations
 - FCO contact lookup deliberately permits access to active AH names and phone numbers in any one selected vertical; each lookup is auditable by actor/vertical/time, and phone numbers must not enter logs. No bulk or all-AH-list endpoint is planned.
 - One escalation per task (`task_id UNIQUE`).

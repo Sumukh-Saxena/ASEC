@@ -309,6 +309,24 @@ class FestivalEscalationRaiseBody(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
 
 
+class FestivalEscalationStatusBody(BaseModel):
+    """One forward status transition handled by an FCO."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal[
+        "RECEIVED", "UNDER_REVIEW", "COORDINATION_IN_PROGRESS", "RESOLVED"
+    ]
+
+
+class FestivalEscalationActionBody(BaseModel):
+    """One append-only coordination note handled by an FCO."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    details: str = Field(min_length=1, max_length=1000)
+
+
 class FestivalTaskCreateBody(BaseModel):
     """``POST /festival-tasks`` (S2c): one FC festival-level assignment."""
 
@@ -1127,6 +1145,62 @@ def get_coordination_escalation(
             )
         )
     return _json_response(payload, status)
+
+
+@router.post("/coordination/escalations/{escalation_id}/status")
+def update_coordination_escalation_status(
+    escalation_id: int,
+    body: FestivalEscalationStatusBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """An FCO advances the lifecycle by one state and is audited as actor."""
+    with _request_state(request) as state:
+        _authorize(
+            state.connection, person, "COORDINATION_ESCALATION_STATUS", escalation_id
+        )
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = festival_escalations.advance_escalation(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+                new_status=body.status,
+                now=state.now,
+            )
+            return 200, {"escalation": result}
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_ESCALATION_STATUS", work
+        )
+
+
+@router.post("/coordination/escalations/{escalation_id}/actions", status_code=201)
+def add_coordination_escalation_action(
+    escalation_id: int,
+    body: FestivalEscalationActionBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """An FCO appends a coordination action with actor and time."""
+    with _request_state(request) as state:
+        _authorize(
+            state.connection, person, "COORDINATION_ESCALATION_ACTION", escalation_id
+        )
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = festival_escalations.record_coordination_action(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+                details=body.details,
+                now=state.now,
+            )
+            return 201, {"action": result}
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_ESCALATION_ACTION", work
+        )
 
 
 # ---------------------------------------------------------------------------

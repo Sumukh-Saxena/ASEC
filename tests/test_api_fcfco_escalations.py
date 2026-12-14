@@ -267,8 +267,8 @@ def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
             " reports_to, active, roll_number)"
-            " VALUES (?, 'Second FCO', ?, 'synthetic-private-number', 'FCO', NULL, 1, ?)",
-            (second_fco_id, "user-second-fco", "R-FCO-2"),
+            " VALUES (?, 'Second FCO', ?, ?, 'FCO', NULL, 1, ?)",
+            (second_fco_id, "user-22", "synthetic-phone-22", "R-FCO-2"),
         )
         connection.commit()
     finally:
@@ -279,9 +279,14 @@ def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
         headers=_headers(harness, FCO_ROLL), json_body={"status": "RECEIVED"},
     )
     assert received.status == 200, received.body
+    otp = harness.request_code("R-FCO-2")
+    assert otp.status == 202, otp.body
+    verified = harness.verify(harness.last_code(), "R-FCO-2")
+    assert verified.status == 200, verified.body
+    second_fco_headers = {"authorization": f"Bearer {verified.json()['token']}"}
     under_review = harness.call(
         "POST", f"/coordination/escalations/{escalation_id}/status",
-        headers=_headers(harness, "R-FCO-2"), json_body={"status": "UNDER_REVIEW"},
+        headers=second_fco_headers, json_body={"status": "UNDER_REVIEW"},
     )
     assert under_review.status == 200, under_review.body
     in_progress = harness.call(
@@ -292,12 +297,12 @@ def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
     assert in_progress.status == 200, in_progress.body
     resolved = harness.call(
         "POST", f"/coordination/escalations/{escalation_id}/status",
-        headers=_headers(harness, "R-FCO-2"), json_body={"status": "RESOLVED"},
+        headers=second_fco_headers, json_body={"status": "RESOLVED"},
     )
     assert resolved.status == 200, resolved.body
     noted = harness.call(
         "POST", f"/coordination/escalations/{escalation_id}/actions",
-        headers=_headers(harness, "R-FCO-2"),
+        headers=second_fco_headers,
         json_body={"details": "Coordinating target vertical coverage"},
     )
     assert noted.status == 201, noted.body
@@ -309,7 +314,7 @@ def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
 
     detail = harness.call(
         "GET", f"/coordination/escalations/{escalation_id}",
-        headers=_headers(harness, "R-FCO-2"),
+        headers=second_fco_headers,
     ).json()["escalation"]
     assert detail["status"] == "RESOLVED"
     assert detail["handler_person_id"] == FCO_ID
@@ -327,7 +332,29 @@ def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
     assert {int(row["recipient_person_id"]) for row in recipients} >= {
         AH_ID, TARGET_HEAD_ID, TARGET_AH_ID,
     }
-    assert len(recipients) == 3
+    assert len(recipients) == 4
+    status_notices = query(
+        harness.database,
+        "SELECT dedupe_key FROM notification"
+        " WHERE event_type = 'FCO_ESCALATION_STATUS_CHANGED'",
+    )
+    assert len(status_notices) == 16
+    assert len({row["dedupe_key"] for row in status_notices}) == 16
+    raiser_feed = harness.call(
+        "GET", "/notifications", headers=_headers(harness, AH_ROLL)
+    )
+    assert raiser_feed.status == 200, raiser_feed.body
+    notices = raiser_feed.json()["notifications"]
+    status_notices = [
+        notice for notice in notices
+        if notice["event_type"] == "FCO_ESCALATION_STATUS_CHANGED"
+    ]
+    assert len(status_notices) == 4
+    status_notice = status_notices[-1]
+    assert "Second FCO" in status_notice["body"]
+    assert "RESOLVED" in status_notice["body"]
+    assert b"synthetic-phone" not in raiser_feed.body
+    assert b"ph-3" not in raiser_feed.body
 
 
 def test_escalation_lifecycle_rejects_non_fco_and_non_forward_statuses(
@@ -369,11 +396,14 @@ def test_fco_decides_escalated_request_through_existing_approval_service(
         json_body={"decision": "APPROVED", "message": "Approved after coordination"},
     )
     assert decision.status == 200, decision.body
-    assert query(
+    decision_row = query(
         harness.database,
         "SELECT decided_by, decision FROM approval_decision WHERE request_id = ?",
         (request_id,),
-    ) == [{"decided_by": FCO_ID, "decision": "APPROVED"}]
+    )[0]
+    assert (decision_row["decided_by"], decision_row["decision"]) == (
+        FCO_ID, "APPROVED",
+    )
     assert query(
         harness.database, "SELECT approval_state FROM task WHERE id = ?", (task_id,),
     )[0]["approval_state"] == "APPROVED"
