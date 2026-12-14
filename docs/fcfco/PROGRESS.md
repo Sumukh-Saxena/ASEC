@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: S4a implementation committed; focused migration regression green; final full-suite verification still pending
+Status: S4a implementation committed; chunked verification setup is missing and must be restored before closure
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -27,7 +27,7 @@ Status: S4a implementation committed; focused migration regression green; final 
 S4a escalation record, eligibility and read APIs. Before code, create `pre-s4a`, then read only PLAN S4a and required AUDIT facts; write test-first contracts and implement migration 0035 plus records and reads. Eligibility remains limited to pending cross-vertical requests and live, not-completed cross-vertical tasks. “Involved Head/AH” is requester, target-vertical recipient, or Head of source/responsible vertical. End with full pytest, Ruff, mypy and OpenAPI check; defer CR1 demo fix until backend slices finish.
 
 ## In-flight
-S4a remains unclosed pending a full pytest summary: two full runs reset at 14% and 92% with no surviving process or exit code, so neither is recorded as a result. The 0034 migration assertion now applies only through migration 0034; its focused regression pack passes (14 passed). Current exact next action: rerun full pytest `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=` to completion, then record actual result and finish S4a full Ruff/mypy/OpenAPI checks. Do not begin S4b until this is complete. The CR1 demo failure remains deferred until backend slices finish.
+S4a verification pending. User-provided `scripts/run_tests_chunked.py` is absent from the checkout; restore an equivalent chunk runner before verification. Known limitation to record on S4a closure: escalation is limited to one per task (`task_id UNIQUE`). Exact next action: add/commit runner setup, verify S4a by chunks excluding demo, then run Ruff/mypy/OpenAPI.
 
 RESUME HERE: S4a is implemented and focused tests pass; rerun the full pytest suite to a captured exit summary, then complete S4a and proceed to S4b.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
