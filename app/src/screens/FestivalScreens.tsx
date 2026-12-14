@@ -1,64 +1,882 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { AhContact, FestivalAnnouncement, FestivalHeadDirectoryEntry, FestivalOverviewVertical, FestivalTaskAssignee, FestivalTask } from '../api/contract';
+import {
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { newIdempotencyKey } from '../api/client';
+import {
+  AhContact,
+  FestivalAnnouncement,
+  FestivalHeadDirectoryEntry,
+  FestivalOverviewVertical,
+  FestivalTask,
+  FestivalTaskAssignee,
+} from '../api/contract';
+import { ApiError } from '../api/errors';
 import { FestivalApi } from '../festival/festivalApi';
+import { ScreenState } from './ScreenState';
 
 type GetToken = () => Promise<string | null>;
 type Vertical = { id: number; name: string };
+export type FestivalTaskListMode = 'assignedByMe' | 'assignedToMe';
+export type FestivalAnnouncementMode = 'compose' | 'feed' | 'sent';
 
-function key(): string { return `fcfco-${Date.now()}-${Math.random().toString(36).slice(2)}`; }
-function Button({ label, onPress, testID }: { label: string; onPress: () => void; testID?: string }) {
-  return <Pressable accessibilityRole="button" testID={testID} onPress={onPress} style={{ padding: 12 }}><Text>{label}</Text></Pressable>;
-}
-function Message({ value }: { value: string }) { return <Text>{value}</Text>; }
-
-export function FestivalOverviewScreen({ api, getToken }: { api: FestivalApi; getToken: GetToken }) {
-  const [verticals, setVerticals] = useState<FestivalOverviewVertical[]>([]);
-  useEffect(() => { let live = true; void getToken().then(async (token) => { if (!token) return; const result = await api.overview(token); if (live) setVerticals(result.verticals); }); return () => { live = false; }; }, [api, getToken]);
-  return <ScrollView><Text>Festival overview</Text>{verticals.map((v) => <View key={v.vertical_id}><Text>{v.name}</Text><Text>{v.task_progress.total} tasks · {v.task_progress.completed} completed</Text><Text>{v.heads.map((h) => h.name).join(', ')}</Text></View>)}</ScrollView>;
+async function requireToken(getToken: GetToken): Promise<string> {
+  const token = await getToken();
+  if (!token) {
+    throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
+  }
+  return token;
 }
 
-export function FestivalHeadsDirectoryScreen({ api, getToken }: { api: FestivalApi; getToken: GetToken }) {
-  const [heads, setHeads] = useState<FestivalHeadDirectoryEntry[]>([]);
-  useEffect(() => { let live = true; void getToken().then(async (token) => { if (!token) return; const result = await api.heads(token); if (live) setHeads(result.heads); }); return () => { live = false; }; }, [api, getToken]);
-  return <ScrollView><Text>Heads directory</Text>{heads.map((head) => <View key={head.person_id}><Text>{head.name}</Text><Text>{head.phone}</Text><Text>{head.verticals.map((v) => v.name).join(', ')}</Text></View>)}</ScrollView>;
+function ActionButton({
+  label,
+  onPress,
+  testID,
+}: {
+  label: string;
+  onPress: () => void;
+  testID?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      testID={testID}
+      style={styles.button}
+    >
+      <Text style={styles.buttonText}>{label}</Text>
+    </Pressable>
+  );
 }
 
-export function AhContactLookupScreen({ api, verticals, getToken }: { api: FestivalApi; verticals: Vertical[]; getToken: GetToken }) {
+function useLoad<T>(load: () => Promise<T>) {
+  const [value, setValue] = useState<T | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+
+  const run = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setValue(await load());
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [load]);
+
+  useEffect(() => {
+    run().catch(() => undefined);
+  }, [run]);
+
+  return { value, loading, error, reload: run };
+}
+
+/**
+ * SPEC §4.2: FC/FCO see organisation-wide vertical names, aggregate task
+ * progress and the responsible Head. Task detail and volunteer activity are
+ * intentionally not part of this read model.
+ */
+export function FestivalOverviewScreen({
+  api,
+  getToken,
+}: {
+  api: FestivalApi;
+  getToken: GetToken;
+}) {
+  const load = useCallback(async () => {
+    const token = await requireToken(getToken);
+    const response = await api.overview(token);
+    return response.verticals;
+  }, [api, getToken]);
+  const { value: verticals, loading, error, reload } = useLoad(load);
+
+  return (
+    <ScrollView style={styles.container}>
+      <Text style={styles.heading}>Festival overview</Text>
+      {loading ? (
+        <ScreenState status="loading" />
+      ) : error ? (
+        <ScreenState
+          status="error"
+          error={error}
+          onRetry={() => {
+            reload().catch(() => undefined);
+          }}
+        />
+      ) : !verticals || verticals.length === 0 ? (
+        <ScreenState status="empty" emptyMessage="No verticals yet." />
+      ) : (
+        verticals.map((vertical: FestivalOverviewVertical) => (
+          <View key={vertical.vertical_id} style={styles.row}>
+            <Text style={styles.title}>{vertical.name}</Text>
+            <Text style={styles.meta}>
+              {vertical.task_progress.total} tasks ·{' '}
+              {vertical.task_progress.completed} completed
+            </Text>
+            <Text style={styles.meta}>
+              Head:{' '}
+              {vertical.heads.length === 0
+                ? 'unassigned'
+                : vertical.heads.map((head) => head.name).join(', ')}
+            </Text>
+          </View>
+        ))
+      )}
+    </ScrollView>
+  );
+}
+
+/**
+ * SPEC §4.3: every FC/FCO sees the same organisation-wide active Heads
+ * directory, including contact numbers and each Head's verticals.
+ */
+export function FestivalHeadsDirectoryScreen({
+  api,
+  getToken,
+}: {
+  api: FestivalApi;
+  getToken: GetToken;
+}) {
+  const load = useCallback(async () => {
+    const token = await requireToken(getToken);
+    const response = await api.heads(token);
+    return response.heads;
+  }, [api, getToken]);
+  const { value: heads, loading, error, reload } = useLoad(load);
+
+  return (
+    <ScrollView style={styles.container}>
+      <Text style={styles.heading}>Heads directory</Text>
+      {loading ? (
+        <ScreenState status="loading" />
+      ) : error ? (
+        <ScreenState
+          status="error"
+          error={error}
+          onRetry={() => {
+            reload().catch(() => undefined);
+          }}
+        />
+      ) : !heads || heads.length === 0 ? (
+        <ScreenState status="empty" emptyMessage="No active Heads." />
+      ) : (
+        heads.map((head: FestivalHeadDirectoryEntry) => (
+          <View key={head.person_id} style={styles.row}>
+            <Text style={styles.title}>{head.name}</Text>
+            <Text style={styles.meta}>{head.phone}</Text>
+            <Text style={styles.meta}>
+              Vertical:{' '}
+              {head.verticals.length === 0
+                ? 'none'
+                : head.verticals.map((vertical) => vertical.name).join(', ')}
+            </Text>
+          </View>
+        ))
+      )}
+    </ScrollView>
+  );
+}
+
+/**
+ * SPEC §5.2: an FCO selects exactly one vertical, then reads that vertical's
+ * active AH names and phone numbers. There is no bulk or all-AH option.
+ */
+export function AhContactLookupScreen({
+  api,
+  verticals,
+  getToken,
+}: {
+  api: FestivalApi;
+  verticals: Vertical[];
+  getToken: GetToken;
+}) {
   const [selected, setSelected] = useState<number | null>(null);
   const [contacts, setContacts] = useState<AhContact[]>([]);
-  const choose = async (id: number) => { setSelected(id); setContacts([]); const token = await getToken(); if (token) setContacts((await api.ahContacts(token, id)).ah_contacts); };
-  return <ScrollView><Text>Select one vertical</Text>{verticals.map((v) => <Button key={v.id} label={v.name} onPress={() => void choose(v.id)} />)}{selected !== null ? contacts.map((contact) => <View key={contact.person_id}><Text>{contact.name}</Text><Text>{contact.phone}</Text></View>) : null}</ScrollView>;
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  const choose = useCallback(
+    async (verticalId: number) => {
+      setSelected(verticalId);
+      setContacts([]);
+      setLoading(true);
+      setError(null);
+      try {
+        const token = await requireToken(getToken);
+        const response = await api.ahContacts(token, verticalId);
+        setContacts(response.ah_contacts);
+      } catch (caught) {
+        setError(caught);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [api, getToken],
+  );
+
+  return (
+    <ScrollView style={styles.container}>
+      <Text style={styles.heading}>AH contacts</Text>
+      <Text style={styles.meta}>Select one vertical</Text>
+      {verticals.map((vertical) => (
+        <ActionButton
+          key={vertical.id}
+          label={
+            selected === vertical.id ? `✓ ${vertical.name}` : vertical.name
+          }
+          onPress={() => {
+            choose(vertical.id).catch(() => undefined);
+          }}
+        />
+      ))}
+      {loading ? <ScreenState status="loading" /> : null}
+      {error ? <ScreenState status="error" error={error} /> : null}
+      {selected !== null && !loading && !error && contacts.length === 0 ? (
+        <ScreenState status="empty" emptyMessage="No active AHs in this vertical." />
+      ) : null}
+      {contacts.map((contact) => (
+        <View key={contact.person_id} style={styles.row}>
+          <Text style={styles.title}>{contact.name}</Text>
+          <Text style={styles.meta}>{contact.phone}</Text>
+        </View>
+      ))}
+    </ScrollView>
+  );
 }
 
-export type FestivalAnnouncementMode = 'compose' | 'feed' | 'sent';
-export function FestivalAnnouncementsScreen({ api, mode, verticals, getToken, canManage = false }: { api: FestivalApi; mode: FestivalAnnouncementMode; verticals: Vertical[]; getToken: GetToken; canManage?: boolean }) {
-  const [activeMode, setActiveMode] = useState(mode);
-  const [announcements, setAnnouncements] = useState<FestivalAnnouncement[]>([]);
+/**
+ * SPEC §4.4/§5.6: FC/FCO publish to one, several or all verticals, and keep a
+ * private sent view. Everyone else only reads the audience feed addressed to
+ * their own current vertical membership.
+ */
+export function FestivalAnnouncementsScreen({
+  api,
+  mode,
+  verticals,
+  getToken,
+  canManage = false,
+}: {
+  api: FestivalApi;
+  mode: FestivalAnnouncementMode;
+  verticals: Vertical[];
+  getToken: GetToken;
+  canManage?: boolean;
+}) {
+  const [announcements, setAnnouncements] = useState<FestivalAnnouncement[]>(
+    [],
+  );
   const [content, setContent] = useState('');
   const [selected, setSelected] = useState<number[]>([]);
   const [allVerticals, setAllVerticals] = useState(false);
   const [message, setMessage] = useState('');
-  const load = useCallback(async () => { const token = await getToken(); if (!token) return; const result = activeMode === 'sent' ? await api.sentAnnouncements(token) : await api.announcementFeed(token); setAnnouncements(result.announcements); }, [api, getToken, activeMode]);
-  useEffect(() => { if (activeMode !== 'compose') void load(); }, [load, activeMode]);
-  const publish = async () => { const token = await getToken(); if (!token || !content.trim()) return; await api.publishAnnouncement(token, { content: content.trim(), vertical_ids: allVerticals ? null : selected, all_verticals: allVerticals }, key()); setMessage('Announcement sent'); setContent(''); };
-  return <ScrollView>{canManage ? <View><Button label="Feed" onPress={() => setActiveMode('feed')} /><Button label="Compose" onPress={() => setActiveMode('compose')} /><Button label="Sent" onPress={() => setActiveMode('sent')} /></View> : null}{activeMode === 'compose' ? <><Text>Compose announcement</Text><TextInput testID="announcement-content" value={content} onChangeText={setContent} multiline placeholder="Announcement" />{verticals.map((v) => <Button key={v.id} label={`${selected.includes(v.id) ? '✓ ' : ''}${v.name}`} onPress={() => { setAllVerticals(false); setSelected((old) => old.includes(v.id) ? old.filter((id) => id !== v.id) : [...old, v.id]); }} />)}<Button label={allVerticals ? '✓ All verticals' : 'All verticals'} onPress={() => { setAllVerticals(true); setSelected([]); }} /><Button label="Publish" testID="announcement-publish" onPress={() => void publish()} /><Message value={message} /></> : <><Text>{activeMode === 'sent' ? 'Sent announcements' : 'Announcements'}</Text>{announcements.map((item) => <View key={item.id}><Text>{item.sender_name}</Text><Text>{item.content}</Text><Text>{new Date(item.published_at).toLocaleString()}</Text></View>)}</>}</ScrollView>;
+  const [loading, setLoading] = useState(mode !== 'compose');
+  const [error, setError] = useState<unknown>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const token = await requireToken(getToken);
+      const response =
+        mode === 'sent'
+          ? await api.sentAnnouncements(token)
+          : await api.announcementFeed(token);
+      setAnnouncements(response.announcements);
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [api, getToken, mode]);
+
+  useEffect(() => {
+    const shouldLoad = mode === 'feed' || (mode === 'sent' && canManage);
+    if (!shouldLoad) {
+      return;
+    }
+    load().catch(() => undefined);
+  }, [load, mode, canManage]);
+
+  const publish = useCallback(async () => {
+    if (!canManage || !content.trim()) {
+      return;
+    }
+    if (!allVerticals && selected.length === 0) {
+      setMessage('Select at least one vertical.');
+      return;
+    }
+    try {
+      const token = await requireToken(getToken);
+      await api.publishAnnouncement(
+        token,
+        {
+          content: content.trim(),
+          vertical_ids: allVerticals ? null : selected,
+          all_verticals: allVerticals,
+        },
+        newIdempotencyKey(),
+      );
+      setMessage('Announcement sent');
+      setContent('');
+      setSelected([]);
+      setAllVerticals(false);
+    } catch (caught) {
+      setMessage(
+        caught instanceof ApiError && caught.code
+          ? caught.code
+          : 'Could not publish the announcement.',
+      );
+    }
+  }, [allVerticals, api, canManage, content, getToken, selected]);
+
+  const heading =
+    mode === 'compose'
+      ? 'Compose announcement'
+      : mode === 'sent'
+        ? 'Sent announcements'
+        : 'Announcements';
+
+  return (
+    <ScrollView style={styles.container}>
+      <Text style={styles.heading}>{heading}</Text>
+      {mode === 'compose' ? (
+        canManage ? (
+          <>
+            <TextInput
+              testID="announcement-content"
+              value={content}
+              onChangeText={setContent}
+              multiline
+              placeholder="Announcement"
+              style={styles.input}
+            />
+            {verticals.map((vertical) => (
+              <ActionButton
+                key={vertical.id}
+                label={`${
+                  selected.includes(vertical.id) ? '✓ ' : ''
+                }${vertical.name}`}
+                onPress={() => {
+                  setAllVerticals(false);
+                  setSelected((current) =>
+                    current.includes(vertical.id)
+                      ? current.filter((id) => id !== vertical.id)
+                      : [...current, vertical.id],
+                  );
+                }}
+              />
+            ))}
+            <ActionButton
+              label={allVerticals ? '✓ All verticals' : 'All verticals'}
+              onPress={() => {
+                setAllVerticals(true);
+                setSelected([]);
+              }}
+            />
+            <ActionButton
+              label="Publish"
+              testID="announcement-publish"
+              onPress={() => {
+                publish().catch(() => undefined);
+              }}
+            />
+            {message ? <Text style={styles.meta}>{message}</Text> : null}
+          </>
+        ) : (
+          <ScreenState
+            status="empty"
+            emptyMessage="Only FCs and FCOs can publish announcements."
+          />
+        )
+      ) : loading ? (
+        <ScreenState status="loading" />
+      ) : error ? (
+        <ScreenState status="error" error={error} />
+      ) : announcements.length === 0 ? (
+        <ScreenState status="empty" emptyMessage="No announcements yet." />
+      ) : (
+        announcements.map((item) => (
+          <View key={item.id} style={styles.row}>
+            <Text style={styles.title}>{item.sender_name}</Text>
+            <Text style={styles.meta}>{item.content}</Text>
+            <Text style={styles.meta}>
+              {new Date(item.published_at).toLocaleString()}
+            </Text>
+          </View>
+        ))
+      )}
+    </ScrollView>
+  );
 }
 
-export function FestivalTaskCreateScreen({ api, getToken, onCreated }: { api: FestivalApi; getToken: GetToken; onCreated: () => void }) {
-  const [assignees, setAssignees] = useState<FestivalTaskAssignee[]>([]);
+/**
+ * SPEC §4.6: FC assigns one festival-level task to an active Head or FCO.
+ * The picker gets its options from the FC-only directory endpoint; the server
+ * re-validates every assignment.
+ */
+export function FestivalTaskCreateScreen({
+  api,
+  getToken,
+  onCreated,
+}: {
+  api: FestivalApi;
+  getToken: GetToken;
+  onCreated: () => void;
+}) {
+  const load = useCallback(async () => {
+    const token = await requireToken(getToken);
+    const response = await api.taskAssignees(token);
+    return response.assignees;
+  }, [api, getToken]);
+  const { value: assignees, loading, error } = useLoad(load);
   const [selected, setSelected] = useState<number | null>(null);
   const [description, setDescription] = useState('');
-  useEffect(() => { let live = true; void getToken().then(async (token) => { if (!token) return; const result = await api.taskAssignees(token); if (live) setAssignees(result.assignees); }); return () => { live = false; }; }, [api, getToken]);
-  const create = async () => { const token = await getToken(); if (!token || selected === null || !description.trim()) return; await api.createTask(token, { assignee_person_id: selected, description: description.trim() }, key()); onCreated(); };
-  return <ScrollView><Text>Assign festival task</Text>{assignees.map((entry) => <Button key={entry.person_id} label={`${selected === entry.person_id ? '✓ ' : ''}${entry.name} (${entry.role})`} onPress={() => setSelected(entry.person_id)} />)}<TextInput testID="festival-task-description" value={description} onChangeText={setDescription} placeholder="Task description" /><Button label="Assign task" testID="festival-task-create" onPress={() => void create()} /></ScrollView>;
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const create = useCallback(async () => {
+    if (selected === null || !description.trim() || saving) {
+      return;
+    }
+    setSaving(true);
+    setMessage('');
+    try {
+      const token = await requireToken(getToken);
+      await api.createTask(
+        token,
+        {
+          assignee_person_id: selected,
+          description: description.trim(),
+        },
+        newIdempotencyKey(),
+      );
+      onCreated();
+    } catch (caught) {
+      setMessage(
+        caught instanceof ApiError && caught.code
+          ? caught.code
+          : 'Could not assign the task.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  }, [api, description, getToken, onCreated, saving, selected]);
+
+  return (
+    <ScrollView style={styles.container}>
+      <Text style={styles.heading}>Assign festival task</Text>
+      {loading ? (
+        <ScreenState status="loading" />
+      ) : error ? (
+        <ScreenState status="error" error={error} />
+      ) : !assignees || assignees.length === 0 ? (
+        <ScreenState status="empty" emptyMessage="No active Heads or FCOs." />
+      ) : (
+        assignees.map((assignee: FestivalTaskAssignee) => (
+          <ActionButton
+            key={assignee.person_id}
+            label={`${selected === assignee.person_id ? '✓ ' : ''}${
+              assignee.name
+            } (${assignee.role})`}
+            onPress={() => setSelected(assignee.person_id)}
+          />
+        ))
+      )}
+      <TextInput
+        testID="festival-task-description"
+        value={description}
+        onChangeText={setDescription}
+        placeholder="Task description"
+        style={styles.input}
+      />
+      <ActionButton
+        label="Assign task"
+        testID="festival-task-create"
+        onPress={() => {
+          create().catch(() => undefined);
+        }}
+      />
+      {message ? <Text style={styles.meta}>{message}</Text> : null}
+    </ScrollView>
+  );
 }
 
-export function FestivalTaskListScreen({ api, mode, getToken, onCreate }: { api: FestivalApi; mode: 'assignedByMe' | 'assignedToMe'; getToken: GetToken; onCreate?: () => void }) {
-  const [tasks, setTasks] = useState<FestivalTask[]>([]);
-  const load = useCallback(async () => { const token = await getToken(); if (!token) return; const result = mode === 'assignedByMe' ? await api.assignedTasksByMe(token) : await api.assignedTasksToMe(token); setTasks(result.festival_tasks); }, [api, getToken, mode]);
-  useEffect(() => { void load(); }, [load]);
-  const cancel = async (task: FestivalTask) => { const token = await getToken(); if (token) { await api.cancelTask(token, task.id, {}, key()); await load(); } };
-  const advance = async (task: FestivalTask) => { const token = await getToken(); if (!token) return; await api.updateTaskStatus(token, task.id, { status: task.status === 'NOT_STARTED' ? 'IN_PROGRESS' : 'COMPLETED' }, key()); await load(); };
-  return <ScrollView><Text>{mode === 'assignedByMe' ? 'Tasks I assigned' : 'Tasks from FC'}</Text>{onCreate ? <Button label="Assign task" onPress={onCreate} /> : null}{tasks.map((task) => <View key={task.id}><Text>{task.description}</Text><Text>{task.assignee.name} · {task.status}</Text>{mode === 'assignedByMe' && task.status !== 'COMPLETED' && task.status !== 'CANCELLED' ? <Button label="Cancel task" testID={`festival-task-cancel-${task.id}`} onPress={() => void cancel(task)} /> : null}{mode === 'assignedToMe' && task.status !== 'COMPLETED' && task.status !== 'CANCELLED' ? <Button label="Update status" testID={`festival-task-status-${task.id}`} onPress={() => void advance(task)} /> : null}</View>)}</ScrollView>;
+function statusAction(task: FestivalTask): {
+  label: string;
+  status: 'IN_PROGRESS' | 'COMPLETED';
+} | null {
+  if (task.status === 'NOT_STARTED') {
+    return { label: 'Start task', status: 'IN_PROGRESS' };
+  }
+  if (task.status === 'IN_PROGRESS') {
+    return { label: 'Complete task', status: 'COMPLETED' };
+  }
+  return null;
 }
+
+/**
+ * FC sees only the tasks they assigned and may cancel an unfinished one.
+ * A Head/FCO sees only tasks received from FC and may advance status. Neither
+ * view offers reassignment, editing or vertical task controls.
+ */
+export function FestivalTaskListScreen({
+  api,
+  mode,
+  getToken,
+  onCreate,
+  onOpenTask,
+}: {
+  api: FestivalApi;
+  mode: FestivalTaskListMode;
+  getToken: GetToken;
+  onCreate?: () => void;
+  onOpenTask?: (taskId: number) => void;
+}) {
+  const [tasks, setTasks] = useState<FestivalTask[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [message, setMessage] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const token = await requireToken(getToken);
+      const response =
+        mode === 'assignedByMe'
+          ? await api.assignedTasksByMe(token)
+          : await api.assignedTasksToMe(token);
+      setTasks(response.festival_tasks);
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [api, getToken, mode]);
+
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, [load]);
+
+  const cancel = useCallback(
+    async (taskId: number) => {
+      try {
+        const token = await requireToken(getToken);
+        await api.cancelTask(token, taskId, {}, newIdempotencyKey());
+        await load();
+      } catch (caught) {
+        setMessage(
+          caught instanceof ApiError && caught.code
+            ? caught.code
+            : 'Could not cancel the task.',
+        );
+      }
+    },
+    [api, getToken, load],
+  );
+
+  const advance = useCallback(
+    async (task: FestivalTask) => {
+      const action = statusAction(task);
+      if (!action) {
+        return;
+      }
+      try {
+        const token = await requireToken(getToken);
+        await api.updateTaskStatus(
+          token,
+          task.id,
+          { status: action.status },
+          newIdempotencyKey(),
+        );
+        await load();
+      } catch (caught) {
+        setMessage(
+          caught instanceof ApiError && caught.code
+            ? caught.code
+            : 'Could not update the task.',
+        );
+      }
+    },
+    [api, getToken, load],
+  );
+
+  const heading =
+    mode === 'assignedByMe' ? 'Tasks I assigned' : 'Tasks from FC';
+
+  return (
+    <ScrollView style={styles.container}>
+      <Text style={styles.heading}>{heading}</Text>
+      {onCreate ? (
+        <ActionButton label="Assign task" onPress={onCreate} />
+      ) : null}
+      {message ? <Text style={styles.meta}>{message}</Text> : null}
+      {loading ? (
+        <ScreenState status="loading" />
+      ) : error ? (
+        <ScreenState status="error" error={error} />
+      ) : tasks.length === 0 ? (
+        <ScreenState status="empty" emptyMessage="No festival tasks yet." />
+      ) : (
+        <FlatList
+          data={tasks}
+          keyExtractor={(item) => String(item.id)}
+          renderItem={({ item }: { item: FestivalTask }) => {
+            const action = mode === 'assignedToMe' ? statusAction(item) : null;
+            const cancellable =
+              mode === 'assignedByMe' &&
+              item.status !== 'COMPLETED' &&
+              item.status !== 'CANCELLED';
+            return (
+              <Pressable
+                testID={`festival-task-row-${item.id}`}
+                onPress={() => onOpenTask?.(item.id)}
+                style={styles.row}
+              >
+                <Text style={styles.title}>{item.description}</Text>
+                <Text style={styles.meta}>
+                  {item.assignee.name} · {item.status}
+                </Text>
+                {cancellable ? (
+                  <ActionButton
+                    label="Cancel task"
+                    testID={`festival-task-cancel-${item.id}`}
+                    onPress={() => {
+                      cancel(item.id).catch(() => undefined);
+                    }}
+                  />
+                ) : null}
+                {action ? (
+                  <ActionButton
+                    label={action.label}
+                    testID={`festival-task-status-${item.id}`}
+                    onPress={() => {
+                      advance(item).catch(() => undefined);
+                    }}
+                  />
+                ) : null}
+              </Pressable>
+            );
+          }}
+        />
+      )}
+    </ScrollView>
+  );
+}
+
+/**
+ * One task's recorded fields: who assigned it, to whom, status, timestamps and
+ * any cancellation record. Controls remain limited to the FC cancellation and
+ * the assignee's status update; there is no reassignment path.
+ */
+export function FestivalTaskDetailScreen({
+  api,
+  mode,
+  taskId,
+  getToken,
+  onBack,
+}: {
+  api: FestivalApi;
+  mode: FestivalTaskListMode;
+  taskId: number;
+  getToken: GetToken;
+  onBack: () => void;
+}) {
+  const [task, setTask] = useState<FestivalTask | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+  const [reason, setReason] = useState('');
+  const [message, setMessage] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const token = await requireToken(getToken);
+      const response =
+        mode === 'assignedByMe'
+          ? await api.assignedTasksByMe(token)
+          : await api.assignedTasksToMe(token);
+      setTask(
+        response.festival_tasks.find((item) => item.id === taskId) ?? null,
+      );
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [api, getToken, mode, taskId]);
+
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, [load]);
+
+  const cancel = useCallback(async () => {
+    try {
+      const token = await requireToken(getToken);
+      const trimmed = reason.trim();
+      await api.cancelTask(
+        token,
+        taskId,
+        trimmed === '' ? {} : { reason: trimmed },
+        newIdempotencyKey(),
+      );
+      setReason('');
+      await load();
+    } catch (caught) {
+      setMessage(
+        caught instanceof ApiError && caught.code
+          ? caught.code
+          : 'Could not cancel the task.',
+      );
+    }
+  }, [api, getToken, load, reason, taskId]);
+
+  const advance = useCallback(async () => {
+    if (!task) {
+      return;
+    }
+    const action = statusAction(task);
+    if (!action) {
+      return;
+    }
+    try {
+      const token = await requireToken(getToken);
+      await api.updateTaskStatus(
+        token,
+        task.id,
+        { status: action.status },
+        newIdempotencyKey(),
+      );
+      await load();
+    } catch (caught) {
+      setMessage(
+        caught instanceof ApiError && caught.code
+          ? caught.code
+          : 'Could not update the task.',
+      );
+    }
+  }, [api, getToken, load, task]);
+
+  const action = task && mode === 'assignedToMe' ? statusAction(task) : null;
+  const cancellable =
+    !!task &&
+    mode === 'assignedByMe' &&
+    task.status !== 'COMPLETED' &&
+    task.status !== 'CANCELLED';
+
+  return (
+    <ScrollView style={styles.container}>
+      <ActionButton label="‹ Back" onPress={onBack} />
+      {loading ? (
+        <ScreenState status="loading" />
+      ) : error ? (
+        <ScreenState status="error" error={error} />
+      ) : !task ? (
+        <ScreenState status="empty" emptyMessage="Task not found." />
+      ) : (
+        <>
+          <Text style={styles.heading}>Festival task</Text>
+          <Text style={styles.title}>{task.description}</Text>
+          <Text style={styles.meta}>Status: {task.status}</Text>
+          <Text style={styles.meta}>Assigned by: {task.assigner.name}</Text>
+          <Text style={styles.meta}>Assigned to: {task.assignee.name}</Text>
+          <Text style={styles.meta}>Created: {task.created_at}</Text>
+          <Text style={styles.meta}>Updated: {task.updated_at}</Text>
+          {task.status === 'CANCELLED' ? (
+            <Text style={styles.meta}>
+              Cancelled
+              {task.cancelled_at ? ` at ${task.cancelled_at}` : ''}
+              {task.cancellation_reason
+                ? `: ${task.cancellation_reason}`
+                : ''}
+            </Text>
+          ) : null}
+          {cancellable ? (
+            <>
+              <TextInput
+                testID="festival-task-cancel-reason"
+                value={reason}
+                onChangeText={setReason}
+                placeholder="Cancellation reason (optional)"
+                style={styles.input}
+              />
+              <ActionButton
+                label="Cancel task"
+                testID={`festival-task-cancel-${task.id}`}
+                onPress={() => {
+                  cancel().catch(() => undefined);
+                }}
+              />
+            </>
+          ) : null}
+          {action ? (
+            <ActionButton
+              label={action.label}
+              testID={`festival-task-status-${task.id}`}
+              onPress={() => {
+                advance().catch(() => undefined);
+              }}
+            />
+          ) : null}
+          {message ? <Text style={styles.meta}>{message}</Text> : null}
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+    padding: 16,
+  },
+  heading: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 12,
+    color: '#111827',
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#111827',
+    marginBottom: 4,
+  },
+  meta: {
+    fontSize: 13,
+    color: '#4b5563',
+    marginTop: 2,
+  },
+  row: {
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5e7eb',
+  },
+  button: {
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+  },
+  buttonText: {
+    color: '#1d4ed8',
+    fontSize: 15,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: '#d1d5db',
+    borderRadius: 8,
+    padding: 10,
+    marginTop: 8,
+    marginBottom: 8,
+    color: '#111827',
+  },
+});

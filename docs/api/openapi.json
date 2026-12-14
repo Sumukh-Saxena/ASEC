@@ -2009,6 +2009,27 @@
         "summary": "List Festival Tasks Assigned To Me"
       }
     },
+    "/festival-tasks/assignees": {
+      "get": {
+        "description": "FC-only read of active Head/FCO identities without contact fields.",
+        "operationId": "list_festival_task_assignees_festival_tasks_assignees_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Festival Task Assignees Festival Tasks Assignees Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Festival Task Assignees"
+      }
+    },
     "/festival-tasks/{task_id}/cancel": {
       "post": {
         "description": "The assigning FC cancels their unfinished festival task.",

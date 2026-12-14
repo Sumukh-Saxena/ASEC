@@ -429,10 +429,16 @@ describe('S4 Head overview and home', () => {
       'createTask',
       'approvals',
       'team',
+      'announcements',
+      'assignedFestivalTasks',
       'notifications',
       'settings',
     ]);
-    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications', 'settings']);
+    expect(getRoleHomeConfig('Admin').actions).toEqual([
+      'announcements',
+      'notifications',
+      'settings',
+    ]);
   });
 
   it('loads the Head dashboard tasks, progress, people and cross-vertical work', async () => {

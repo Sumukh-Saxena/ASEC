@@ -440,6 +440,14 @@ export function verticalAhContactsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ah-contacts`;
 }
 
+export function festivalTaskStatusPath(taskId: number): string {
+  return `/festival-tasks/${taskId}/status`;
+}
+
+export function festivalTaskCancelPath(taskId: number): string {
+  return `/festival-tasks/${taskId}/cancel`;
+}
+
 export interface ApprovalRequest {
   request_id: number;
   task_id: number;

@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: BACKEND COMPLETE — S5a closed; S5b tests starting
+Status: BACKEND COMPLETE — S5a and S5b closed; S5c next
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -29,16 +29,22 @@ Status: BACKEND COMPLETE — S5a closed; S5b tests starting
 - [x] S4a escalation record, eligibility and read APIs — owner/reviewer verified at 48cdf36: 2,566 passed, 0 failed excluding demo; Ruff/mypy/OpenAPI clean
 - [x] S4b escalation lifecycle and notifications — closed; owner verification at 8b5677a (2,569 passed, 2 failed before fixes, excluding demo); focused 29 passed; Ruff/mypy/OpenAPI green
 - [x] S5a role foundation/API contracts — tests `7a515c1`, implementation `9ef53dd`, version assertion fix included; Jest 32 suites/264 tests, lint/typecheck clean
-- [ ] S5b overview, directory, announcements and FC task assignment UI — after backend
+- [x] S5b overview, directory, announcements and FC task assignment UI — closed; app 33 suites/283 tests, lint/typecheck clean; backend 10 chunks 2,578 passed (2578 = 258x8 + 257x2), Ruff/mypy/OpenAPI green
 - [ ] S5c FCO coordination, approval and escalation UI — after backend
 ## Current slice
-S5b overview, Heads directory, announcements, FC festival-task assignment and FCO AH contact lookup. `pre-s5b` is next. Read only PLAN S5b, then add tests first. Build overview, Heads directory, announcement compose/feed/sent, FC create/list/cancel, Head/FCO tasks-from-FC list/status, and FCO single-vertical AH contact screens. No reassignment UI.
+S5c FCO coordination, approval and escalation UI. Read only PLAN S5c, then add tests first.
 
 ## In-flight
-S5a closure committed/pushed as `0e57866`; `pre-s5b` pushed. Owner approved an additive FC-only `GET /festival-tasks/assignees`; PLAN S5b now includes it. About to write server route/auth tests plus festival API and screen tests before implementation.
+S5b closed. Verification: app `npm test -- --runInBand` 33 suites/283 tests passed; `npm run lint` clean; `npm run typecheck` clean. Backend `scripts/run_tests_chunked.py N 10 --skip-demo` N=1..10: eight chunks 258 passed and two chunks 257 passed (2,578 total); `ruff check .` all checks passed; `mypy` success in 59 source files; `python -m backend openapi --check` up to date.
 
-RESUME HERE: S5b tests first; cover overview, directories, announcements, festival tasks, assigned-to-me status, and single-vertical AH lookup, then implement.
-- Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
+RESUME HERE: start S5c only after re-reading PLAN S5c and SPEC 5.2-5.5, 5.7. Likely app work: FCO coordination tracking, cross-vertical approval queue, escalation inbox/detail/actions and nudge controls, reusing existing backend APIs from S2/S4.
+## S5b verification findings
+- Cut-off WIP was committed unchanged as `f1b5853` and pushed before any edits; branch `feat/fc-fco` only.
+- `app/src/navigation/RootNavigator.tsx` already registered the S5b routes from the cut-off session; it was reformatted to repo style, given a `FestivalTaskDetail` route (`{taskId, mode}`), `canManage` on compose/sent, and the `no-void` lint fix. `App.tsx` now constructs and passes `HttpFestivalApi`.
+- FC-only `GET /festival-tasks/assignees` verified: registered in `handlers.py`; `FESTIVAL_TASK_ASSIGNEES` is a non-matrix operation allowed only for FC in `backend/api/matrix.py`; returns only `person_id`, `name`, `role` for active Heads/FCOs; route-coverage `{"FC"}`; positive FC plus negative FCO/Head/AH/Volunteer/Admin tests; OpenAPI regenerated.
+- Cut-off app tests needed test-only fixes: `await render(...)` (RNTL v14), typed mock returns (`FestivalTaskAssignee`/`FestivalTaskResponse`), publisher `canManage` on compose/sent tests, and stale role-action arrays in `s4CrossVertical.test.tsx`/`u4HomeAndInbox.test.tsx`.
+- FC/FCO still get no legacy task/approval screens (`canNavigateLegacyWorkScreens` false); Head/FCO task views expose status update only, never reassignment.
+
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
 - Additional role gates: `backend/approvals.py` Admin/AH/Head checks; `backend/proposals.py` eligible roles AH/Head; `backend/review.py` manual task and sender-role checks; `backend/tasks.py` role authorization; `backend/team.py`, `backend/visibility.py`, `backend/system_control.py`, and `backend/__main__.py` role checks/displays.
@@ -70,6 +76,8 @@ RESUME HERE: S5b tests first; cover overview, directories, announcements, festiv
 - S2b nudge cooldown is `FCO_NUDGE_COOLDOWN_SECONDS` (default 14400 s = 4 h, validated positive), applied per same FCO + item + recipient. Recipients still cooling down are skipped; 409 only when every eligible recipient is skipped.
 - S2b nudge audit is one `task_history` row per recipient: `field_name='FCO_COORDINATION_NUDGE'`, `new_value='<ITEM_TYPE>:<item_id>'`, `reason='NUDGE_RECIPIENT:<person_id>'`, FCO actor/time, NULL vertical. The notification dedupe key includes that history id so a later post-cooldown nudge is a new row while a retry still dedupes.
 - S2b outstanding work means a live, not-completed cross-vertical task with no accepted assignment, any accepted assignment not completed, or finite OPEN capacity not fully accepted. Cancelled, denied and pending tasks are excluded. Tracking reports elapsed age and unresolved work only; it never calls a task overdue or invents a dependency.
+- Owner-approved S5b addition: FC-only `GET /festival-tasks/assignees` returns active Heads/FCOs as `{person_id, name, role}` only (no phone or other person fields), so the FC task picker needs no wider person read. SPEC 4.6 allows FC assignment only to Heads and FCOs; the server re-validates every assignment, so the endpoint is a picker convenience, not authority.
+- S5b app role home exposes `announcements` to every signed-in role (audience feed) and `assignedFestivalTasks` to Head/FCO; only FC gets `festivalTasks`. Announcement compose/sent screens are FC/FCO only and additionally require `canManage`.
 ## Deviations / open questions for the human
 - `backend/__main__.py` is an operator CLI with no roster-actor role gate, so a refusal test per actor role is inapplicable there; its test covers FC/FCO role display. Dependency/delay reporting remains limited by absent explicit dependency edges and due dates.
 - S1a implementation is authorized by the human-set `PLAN_APPROVED: yes` flag.

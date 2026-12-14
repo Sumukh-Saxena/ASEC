@@ -41,6 +41,7 @@ describe('U4 role mapping and HomeScreen', () => {
     expect(getRoleHomeConfig('Volunteer').actions).toEqual([
       'myTasks',
       'openTasks',
+      'announcements',
       'notifications',
       'settings',
     ]);
@@ -49,6 +50,7 @@ describe('U4 role mapping and HomeScreen', () => {
       'createTask',
       'approvals',
       'team',
+      'announcements',
       'notifications',
       'settings',
     ]);
@@ -57,10 +59,16 @@ describe('U4 role mapping and HomeScreen', () => {
       'createTask',
       'approvals',
       'team',
+      'announcements',
+      'assignedFestivalTasks',
       'notifications',
       'settings',
     ]);
-    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications', 'settings']);
+    expect(getRoleHomeConfig('Admin').actions).toEqual([
+      'announcements',
+      'notifications',
+      'settings',
+    ]);
     expect(getRoleHomeConfig('FC').roleKey).toBe('fc');
     expect(getRoleHomeConfig('FCO').roleKey).toBe('fco');
     expect(getRoleHomeConfig(' FCO ').label).toBe('FCO');
@@ -89,6 +97,9 @@ describe('U4 role mapping and HomeScreen', () => {
     expect(getRoleHomeConfig('Admin').actions).toContain('announcements');
     expect(getRoleHomeConfig('FCO').actions).not.toContain('approvals');
     expect(getRoleHomeConfig('FC').actions).not.toContain('myTasks');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('ahContacts');
+    expect(getRoleHomeConfig('FCO').actions).not.toContain('festivalTasks');
+    expect(getRoleHomeConfig('Head').actions).not.toContain('festivalTasks');
   });
 
   it('renders Volunteer home actions and unread count on Notifications button', async () => {

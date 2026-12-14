@@ -30,7 +30,15 @@ import { TasksApi } from '../tasks/tasksApi';
 import { TeamApi } from '../teamApi';
 import { FestivalApi } from '../festival/festivalApi';
 import { VerticalSummary } from '../api/contract';
-import { AhContactLookupScreen, FestivalAnnouncementsScreen, FestivalHeadsDirectoryScreen, FestivalOverviewScreen, FestivalTaskCreateScreen, FestivalTaskListScreen } from '../screens/FestivalScreens';
+import {
+  AhContactLookupScreen,
+  FestivalAnnouncementsScreen,
+  FestivalHeadsDirectoryScreen,
+  FestivalOverviewScreen,
+  FestivalTaskCreateScreen,
+  FestivalTaskDetailScreen,
+  FestivalTaskListScreen,
+} from '../screens/FestivalScreens';
 
 export type RootStackParamList = {
   SignIn: undefined;
@@ -58,6 +66,10 @@ export type RootStackParamList = {
   AnnouncementSent: undefined;
   FestivalTasks: undefined;
   FestivalTaskCreate: undefined;
+  FestivalTaskDetail: {
+    taskId: number;
+    mode: 'assignedByMe' | 'assignedToMe';
+  };
   AssignedFestivalTasks: undefined;
 };
 
@@ -93,14 +105,25 @@ export function RootNavigator({
   const signedInRole = state.status === 'signedIn' ? state.me.role : null;
 
   useEffect(() => {
-    if (state.status !== 'signedIn' || !dashboardApi) return undefined;
+    if (state.status !== 'signedIn' || !dashboardApi) {
+      return undefined;
+    }
     let live = true;
-    void controller.getToken().then(async (token) => {
-      if (!token) return;
-      const result = await dashboardApi.verticals(token);
-      if (live) setVerticals(result.verticals);
-    }).catch(() => undefined);
-    return () => { live = false; };
+    controller
+      .getToken()
+      .then(async (token) => {
+        if (!token) {
+          return;
+        }
+        const result = await dashboardApi.verticals(token);
+        if (live) {
+          setVerticals(result.verticals);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
   }, [state.status, controller, dashboardApi]);
 
   const flushIntent = useCallback(
@@ -378,21 +401,187 @@ export function RootNavigator({
             ) : null}
             {festivalApi ? (
               <>
-                {['fc', 'fco'].includes(state.me.role.trim().toLowerCase()) ? <>
-                  <Stack.Screen name="FestivalOverview" options={{ headerShown: true, title: 'Festival overview' }}>{() => <FestivalOverviewScreen api={festivalApi} getToken={controller.getToken} />}</Stack.Screen>
-                  <Stack.Screen name="FestivalHeads" options={{ headerShown: true, title: 'Heads directory' }}>{() => <FestivalHeadsDirectoryScreen api={festivalApi} getToken={controller.getToken} />}</Stack.Screen>
-                </> : null}
-                {state.me.role.trim().toLowerCase() === 'fco' ? <Stack.Screen name="AhContacts" options={{ headerShown: true, title: 'AH contacts' }}>{() => <AhContactLookupScreen api={festivalApi} verticals={verticals} getToken={controller.getToken} />}</Stack.Screen> : null}
-                <Stack.Screen name="Announcements" options={{ headerShown: true, title: 'Announcements' }}>{() => <FestivalAnnouncementsScreen api={festivalApi} mode="feed" verticals={verticals} getToken={controller.getToken} />}</Stack.Screen>
-                {['fc', 'fco'].includes(state.me.role.trim().toLowerCase()) ? <>
-                  <Stack.Screen name="AnnouncementCompose" options={{ headerShown: true, title: 'Compose announcement' }}>{() => <FestivalAnnouncementsScreen api={festivalApi} mode="compose" verticals={verticals} getToken={controller.getToken} />}</Stack.Screen>
-                  <Stack.Screen name="AnnouncementSent" options={{ headerShown: true, title: 'Sent announcements' }}>{() => <FestivalAnnouncementsScreen api={festivalApi} mode="sent" verticals={verticals} getToken={controller.getToken} />}</Stack.Screen>
-                </> : null}
-                {state.me.role.trim().toLowerCase() === 'fc' ? <>
-                  <Stack.Screen name="FestivalTasks" options={{ headerShown: true, title: 'Festival tasks' }}>{({ navigation }) => <FestivalTaskListScreen api={festivalApi} mode="assignedByMe" getToken={controller.getToken} onCreate={() => navigation.navigate('FestivalTaskCreate')} />}</Stack.Screen>
-                  <Stack.Screen name="FestivalTaskCreate" options={{ headerShown: true, title: 'Assign festival task' }}>{({ navigation }) => <FestivalTaskCreateScreen api={festivalApi} getToken={controller.getToken} onCreated={() => navigation.goBack()} />}</Stack.Screen>
-                </> : null}
-                {['head', 'fco'].includes(state.me.role.trim().toLowerCase()) ? <Stack.Screen name="AssignedFestivalTasks" options={{ headerShown: true, title: 'Tasks from FC' }}>{() => <FestivalTaskListScreen api={festivalApi} mode="assignedToMe" getToken={controller.getToken} />}</Stack.Screen> : null}
+                {['fc', 'fco'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
+                  <>
+                    <Stack.Screen
+                      name="FestivalOverview"
+                      options={{
+                        headerShown: true,
+                        title: 'Festival overview',
+                      }}
+                    >
+                      {() => (
+                        <FestivalOverviewScreen
+                          api={festivalApi}
+                          getToken={controller.getToken}
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="FestivalHeads"
+                      options={{
+                        headerShown: true,
+                        title: 'Heads directory',
+                      }}
+                    >
+                      {() => (
+                        <FestivalHeadsDirectoryScreen
+                          api={festivalApi}
+                          getToken={controller.getToken}
+                        />
+                      )}
+                    </Stack.Screen>
+                  </>
+                ) : null}
+                {state.me.role.trim().toLowerCase() === 'fco' ? (
+                  <Stack.Screen
+                    name="AhContacts"
+                    options={{ headerShown: true, title: 'AH contacts' }}
+                  >
+                    {() => (
+                      <AhContactLookupScreen
+                        api={festivalApi}
+                        verticals={verticals}
+                        getToken={controller.getToken}
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
+                <Stack.Screen
+                  name="Announcements"
+                  options={{ headerShown: true, title: 'Announcements' }}
+                >
+                  {() => (
+                    <FestivalAnnouncementsScreen
+                      api={festivalApi}
+                      mode="feed"
+                      verticals={verticals}
+                      getToken={controller.getToken}
+                    />
+                  )}
+                </Stack.Screen>
+                {['fc', 'fco'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
+                  <>
+                    <Stack.Screen
+                      name="AnnouncementCompose"
+                      options={{
+                        headerShown: true,
+                        title: 'Compose announcement',
+                      }}
+                    >
+                      {() => (
+                        <FestivalAnnouncementsScreen
+                          api={festivalApi}
+                          mode="compose"
+                          verticals={verticals}
+                          getToken={controller.getToken}
+                          canManage
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="AnnouncementSent"
+                      options={{
+                        headerShown: true,
+                        title: 'Sent announcements',
+                      }}
+                    >
+                      {() => (
+                        <FestivalAnnouncementsScreen
+                          api={festivalApi}
+                          mode="sent"
+                          verticals={verticals}
+                          getToken={controller.getToken}
+                          canManage
+                        />
+                      )}
+                    </Stack.Screen>
+                  </>
+                ) : null}
+                {state.me.role.trim().toLowerCase() === 'fc' ? (
+                  <>
+                    <Stack.Screen
+                      name="FestivalTasks"
+                      options={{ headerShown: true, title: 'Festival tasks' }}
+                    >
+                      {({ navigation }) => (
+                        <FestivalTaskListScreen
+                          api={festivalApi}
+                          mode="assignedByMe"
+                          getToken={controller.getToken}
+                          onCreate={() =>
+                            navigation.navigate('FestivalTaskCreate')
+                          }
+                          onOpenTask={(taskId) =>
+                            navigation.navigate('FestivalTaskDetail', {
+                              taskId,
+                              mode: 'assignedByMe',
+                            })
+                          }
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="FestivalTaskCreate"
+                      options={{
+                        headerShown: true,
+                        title: 'Assign festival task',
+                      }}
+                    >
+                      {({ navigation }) => (
+                        <FestivalTaskCreateScreen
+                          api={festivalApi}
+                          getToken={controller.getToken}
+                          onCreated={() => navigation.goBack()}
+                        />
+                      )}
+                    </Stack.Screen>
+                  </>
+                ) : null}
+                {['head', 'fco'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
+                  <Stack.Screen
+                    name="AssignedFestivalTasks"
+                    options={{ headerShown: true, title: 'Tasks from FC' }}
+                  >
+                    {({ navigation }) => (
+                      <FestivalTaskListScreen
+                        api={festivalApi}
+                        mode="assignedToMe"
+                        getToken={controller.getToken}
+                        onOpenTask={(taskId) =>
+                          navigation.navigate('FestivalTaskDetail', {
+                            taskId,
+                            mode: 'assignedToMe',
+                          })
+                        }
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
+                {['fc', 'fco', 'head'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
+                  <Stack.Screen
+                    name="FestivalTaskDetail"
+                    options={{ headerShown: true, title: 'Festival task' }}
+                  >
+                    {({ navigation, route }) => (
+                      <FestivalTaskDetailScreen
+                        api={festivalApi}
+                        mode={route.params.mode}
+                        taskId={route.params.taskId}
+                        getToken={controller.getToken}
+                        onBack={() => navigation.goBack()}
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
               </>
             ) : null}
             {dashboardApi && canNavigateLegacyWorkScreens(state.me.role) ? (

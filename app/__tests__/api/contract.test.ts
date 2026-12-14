@@ -2,6 +2,8 @@ import recordedFixture from '../fixtures/real-api-shapes.json';
 import { ApiClient } from '../../src/api/client';
 import {
   ENDPOINTS,
+  festivalTaskCancelPath,
+  festivalTaskStatusPath,
   verticalAhContactsPath,
 } from '../../src/api/contract';
 import { HttpAuthApi } from '../../src/auth/authApi';
@@ -103,6 +105,8 @@ describe('contract endpoints', () => {
     expect(ENDPOINTS.festivalTaskCancel.path).toBe(
       '/festival-tasks/{task_id}/cancel',
     );
+    expect(festivalTaskStatusPath(7)).toBe('/festival-tasks/7/status');
+    expect(festivalTaskCancelPath(7)).toBe('/festival-tasks/7/cancel');
     expect(ENDPOINTS.festivalAnnouncementPublish.path).toBe(
       '/festival-announcements',
     );
