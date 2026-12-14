@@ -90,10 +90,13 @@ def _pending_request(harness: ApiHarness) -> tuple[int, int]:
 
 
 def _live_task(harness: ApiHarness, **overrides: object) -> int:
-    return make_task(
-        harness.database, creator_id=2, source_vertical_id=1,
-        responsible_vertical_id=2, **overrides,
-    )
+    values: dict[str, object] = {
+        "creator_id": 2,
+        "source_vertical_id": 1,
+        "responsible_vertical_id": 2,
+    }
+    values.update(overrides)
+    return make_task(harness.database, **values)  # type: ignore[arg-type]
 
 
 def _raise(

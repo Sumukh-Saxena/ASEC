@@ -1081,14 +1081,23 @@ def raise_coordination_escalation(
 def list_coordination_escalations(
     request: Request,
     person: PersonDep,
-) -> dict[str, object]:
+) -> Response:
     """The FCO inbox with task details, reason and relevant history."""
     with _request_state(request) as state:
         _authorize(state.connection, person, "COORDINATION_ESCALATION_LIST")
-        items = festival_escalations.fco_inbox(
-            state.connection, actor_person_id=person.person_id
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "escalations": list(
+                        festival_escalations.fco_inbox(
+                            state.connection, actor_person_id=person.person_id
+                        )
+                    )
+                },
+            )
         )
-    return {"escalations": list(items)}
+    return _json_response(payload, status)
 
 
 @router.get("/coordination/escalations/{escalation_id}")
@@ -1096,7 +1105,7 @@ def get_coordination_escalation(
     escalation_id: int,
     request: Request,
     person: PersonDep,
-) -> dict[str, object]:
+) -> Response:
     """FCO sees full detail; the raiser sees status only."""
     with _request_state(request) as state:
         _authorize(
@@ -1105,12 +1114,19 @@ def get_coordination_escalation(
             "COORDINATION_ESCALATION_READ",
             escalation_id,
         )
-        escalation = festival_escalations.read_escalation(
-            state.connection,
-            escalation_id,
-            actor_person_id=person.person_id,
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "escalation": festival_escalations.read_escalation(
+                        state.connection,
+                        escalation_id,
+                        actor_person_id=person.person_id,
+                    )
+                },
+            )
         )
-    return {"escalation": escalation}
+    return _json_response(payload, status)
 
 
 # ---------------------------------------------------------------------------

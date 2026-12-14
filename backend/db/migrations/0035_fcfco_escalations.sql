@@ -15,7 +15,7 @@ CREATE TABLE task_escalation (
     updated_at TEXT NOT NULL,
     handler_person_id INTEGER REFERENCES person (id) ON DELETE RESTRICT,
     CHECK (reason IS NULL OR length(trim(reason)) > 0),
-    CHECK (status IN (
+    CONSTRAINT task_escalation_status_known CHECK (status IN (
         'ESCALATED_TO_FCO', 'RECEIVED', 'UNDER_REVIEW',
         'COORDINATION_IN_PROGRESS', 'RESOLVED'
     )),

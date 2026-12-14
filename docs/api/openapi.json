@@ -413,6 +413,43 @@
         "title": "FestivalAnnouncementBody",
         "type": "object"
       },
+      "FestivalEscalationRaiseBody": {
+        "additionalProperties": false,
+        "description": "One eligible cross-vertical task/request and an optional reason.",
+        "properties": {
+          "item_id": {
+            "minimum": 1.0,
+            "title": "Item Id",
+            "type": "integer"
+          },
+          "item_type": {
+            "enum": [
+              "APPROVAL_REQUEST",
+              "TASK"
+            ],
+            "title": "Item Type",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "item_type",
+          "item_id"
+        ],
+        "title": "FestivalEscalationRaiseBody",
+        "type": "object"
+      },
       "FestivalTaskCancelBody": {
         "additionalProperties": false,
         "description": "``POST /festival-tasks/{task_id}/cancel``; the reason stays optional.",
@@ -1446,6 +1483,96 @@
           }
         },
         "summary": "Verify Otp"
+      }
+    },
+    "/coordination/escalations": {
+      "get": {
+        "description": "The FCO inbox with task details, reason and relevant history.",
+        "operationId": "list_coordination_escalations_coordination_escalations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Coordination Escalations"
+      },
+      "post": {
+        "description": "An involved Head/AH escalates eligible cross-vertical work to FCO.",
+        "operationId": "raise_coordination_escalation_coordination_escalations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalEscalationRaiseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Raise Coordination Escalation"
+      }
+    },
+    "/coordination/escalations/{escalation_id}": {
+      "get": {
+        "description": "FCO sees full detail; the raiser sees status only.",
+        "operationId": "get_coordination_escalation_coordination_escalations__escalation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "escalation_id",
+            "required": true,
+            "schema": {
+              "title": "Escalation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Coordination Escalation"
       }
     },
     "/coordination/nudges": {
