@@ -87,6 +87,8 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "FESTIVAL_TASK_CANCEL": {"FC"},
         "FESTIVAL_ANNOUNCEMENT_PUBLISH": {"FC", "FCO"},
         "FESTIVAL_ANNOUNCEMENT_SENT": {"FC", "FCO"},
+        "COORDINATION_ESCALATION_STATUS": {"FCO"},
+        "COORDINATION_ESCALATION_ACTION": {"FCO"},
         "COORDINATION_ESCALATION_RAISE": {"Head", "AH"},
         "COORDINATION_ESCALATION_LIST": {"FCO"},
         "COORDINATION_ESCALATION_READ": {"Head", "AH", "FCO"},

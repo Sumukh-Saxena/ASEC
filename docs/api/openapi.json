@@ -413,6 +413,23 @@
         "title": "FestivalAnnouncementBody",
         "type": "object"
       },
+      "FestivalEscalationActionBody": {
+        "additionalProperties": false,
+        "description": "One append-only coordination note handled by an FCO.",
+        "properties": {
+          "details": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Details",
+            "type": "string"
+          }
+        },
+        "required": [
+          "details"
+        ],
+        "title": "FestivalEscalationActionBody",
+        "type": "object"
+      },
       "FestivalEscalationRaiseBody": {
         "additionalProperties": false,
         "description": "One eligible cross-vertical task/request and an optional reason.",
@@ -448,6 +465,27 @@
           "item_id"
         ],
         "title": "FestivalEscalationRaiseBody",
+        "type": "object"
+      },
+      "FestivalEscalationStatusBody": {
+        "additionalProperties": false,
+        "description": "One forward status transition handled by an FCO.",
+        "properties": {
+          "status": {
+            "enum": [
+              "RECEIVED",
+              "UNDER_REVIEW",
+              "COORDINATION_IN_PROGRESS",
+              "RESOLVED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "FestivalEscalationStatusBody",
         "type": "object"
       },
       "FestivalTaskCancelBody": {
@@ -1573,6 +1611,102 @@
           }
         },
         "summary": "Get Coordination Escalation"
+      }
+    },
+    "/coordination/escalations/{escalation_id}/actions": {
+      "post": {
+        "description": "An FCO appends a coordination action with actor and time.",
+        "operationId": "add_coordination_escalation_action_coordination_escalations__escalation_id__actions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "escalation_id",
+            "required": true,
+            "schema": {
+              "title": "Escalation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalEscalationActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Coordination Escalation Action"
+      }
+    },
+    "/coordination/escalations/{escalation_id}/status": {
+      "post": {
+        "description": "An FCO advances the lifecycle by one state and is audited as actor.",
+        "operationId": "update_coordination_escalation_status_coordination_escalations__escalation_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "escalation_id",
+            "required": true,
+            "schema": {
+              "title": "Escalation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalEscalationStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Coordination Escalation Status"
       }
     },
     "/coordination/nudges": {

@@ -77,7 +77,12 @@ def main() -> int:
         return 0
     result = pytest(*nodes)
     summaries = SUMMARY.findall(result.stdout)
-    print(summaries[-1].strip("= ") if summaries else f"pytest exited {result.returncode} without a summary")
+    summary = (
+        summaries[-1].strip("= ")
+        if summaries
+        else f"pytest exited {result.returncode} without a summary"
+    )
+    print(summary)
     failures = FAILED.findall(result.stdout)
     if result.returncode:
         print("failing tests:")

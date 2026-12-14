@@ -10,8 +10,8 @@ from backend.db.connection import transaction
 from backend.notification_events import (
     EVENT_FCO_ESCALATION_RECEIVED,
     EVENT_FCO_ESCALATION_STATUS_CHANGED,
-    fco_escalation_status_changed_key,
     fco_escalation_received_key,
+    fco_escalation_status_changed_key,
     stage_notification,
 )
 
@@ -571,7 +571,9 @@ def record_coordination_action(
     _require_fco(actor)
     cleaned = details.strip()
     if not cleaned or len(cleaned) > 1000:
-        raise InvalidFestivalEscalationError("action details must be nonblank and at most 1000 characters")
+        raise InvalidFestivalEscalationError(
+            "action details must be nonblank and at most 1000 characters"
+        )
     with transaction(connection):
         row = connection.execute(
             "SELECT status FROM task_escalation WHERE id = ?", (escalation_id,)
@@ -588,4 +590,7 @@ def record_coordination_action(
                 actor.person_id, actor.role, actor.vertical_id, now,
             ),
         )
-        return {"id": int(cursor.lastrowid), "details": cleaned, "acted_at": now}
+        action_id = cursor.lastrowid
+        if action_id is None:
+            raise FestivalEscalationError("coordination action insert returned no id")
+        return {"id": int(action_id), "details": cleaned, "acted_at": now}
