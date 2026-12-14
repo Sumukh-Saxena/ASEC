@@ -21,6 +21,15 @@ def _through_33(tmp_path: Path) -> Path:
     return directory
 
 
+def _through_34(tmp_path: Path) -> Path:
+    directory = tmp_path / "migrations-through-34"
+    directory.mkdir()
+    for migration in MIGRATIONS_DIR.glob("*.sql"):
+        if int(migration.name[:4]) <= 34:
+            shutil.copy2(migration, directory / migration.name)
+    return directory
+
+
 def test_0034_allows_direct_announcements_and_vertical_audience_join(
     tmp_path: Path,
 ) -> None:
@@ -33,7 +42,7 @@ def test_0034_allows_direct_announcements_and_vertical_audience_join(
             "INSERT INTO person (id, name, phone, role, active, roll_number)"
             " VALUES (1, 'FC Sender', 'synthetic-phone', 'FC', 1, 'R-FC')"
         )
-        assert apply_migrations(connection) == [34]
+        assert apply_migrations(connection, directory=_through_34(tmp_path)) == [34]
 
         columns = {
             str(row["name"])
