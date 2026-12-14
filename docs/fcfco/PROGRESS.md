@@ -26,7 +26,7 @@ Status: S3 complete with known deferred CR1 demo failure; S4a next
 S4a escalation record, eligibility and read APIs. Before code, create `pre-s4a`, then read only PLAN S4a and required AUDIT facts; write test-first contracts and implement migration 0035 plus records and reads. Eligibility remains limited to pending cross-vertical requests and live, not-completed cross-vertical tasks. “Involved Head/AH” is requester, target-vertical recipient, or Head of source/responsible vertical. End with full pytest, Ruff, mypy and OpenAPI check; defer CR1 demo fix until backend slices finish.
 
 ## In-flight
-S4a implementation is committed through `7db9ece`; focused pack -> 201 passed in 62.09s, targeted Ruff passed, mypy succeeded (59 files), OpenAPI regenerated. Starting full suite `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts=`; after it, run full Ruff, mypy and OpenAPI `--check`. The known CR1 demo failure remains deferred.
+S4a verification run was interrupted by a tool runtime reset after output reached 14%; process inspection found no remaining Python/pytest process, and no exit summary was captured. Do not infer a result. Rerun full pytest with output redirected to a task-specific temp log so completion survives tool polling, then run final Ruff/mypy/OpenAPI checks. Existing focused pack remains 201 passed; known CR1 demo issue is still deferred.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
