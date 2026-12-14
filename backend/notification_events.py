@@ -30,6 +30,19 @@ EVENT_CROSS_VERTICAL_DECISION = "CROSS_VERTICAL_DECISION"
 # Phase 11 announcement fan-out label (plan §4.5). One row per recipient.
 EVENT_ANNOUNCEMENT = "ANNOUNCEMENT"
 
+# S2b explicit FCO coordination nudge (SPEC §5.2 item 10). One row per nudge
+# recipient; never a scheduled reminder.
+EVENT_FCO_COORDINATION_NUDGE = "FCO_COORDINATION_NUDGE"
+
+# S4a formal escalation receipt to active FCOs.
+EVENT_FCO_ESCALATION_RECEIVED = "FCO_ESCALATION_RECEIVED"
+EVENT_FCO_ESCALATION_STATUS_CHANGED = "FCO_ESCALATION_STATUS_CHANGED"
+
+# S2c festival-level task assignment (SPEC §4.6). Assignment and every
+# meaningful status change/cancellation reuse these two labels.
+EVENT_FESTIVAL_TASK_ASSIGNED = "FESTIVAL_TASK_ASSIGNED"
+EVENT_FESTIVAL_TASK_STATUS_CHANGED = "FESTIVAL_TASK_STATUS_CHANGED"
+
 # Phase 7 task lifecycle labels (plan §4.4). No other vocabulary is invented.
 EVENT_ASSIGNEE_ACCEPTED = "ASSIGNEE_ACCEPTED"
 EVENT_ASSIGNEE_DENIED = "ASSIGNEE_DENIED"
@@ -61,12 +74,15 @@ def stage_notification(
     task_id: int | None = None,
     approval_request_id: int | None = None,
     announcement_id: int | None = None,
+    festival_task_id: int | None = None,
+    festival_task_history_id: int | None = None,
 ) -> bool:
     """Stage one notification row, returning whether it was newly inserted."""
     cursor = connection.execute(
         "INSERT INTO notification (event_type, recipient_person_id, dedupe_key,"
         " proposal_id, task_id, approval_request_id, announcement_id,"
-        " delivery_state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
+        " festival_task_id, festival_task_history_id, delivery_state, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
         " ON CONFLICT (dedupe_key) DO NOTHING",
         (
             event_type,
@@ -76,6 +92,8 @@ def stage_notification(
             task_id,
             approval_request_id,
             announcement_id,
+            festival_task_id,
+            festival_task_history_id,
             created_at,
         ),
     )
@@ -105,3 +123,41 @@ def cross_vertical_decision_key(request_id: int, person_id: int) -> str:
 def announcement_key(announcement_id: int, person_id: int) -> str:
     """Dedupe key for one announcement delivered to one recipient (plan §4.5)."""
     return f"{EVENT_ANNOUNCEMENT}:{announcement_id}:{person_id}"
+
+
+def fco_coordination_nudge_key(
+    item_type: str, item_id: int, person_id: int, history_id: int
+) -> str:
+    """Dedupe key for one explicit nudge of one item to one recipient.
+
+    The audit row id keeps a later, legitimate nudge (after the cooldown) from
+    colliding with the earlier one while a retry of the same write is still
+    deduplicated by the notification row it already staged.
+    """
+    return (
+        f"{EVENT_FCO_COORDINATION_NUDGE}:{item_type}:{item_id}:"
+        f"{person_id}:{history_id}"
+    )
+
+
+def fco_escalation_received_key(escalation_id: int, person_id: int) -> str:
+    """Dedupe key for one received-escalation notification per FCO."""
+    return f"{EVENT_FCO_ESCALATION_RECEIVED}:{escalation_id}:{person_id}"
+
+
+def fco_escalation_status_changed_key(
+    escalation_id: int, action_id: int, person_id: int
+) -> str:
+    """Dedupe one status-change notice per escalation action and recipient."""
+    return f"{EVENT_FCO_ESCALATION_STATUS_CHANGED}:{escalation_id}:{action_id}:{person_id}"
+
+
+def festival_task_event_key(
+    event_type: str, task_id: int, person_id: int, history_id: int
+) -> str:
+    """Dedupe key for one festival-task event delivered to one person.
+
+    The history row id distinguishes each legitimate status change/cancellation
+    while a retry of the same write still hits the same key and inserts nothing.
+    """
+    return f"{event_type}:{task_id}:{person_id}:{history_id}"

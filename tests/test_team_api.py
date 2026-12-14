@@ -17,6 +17,8 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from backend import team  # noqa: E402
+from backend.db.connection import connect  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH2_ROLL,
@@ -197,6 +199,24 @@ def test_an_admin_is_refused_the_team_view(harness: ApiHarness) -> None:
     assert _denials(harness) == ["TEAM_READ"]
 
 
+@pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
+def test_fc_fco_are_denied_by_the_team_service(
+    harness: ApiHarness, role: str, person_id: int
+) -> None:
+    connection = connect(harness.database)
+    try:
+        connection.execute(
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (?, ?, ?, ?, 1, ?)",
+            (person_id, role, f"ph-{role}", role, f"R-{role}"),
+        )
+        with pytest.raises(team.TeamAuthorizationError) as caught:
+            team.team_overview(connection, actor_person_id=person_id)
+        assert caught.value.reason == team.REASON_NOT_VERTICAL
+    finally:
+        connection.close()
+
+
 def test_an_inactive_volunteer_is_not_listed(harness: ApiHarness) -> None:
     """Person 5 is inactive and reports to AH One; the roster excludes them."""
     response = harness.call(
@@ -228,3 +248,268 @@ def test_the_ah_target_must_be_in_the_heads_vertical_even_when_inactive(
     )
 
     assert response.status == 403
+
+
+# ---------------------------------------------------------------------------
+# CR3 - GET /team/{person_id}/tasks (owner change request 2026-12-13)
+# ---------------------------------------------------------------------------
+
+from backend import approvals, tasks  # noqa: E402
+
+AH_VERT2_ID = 12
+VOLUNTEER_VERT2_ID = 13
+
+
+def _seed_cr3(harness: ApiHarness) -> None:
+    add_person(
+        harness.database,
+        person_id=AH_VERT2_ID,
+        name="AH Three",
+        role="AH",
+        roll_number="R-AH3",
+        discord_id="100000000000000012",
+        vertical_id=2,
+    )
+    add_person(
+        harness.database,
+        person_id=VOLUNTEER_VERT2_ID,
+        name="Volunteer Five",
+        role="Volunteer",
+        roll_number="R-VOL5",
+        discord_id="100000000000000013",
+        vertical_id=2,
+        reports_to=3,
+    )
+
+
+def _task_body(
+    *,
+    source_vertical_id: int = 1,
+    task_type: str = "INTERNAL",
+    assignee_person_ids: tuple[int, ...] = (4,),
+    responsible_vertical_id: int | None = None,
+    description: str = "Arrange the generator",
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "source_vertical_id": source_vertical_id,
+        "task_type": task_type,
+        "assignment_mode": "EXPLICIT",
+        "description": description,
+        "assignee_person_ids": list(assignee_person_ids),
+    }
+    if responsible_vertical_id is not None:
+        body["responsible_vertical_id"] = responsible_vertical_id
+    return body
+
+
+def _create_task(
+    harness: ApiHarness, roll: str, body: dict[str, object]
+) -> int:
+    response = harness.call(
+        "POST",
+        "/tasks",
+        headers=_headers(harness, roll),
+        json_body=body,
+    )
+    assert response.status == 201, response.body
+    return int(response.json()["task"]["id"])
+
+
+def _person_tasks(harness: ApiHarness, roll: str, person_id: int) -> object:
+    return harness.call(
+        "GET",
+        f"/team/{person_id}/tasks",
+        headers=_headers(harness, roll),
+    )
+
+
+def test_cr3_head_reads_an_ahs_current_tasks(harness: ApiHarness) -> None:
+    _seed_cr3(harness)
+    created = _create_task(harness, HEAD_ROLL, _task_body(assignee_person_ids=(9,)))
+
+    response = _person_tasks(harness, HEAD_ROLL, 9)
+
+    assert response.status == 200, response.body
+    payload = response.json()
+    assert payload["person_id"] == 9
+    assert [item["id"] for item in payload["tasks"]] == [created]
+    item = payload["tasks"][0]
+    assert set(item) == {
+        "id",
+        "description",
+        "status",
+        "vertical",
+        "task_state",
+        "assignment_status",
+    }
+    assert item["description"] == "Arrange the generator"
+    assert item["status"] == "NOT_REQUIRED"
+    assert item["vertical"] == {"id": 1, "name": "Logistics"}
+    assert item["task_state"] == "NOT_STARTED"
+    assert item["assignment_status"] == "AWAITING"
+
+
+def test_cr3_ah_reads_own_volunteers_tasks(harness: ApiHarness) -> None:
+    assigned = _create_task(
+        harness, HEAD_ROLL, _task_body(assignee_person_ids=(4,))
+    )
+
+    response = _person_tasks(harness, AH_ROLL, 4)
+
+    assert response.status == 200, response.body
+    assert [item["id"] for item in response.json()["tasks"]] == [assigned]
+
+
+def test_cr3_head_reads_a_volunteer_under_a_scoped_ah(harness: ApiHarness) -> None:
+    _seed_cr3(harness)
+    assigned = _create_task(
+        harness, AH_ROLL, _task_body(assignee_person_ids=(4,))
+    )
+
+    response = _person_tasks(harness, HEAD_ROLL, 4)
+
+    assert response.status == 200, response.body
+    assert [item["id"] for item in response.json()["tasks"]] == [assigned]
+
+
+def test_cr3_excludes_completed_cancelled_and_denied_tasks(
+    harness: ApiHarness,
+) -> None:
+    _seed_cr3(harness)
+    connection = connect(harness.database)
+    try:
+        completed = _create_task(
+            harness, HEAD_ROLL, _task_body(assignee_person_ids=(4,))
+        )
+        tasks.set_agreement(connection, completed, 4, 4, "ACCEPTED")
+        tasks.update_work_status(connection, completed, 4, "IN_PROGRESS")
+        tasks.update_work_status(connection, completed, 4, "COMPLETED")
+
+        cancelled = _create_task(
+            harness, HEAD_ROLL, _task_body(assignee_person_ids=(4,))
+        )
+        tasks.cancel_task(connection, cancelled, 2, "No longer needed")
+
+        denied = _create_task(
+            harness,
+            AH_ROLL,
+            _task_body(
+                task_type="CROSS_VERTICAL",
+                assignee_person_ids=(AH_VERT2_ID,),
+                responsible_vertical_id=2,
+            ),
+        )
+        request_id = int(
+            connection.execute(
+                "SELECT id FROM approval_request WHERE task_id = ?", (denied,)
+            ).fetchone()["id"]
+        )
+        approvals.decide_request(
+            connection, request_id, actor_person_id=8, decision="DENIED"
+        )
+    finally:
+        connection.close()
+
+    volunteer = _person_tasks(harness, AH_ROLL, 4)
+    ah = _person_tasks(harness, HEAD_ROLL, 3)
+
+    assert volunteer.status == 200, volunteer.body
+    assert volunteer.json()["tasks"] == []
+    assert ah.status == 200, ah.body
+    assert denied not in {item["id"] for item in ah.json()["tasks"]}
+
+
+def test_cr3_filters_tasks_outside_the_viewers_verticals(
+    harness: ApiHarness,
+) -> None:
+    _seed_cr3(harness)
+    visible = _create_task(
+        harness, HEAD_ROLL, _task_body(assignee_person_ids=(4,))
+    )
+    hidden = _create_task(
+        harness,
+        HEAD2_ROLL,
+        _task_body(
+            source_vertical_id=2,
+            assignee_person_ids=(VOLUNTEER_VERT2_ID,),
+            description="Decor-only work",
+        ),
+    )
+
+    response = _person_tasks(harness, HEAD_ROLL, VOLUNTEER_VERT2_ID)
+
+    assert response.status == 200, response.body
+    ids = {item["id"] for item in response.json()["tasks"]}
+    assert hidden not in ids
+    assert visible not in ids  # different person's task
+    assert ids == set()
+
+
+def test_cr3_out_of_scope_people_are_refused_and_recorded(
+    harness: ApiHarness,
+) -> None:
+    _seed_cr3(harness)
+
+    head_other = _person_tasks(harness, HEAD2_ROLL, 3)
+    ah_other_volunteer = _person_tasks(harness, AH_ROLL, 11)
+
+    assert head_other.status == 403
+    assert ah_other_volunteer.status == 403
+    assert _denials(harness) == [
+        "TEAM_PERSON_TASKS_READ",
+        "TEAM_PERSON_TASKS_READ",
+    ]
+
+
+@pytest.mark.parametrize(
+    "roll",
+    [VOLUNTEER_ROLL, ADMIN_ROLL],
+)
+def test_cr3_volunteer_and_admin_are_refused(
+    harness: ApiHarness, roll: str
+) -> None:
+    response = _person_tasks(harness, roll, 4)
+    assert response.status == 403
+    assert _denials(harness) == ["TEAM_PERSON_TASKS_READ"]
+
+
+def test_cr3_fc_and_fco_are_refused(harness: ApiHarness) -> None:
+    connection = connect(harness.database)
+    try:
+        with connection:
+            for person_id, role in ((50, "FC"), (51, "FCO")):
+                connection.execute(
+                    "INSERT INTO person"
+                    " (id, name, discord_user_id, phone, role, active, roll_number)"
+                    " VALUES (?, ?, ?, ?, ?, 1, ?)",
+                    (
+                        person_id,
+                        role,
+                        f"user-{person_id}",
+                        f"ph-{person_id}",
+                        role,
+                        f"R-{role}",
+                    ),
+                )
+    finally:
+        connection.close()
+
+    fc = _person_tasks(harness, "R-FC", 4)
+    fco = _person_tasks(harness, "R-FCO", 4)
+
+    assert fc.status == 403
+    assert fco.status == 403
+    assert _denials(harness) == [
+        "TEAM_PERSON_TASKS_READ",
+        "TEAM_PERSON_TASKS_READ",
+    ]
+
+
+def test_cr3_route_is_a_non_matrix_operation(harness: ApiHarness) -> None:
+    from backend.api.matrix import NON_MATRIX_ROUTE_OPERATIONS, OPERATIONS, ROUTE_OPERATIONS
+
+    assert ROUTE_OPERATIONS[("GET", "/team/{person_id}/tasks")] is not None
+    name = ROUTE_OPERATIONS[("GET", "/team/{person_id}/tasks")]
+    assert name == "TEAM_PERSON_TASKS_READ"
+    assert name in NON_MATRIX_ROUTE_OPERATIONS
+    assert OPERATIONS[name].allowed_roles == frozenset({"Head", "AH"})

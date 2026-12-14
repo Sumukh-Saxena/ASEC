@@ -25,6 +25,11 @@ import { PushController } from './src/push/pushController';
 import { KeychainSecureStorage } from './src/session/keychainSecureStorage';
 import { SessionStore } from './src/session/sessionStore';
 import { HttpTeamApi, TeamApi } from './src/teamApi';
+import { FestivalApi, HttpFestivalApi } from './src/festival/festivalApi';
+import {
+  CoordinationApi,
+  HttpCoordinationApi,
+} from './src/coordination/coordinationApi';
 
 export interface DefaultApp {
   controller: SessionController;
@@ -33,6 +38,8 @@ export interface DefaultApp {
   tasksApi: TasksApi;
   dashboardApi: DashboardApi;
   teamApi: TeamApi;
+  festivalApi: FestivalApi;
+  coordinationApi: CoordinationApi;
 }
 
 export function createDefaultApp(): DefaultApp {
@@ -47,6 +54,8 @@ export function createDefaultApp(): DefaultApp {
   const tasksApi = new HttpTasksApi(client);
   const dashboardApi = new HttpDashboardApi(client);
   const teamApi = new HttpTeamApi(client);
+  const festivalApi = new HttpFestivalApi(client);
+  const coordinationApi = new HttpCoordinationApi(client);
   const consent = new HttpConsentApi(client);
   const push = new PushController({
     messaging: firebasePushMessaging,
@@ -55,7 +64,16 @@ export function createDefaultApp(): DefaultApp {
   });
   const options: SessionControllerOptions = { api, store, push, consent };
   controller = new SessionController(options);
-  return { controller, push, notificationsApi, tasksApi, dashboardApi, teamApi };
+  return {
+    controller,
+    push,
+    notificationsApi,
+    tasksApi,
+    dashboardApi,
+    teamApi,
+    festivalApi,
+    coordinationApi,
+  };
 }
 
 export function createDefaultController(): SessionController {
@@ -69,6 +87,8 @@ export interface AppProps {
   tasksApi?: TasksApi;
   dashboardApi?: DashboardApi;
   teamApi?: TeamApi;
+  festivalApi?: FestivalApi;
+  coordinationApi?: CoordinationApi;
 }
 
 export default function App({
@@ -78,6 +98,8 @@ export default function App({
   tasksApi: providedTasksApi,
   dashboardApi: providedDashboardApi,
   teamApi: providedTeamApi,
+  festivalApi: providedFestivalApi,
+  coordinationApi: providedCoordinationApi,
 }: AppProps = {}) {
   const [app] = useState<{
     controller: SessionController;
@@ -86,6 +108,8 @@ export default function App({
     tasksApi?: TasksApi;
     dashboardApi?: DashboardApi;
     teamApi?: TeamApi;
+    festivalApi?: FestivalApi;
+    coordinationApi?: CoordinationApi;
   }>(() =>
     provided
       ? {
@@ -95,6 +119,8 @@ export default function App({
           tasksApi: providedTasksApi,
           dashboardApi: providedDashboardApi,
           teamApi: providedTeamApi,
+          festivalApi: providedFestivalApi,
+          coordinationApi: providedCoordinationApi,
         }
       : createDefaultApp(),
   );
@@ -130,6 +156,8 @@ export default function App({
         tasksApi={app.tasksApi}
         dashboardApi={app.dashboardApi}
         teamApi={app.teamApi}
+        festivalApi={app.festivalApi}
+        coordinationApi={app.coordinationApi}
       />
     </SafeAreaProvider>
   );

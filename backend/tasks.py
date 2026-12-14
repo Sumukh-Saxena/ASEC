@@ -1277,12 +1277,14 @@ def reassign_task(
             additions: list[int] = []
             for person_id in add_ids:
                 person = connection.execute(
-                    "SELECT id, active FROM person WHERE id = ?", (person_id,)
+                    "SELECT id, active, role FROM person WHERE id = ?", (person_id,)
                 ).fetchone()
                 if person is None:
                     raise TaskStateError("ASSIGNEE_NOT_FOUND")
                 if int(person["active"]) != 1:
                     raise TaskStateError("ASSIGNEE_INACTIVE")
+                if str(person["role"]).strip().casefold() in {"fc", "fco"}:
+                    raise TaskStateError("ASSIGNEE_ROLE_NOT_ALLOWED")
                 if (
                     person_id not in remove_ids
                     and _active_assignment(connection, task_id, person_id)

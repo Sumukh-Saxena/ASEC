@@ -233,6 +233,88 @@ def test_roster_check_prints_counts_only(
     assert _count_people(database) == 0
 
 
+@pytest.mark.parametrize(
+    "role,roll,discord,phone",
+    [
+        ("FC", "FAKE-FC-01", "900000000000000007", "+15550100007"),
+        ("FCO", "FAKE-FCO-01", "900000000000000008", "+15550100008"),
+    ],
+)
+def test_fc_fco_roster_rows_need_no_manager_or_verticals(
+    tmp_path: Path,
+    role: str,
+    roll: str,
+    discord: str,
+    phone: str,
+) -> None:
+    database = _database(tmp_path)
+    csv_path = _csv(tmp_path, f"{roll},{role} Person,{discord},{phone},{role},,,1")
+
+    report = validate_roster(csv_path, known_vertical_ids=frozenset({1, 2}))
+
+    assert report.ok
+    assert report.rows[0].role == role
+    assert report.rows[0].vertical_ids == ()
+    assert report.rows[0].reports_to_roll_number is None
+    connection = connect(database)
+    try:
+        assert apply_roster(connection, report.rows) == 1
+    finally:
+        connection.close()
+    person = _people(database)[roll]
+    assert person["role"] == role
+    assert person["manager_roll"] is None
+    assert person["vertical_ids"] == []
+
+
+@pytest.mark.parametrize(
+    "role,roll,discord,phone",
+    [
+        ("FC", "FAKE-FC-02", "900000000000000009", "+15550100009"),
+        ("FCO", "FAKE-FCO-02", "900000000000000010", "+15550100010"),
+    ],
+)
+def test_fc_fco_roster_rows_cannot_name_a_manager(
+    tmp_path: Path,
+    role: str,
+    roll: str,
+    discord: str,
+    phone: str,
+) -> None:
+    csv_path = _csv(
+        tmp_path,
+        VALID_ROWS[0],
+        f"{roll},{role} Person,{discord},{phone},{role},FAKE-ADMIN-01,,1",
+    )
+
+    report = validate_roster(csv_path, known_vertical_ids=frozenset({1, 2}))
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (3, "ROLE_CANNOT_HAVE_MANAGER")
+    ]
+
+
+def test_roster_check_displays_fc_and_fco_counts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database = _database(tmp_path)
+    csv_path = _csv(
+        tmp_path,
+        "FAKE-FC-03,Festival Chief,900000000000000011,+15550100011,FC,,,1",
+        "FAKE-FCO-03,Festival Coordinator,900000000000000012,+15550100012,FCO,,,1",
+    )
+
+    code, out, err = _run(
+        capsys, ["roster-check", str(csv_path), "--db", str(database)]
+    )
+
+    assert code == 0
+    assert err == ""
+    assert "FC=1" in out
+    assert "FCO=1" in out
+
+
 def test_roster_check_previews_manager_role_to_report_role_pairs(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -766,6 +848,8 @@ def test_seed_fake_prints_roll_numbers_by_role_and_has_the_expected_shape(
     assert "Head: FAKE-" in out
     assert "AH: FAKE-" in out
     assert "Volunteer: FAKE-" in out
+    assert "FC: none" in out
+    assert "FCO: none" in out
     assert "Inactive: FAKE-" in out
 
     connection = connect(tmp_path / "shape.db")

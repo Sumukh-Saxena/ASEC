@@ -222,6 +222,29 @@ export interface MyAssignment {
 export interface TeamMember { person_id: number; name: string; role: string }
 export interface TeamResponse { members: TeamMember[] }
 
+/** CR1: active AH id/name pairs of one vertical, for assignee selection only. */
+export interface AhSummary { person_id: number; name: string }
+export interface VerticalAhListResponse { ahs: AhSummary[] }
+
+/** CR3: one subordinate's current task, read-only and without contacts. */
+export interface PersonTaskItem {
+  id: number;
+  description: string;
+  status: string;
+  vertical: { id: number; name: string };
+  task_state: string;
+  assignment_status: string;
+}
+
+export interface PersonTasksResponse {
+  person_id: number;
+  tasks: PersonTaskItem[];
+}
+
+export function personTasksPath(personId: number): string {
+  return `/team/${personId}/tasks`;
+}
+
 export interface TaskItem {
   id: number;
   proposal_id: number | null;
@@ -315,6 +338,263 @@ export interface VerticalSummary {
 
 export interface VerticalListResponse {
   verticals: VerticalSummary[];
+}
+
+export interface FestivalOverviewHead {
+  person_id: number;
+  name: string;
+}
+
+export interface FestivalTaskProgress {
+  total: number;
+  completed: number;
+  in_progress: number;
+  not_started: number;
+}
+
+export interface FestivalOverviewVertical {
+  vertical_id: number;
+  name: string;
+  heads: FestivalOverviewHead[];
+  task_progress: FestivalTaskProgress;
+}
+
+export interface FestivalOverviewResponse {
+  verticals: FestivalOverviewVertical[];
+}
+
+export interface FestivalHeadDirectoryEntry {
+  person_id: number;
+  name: string;
+  phone: string;
+  verticals: Array<{ vertical_id: number; name: string }>;
+}
+
+export interface FestivalHeadsResponse {
+  heads: FestivalHeadDirectoryEntry[];
+}
+
+export interface AhContact {
+  person_id: number;
+  name: string;
+  phone: string;
+}
+
+export interface AhContactsResponse {
+  vertical_id: number;
+  ah_contacts: AhContact[];
+}
+
+export interface FestivalTaskAssignee {
+  person_id: number;
+  name: string;
+  role: 'Head' | 'FCO';
+}
+
+export interface FestivalTaskAssigneesResponse {
+  assignees: FestivalTaskAssignee[];
+}
+
+export interface FestivalTask {
+  id: number;
+  assigner: { person_id: number; name: string; role: string };
+  assignee: { person_id: number; name: string; role: string };
+  description: string;
+  status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+  cancellation_reason: string | null;
+  cancelled_by_person_id: number | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FestivalTasksResponse { festival_tasks: FestivalTask[] }
+export interface FestivalTaskResponse { festival_task: FestivalTask }
+export interface FestivalAnnouncement {
+  id: number;
+  sender_person_id: number;
+  sender_name: string;
+  content: string;
+  published_at: string;
+  vertical_ids: number[];
+}
+export interface FestivalAnnouncementsResponse { announcements: FestivalAnnouncement[] }
+export interface FestivalAnnouncementPublishResponse {
+  announcement: FestivalAnnouncement;
+  notification_count: number;
+}
+export interface FestivalTaskCreateRequest { assignee_person_id: number; description: string }
+export interface FestivalTaskStatusRequest { status: 'IN_PROGRESS' | 'COMPLETED' }
+export interface FestivalTaskCancelRequest { reason?: string }
+export interface FestivalAnnouncementPublishRequest {
+  content: string;
+  vertical_ids: number[] | null;
+  all_verticals: boolean;
+}
+
+export interface CoordinationPendingRequest {
+  request_id: number;
+  task_id: number;
+  requester_person_id: number;
+  requester_name: string;
+  request_message: string | null;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  task_description: string;
+  created_at: string;
+  elapsed_seconds: number;
+}
+
+export interface CoordinationDecidedRequest {
+  request_id: number;
+  task_id: number;
+  decision: string;
+  decision_message: string | null;
+  decider_person_id: number;
+  decider_name: string;
+  decider_role: string;
+  decided_at: string;
+}
+
+export interface CoordinationOutstandingTask {
+  task_id: number;
+  description: string;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  approval_state: string;
+  assignment_mode: string;
+  people_needed: number | null;
+  people_needed_unlimited: boolean;
+  accepted_count: number;
+  completed_count: number;
+  created_at: string;
+  elapsed_seconds: number;
+}
+
+export interface CoordinationTrackingResponse {
+  pending_requests: CoordinationPendingRequest[];
+  decided_requests: CoordinationDecidedRequest[];
+  outstanding_tasks: CoordinationOutstandingTask[];
+}
+
+export type CoordinationItemType = 'APPROVAL_REQUEST' | 'TASK';
+
+export interface NudgeRequest {
+  item_type: CoordinationItemType;
+  item_id: number;
+}
+
+export interface NudgeResponse {
+  item_type: CoordinationItemType;
+  item_id: number;
+  nudged_person_ids: number[];
+  skipped_person_ids: number[];
+  notified: number;
+}
+
+export type EscalationStatus =
+  | 'ESCALATED_TO_FCO'
+  | 'RECEIVED'
+  | 'UNDER_REVIEW'
+  | 'COORDINATION_IN_PROGRESS'
+  | 'RESOLVED';
+
+export interface EscalationAction {
+  id: number;
+  action_type: string;
+  old_status: EscalationStatus | null;
+  new_status: EscalationStatus | null;
+  details: string | null;
+  actor_person_id: number;
+  actor_name: string;
+  actor_role: string;
+  acted_at: string;
+}
+
+export interface EscalationHistoryEntry {
+  id: number;
+  field_name: string;
+  old_value: string | null;
+  new_value: string | null;
+  changed_at: string;
+  actor_role: string | null;
+}
+
+export interface EscalationTaskSummary {
+  id: number;
+  description: string;
+  task_type: string;
+  approval_state: string;
+  cancellation: string;
+  created_at: string;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  request_message: string | null;
+}
+
+export interface Escalation {
+  id: number;
+  task_id?: number;
+  approval_request_id?: number | null;
+  reason: string | null;
+  status: EscalationStatus;
+  raised_at: string;
+  updated_at: string;
+  raised_by?: { person_id: number; name: string; role: string };
+  handler_person_id?: number | null;
+  task?: EscalationTaskSummary;
+  history?: EscalationAction[];
+  task_history?: EscalationHistoryEntry[];
+}
+
+export interface EscalationListResponse {
+  escalations: Escalation[];
+}
+
+export interface EscalationResponse {
+  escalation: Escalation;
+}
+
+export interface EscalationStatusRequest {
+  status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>;
+}
+
+export interface EscalationActionRequest {
+  details: string;
+}
+
+export function verticalAhsPath(verticalId: number): string {
+  return `/verticals/${verticalId}/ahs`;
+}
+
+export function verticalAhContactsPath(verticalId: number): string {
+  return `/verticals/${verticalId}/ah-contacts`;
+}
+
+export function festivalTaskStatusPath(taskId: number): string {
+  return `/festival-tasks/${taskId}/status`;
+}
+
+export function festivalTaskCancelPath(taskId: number): string {
+  return `/festival-tasks/${taskId}/cancel`;
+}
+
+export function escalationPath(escalationId: number): string {
+  return `/coordination/escalations/${escalationId}`;
+}
+
+export function escalationStatusPath(escalationId: number): string {
+  return `/coordination/escalations/${escalationId}/status`;
+}
+
+export function escalationActionPath(escalationId: number): string {
+  return `/coordination/escalations/${escalationId}/actions`;
 }
 
 export interface ApprovalRequest {
@@ -583,6 +863,105 @@ export const ENDPOINTS = {
     operation: 'list_verticals_verticals_get',
     sessionBearing: true,
   },
+  verticalAhs: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/ahs',
+    operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
+    sessionBearing: true,
+  },
+  festivalOverview: {
+    method: 'GET',
+    path: '/festival/overview',
+    operation: 'festival_overview_festival_overview_get',
+    sessionBearing: true,
+  },
+  festivalHeads: {
+    method: 'GET',
+    path: '/festival/heads',
+    operation: 'festival_heads_directory_festival_heads_get',
+    sessionBearing: true,
+  },
+  festivalTaskAssignees: {
+    method: 'GET', path: '/festival-tasks/assignees',
+    operation: 'festival_task_assignees_festival_tasks_assignees_get', sessionBearing: true,
+  },
+  festivalTaskCreate: {
+    method: 'POST', path: '/festival-tasks',
+    operation: 'create_festival_task_festival_tasks_post', sessionBearing: true,
+  },
+  festivalTasksAssignedByMe: {
+    method: 'GET', path: '/festival-tasks/assigned-by-me',
+    operation: 'list_festival_tasks_assigned_by_me_festival_tasks_assigned_by_me_get', sessionBearing: true,
+  },
+  festivalTasksAssignedToMe: {
+    method: 'GET', path: '/festival-tasks/assigned-to-me',
+    operation: 'list_festival_tasks_assigned_to_me_festival_tasks_assigned_to_me_get', sessionBearing: true,
+  },
+  festivalTaskStatus: {
+    method: 'POST', path: '/festival-tasks/{task_id}/status',
+    operation: 'update_festival_task_status_festival_tasks__task_id__status_post', sessionBearing: true,
+  },
+  festivalTaskCancel: {
+    method: 'POST', path: '/festival-tasks/{task_id}/cancel',
+    operation: 'cancel_festival_task_festival_tasks__task_id__cancel_post', sessionBearing: true,
+  },
+  festivalAnnouncementPublish: {
+    method: 'POST', path: '/festival-announcements',
+    operation: 'publish_festival_announcement_festival_announcements_post', sessionBearing: true,
+  },
+  festivalAnnouncementFeed: {
+    method: 'GET', path: '/festival-announcements/feed',
+    operation: 'festival_announcement_feed_festival_announcements_feed_get', sessionBearing: true,
+  },
+  festivalAnnouncementSent: {
+    method: 'GET', path: '/festival-announcements/sent',
+    operation: 'festival_announcements_sent_festival_announcements_sent_get', sessionBearing: true,
+  },
+  coordinationTracking: {
+    method: 'GET',
+    path: '/coordination/tracking',
+    operation: 'coordination_tracking_coordination_tracking_get',
+    sessionBearing: true,
+  },
+  coordinationNudge: {
+    method: 'POST',
+    path: '/coordination/nudges',
+    operation: 'send_coordination_nudge_coordination_nudges_post',
+    sessionBearing: true,
+  },
+  escalationList: {
+    method: 'GET',
+    path: '/coordination/escalations',
+    operation: 'list_coordination_escalations_coordination_escalations_get',
+    sessionBearing: true,
+  },
+  escalationRead: {
+    method: 'GET',
+    path: '/coordination/escalations/{escalation_id}',
+    operation:
+      'get_coordination_escalation_coordination_escalations__escalation_id__get',
+    sessionBearing: true,
+  },
+  escalationStatus: {
+    method: 'POST',
+    path: '/coordination/escalations/{escalation_id}/status',
+    operation:
+      'update_coordination_escalation_status_coordination_escalations__escalation_id__status_post',
+    sessionBearing: true,
+  },
+  escalationAction: {
+    method: 'POST',
+    path: '/coordination/escalations/{escalation_id}/actions',
+    operation:
+      'add_coordination_escalation_action_coordination_escalations__escalation_id__actions_post',
+    sessionBearing: true,
+  },
+  verticalAhContacts: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/ah-contacts',
+    operation: 'fco_ah_contacts_verticals__vertical_id__ah_contacts_get',
+    sessionBearing: true,
+  },
   healthz: {
     method: 'GET',
     path: '/healthz',
@@ -711,6 +1090,7 @@ export const ENDPOINTS = {
   },
   team: { method: 'GET', path: '/team', operation: 'team_overview_team_get', sessionBearing: true },
   teamMembers: { method: 'GET', path: '/team/{person_id}/members', operation: 'team_members_team__person_id__members_get', sessionBearing: true },
+  teamPersonTasks: { method: 'GET', path: '/team/{person_id}/tasks', operation: 'team_person_tasks_team__person_id__tasks_get', sessionBearing: true },
 } as const;
 
 export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];

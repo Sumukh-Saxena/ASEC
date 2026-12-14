@@ -137,6 +137,7 @@ function makeFakeDashboardApi(
       has_more: { review_queue: false, tasks: false, people: false, approvals: false, cross_vertical_tasks: false },
     } as DashboardHeadResponse)),
     manager: jest.fn(async () => ({ manager: null })),
+    ahs: jest.fn(async () => ({ ahs: [] })),
   };
 }
 
@@ -544,6 +545,7 @@ describe('S2 reassign', () => {
       decideApproval: jest.fn(),
       head: jest.fn(),
       manager: jest.fn(async () => ({ manager: null })),
+      ahs: jest.fn(async () => ({ ahs: [] })),
     };
     const tasksApi = makeFakeTasksApi();
     await renderDetail(CREATOR_AH, tasksApi, dashboardApi);

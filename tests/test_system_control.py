@@ -233,6 +233,31 @@ def test_a_non_admin_cannot_change_a_switch_and_the_denial_is_recorded(
     assert is_processing_paused(conn) is False
 
 
+@pytest.mark.parametrize("role,person_id", [("FC", 20), ("FCO", 21)])
+def test_fc_fco_cannot_change_system_controls(
+    conn: sqlite3.Connection, role: str, person_id: int
+) -> None:
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, role, f"ph-{role}", role, f"R-{role}"),
+    )
+
+    with pytest.raises(SystemControlAuthorizationError) as caught:
+        pause(conn, control=PROCESSING, actor_person_id=person_id, now=_NOW)
+
+    assert caught.value.reason == "NOT_ROLE"
+    assert is_processing_paused(conn) is False
+    denial = conn.execute(
+        "SELECT * FROM authorization_denial WHERE actor_person_id = ?"
+        " ORDER BY id DESC LIMIT 1",
+        (person_id,),
+    ).fetchone()
+    assert denial is not None
+    assert denial["operation"] == "SYSTEM_PAUSE"
+    assert denial["reason"] == "NOT_ROLE"
+
+
 def test_an_inactive_admin_cannot_change_a_switch(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE person SET active = 0 WHERE id = 6")
     with pytest.raises(AuthorizationError):

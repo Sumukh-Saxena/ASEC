@@ -10,6 +10,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import MigrationError, apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 _ALPHA = "CREATE TABLE alpha (id INTEGER PRIMARY KEY);"
 _BETA = "CREATE TABLE beta (id INTEGER PRIMARY KEY);"
@@ -335,7 +336,7 @@ def test_real_migrations_reapply_cleanly_after_a_populated_database(
     """
     connection = connect(tmp_path / "phase7-fresh.db")
     try:
-        assert apply_migrations(connection) == list(range(1, 31))
+        assert apply_migrations(connection) == list(range(1, LATEST_MIGRATION_VERSION + 1))
 
         connection.execute("INSERT INTO vertical (id, name) VALUES (1, 'Tech')")
         connection.execute(
@@ -421,7 +422,7 @@ def test_real_migrations_reapply_cleanly_after_a_populated_database(
         )
 
         assert apply_migrations(connection) == []
-        assert _versions(connection) == list(range(1, 31))
+        assert _versions(connection) == list(range(1, LATEST_MIGRATION_VERSION + 1))
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:
         connection.close()

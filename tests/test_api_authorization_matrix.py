@@ -110,6 +110,15 @@ def harness(tmp_path: Path) -> ApiHarness:
         vertical_id=1,
         reports_to=9,
     )
+    add_person(
+        built.database,
+        person_id=12,
+        name="AH Three",
+        role="AH",
+        roll_number="R-AH3",
+        discord_id="100000000000000012",
+        vertical_id=2,
+    )
     return built
 
 
@@ -244,11 +253,10 @@ def _acceptance_proposal(harness: ApiHarness, sender: int, kind: str) -> int:
             harness.database,
             sender_person_id=sender,
             ptype="TASK",
-            assignment_mode="OPEN",
-            people_needed=1,
-            people_needed_unlimited=0,
+            assignment_mode="EXPLICIT",
             task_type="CROSS_VERTICAL",
             responsible_vertical_id=2,
+            assignees=(("AH Three", "RESOLVED", 12, "NAME_MATCH"),),
         )
     return make_proposal(
         harness.database,
@@ -760,6 +768,8 @@ def test_every_domain_route_is_bounded_by_its_matrix_cells() -> None:
         if not operation.matrix_operations:
             continue
         ceiling = _matrix_roles(*operation.matrix_operations)
+        if name in {"APPROVAL_LIST", "APPROVAL_READ", "APPROVAL_DECIDE"}:
+            ceiling |= {"FCO"}
         assert operation.allowed_roles <= ceiling, name
 
 
@@ -804,6 +814,95 @@ def test_an_inactive_person_is_refused_everywhere_with_inactive(
     assert rows
     assert rows[0]["reason"] == "INACTIVE"
     assert rows[0]["subject_id"] == 1
+
+
+@pytest.mark.parametrize("role", ["FC", "FCO"])
+def test_fc_fco_are_limited_to_common_routes_registered_today(
+    tmp_path: Path, role: str
+) -> None:
+    """Every current route defaults to deny except explicit role-scoped grants.
+
+    Future festival-task and AH-contact routes are intentionally not required
+    here; their slices add their own route-scoped tests when those routes exist.
+    The four existing FR-AUT-04 columns remain unchanged.
+    """
+    database = tmp_path / f"default-deny-{role.lower()}.db"
+    seed_database(database)
+    person_id = 50 if role == "FC" else 51
+    connection = connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
+            " VALUES (?, ?, ?, ?, NULL, 1, ?)",
+            (person_id, role, f"ph-{role}", role, f"R-{role}"),
+        )
+        connection.commit()
+
+        common_allowlist = {
+            "AUTH_LOGOUT",
+            "ME",
+            "ME_MANAGER",
+            "ME_CONSENT_READ",
+            "ME_CONSENT_ACCEPT",
+            "VERTICAL_LIST",
+            "NOTIFICATION_LIST",
+            "NOTIFICATION_READ",
+            "PUSH_ENDPOINT_REGISTER",
+            "PUSH_ENDPOINT_DEACTIVATE",
+            "FESTIVAL_ANNOUNCEMENT_FEED",
+        }
+        fco_allowlist = {
+            "APPROVAL_LIST",
+            "APPROVAL_READ",
+            "APPROVAL_DECIDE",
+            "COORDINATION_TRACKING",
+            "COORDINATION_NUDGE",
+            "FESTIVAL_OVERVIEW",
+            "FESTIVAL_HEADS_DIRECTORY",
+            "AH_CONTACT_LOOKUP",
+            "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+            "FESTIVAL_TASK_STATUS",
+            "FESTIVAL_ANNOUNCEMENT_PUBLISH",
+            "FESTIVAL_ANNOUNCEMENT_SENT",
+            "COORDINATION_ESCALATION_LIST",
+            "COORDINATION_ESCALATION_READ",
+            "COORDINATION_ESCALATION_STATUS",
+            "COORDINATION_ESCALATION_ACTION",
+        }
+        fc_allowlist = {
+            "FESTIVAL_OVERVIEW",
+            "FESTIVAL_HEADS_DIRECTORY",
+            "FESTIVAL_TASK_ASSIGNEES",
+            "FESTIVAL_TASK_CREATE",
+            "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+            "FESTIVAL_TASK_CANCEL",
+            "FESTIVAL_ANNOUNCEMENT_PUBLISH",
+            "FESTIVAL_ANNOUNCEMENT_SENT",
+        }
+        for _route, operation in sorted(ROUTE_OPERATIONS.items()):
+            row = OPERATIONS[operation]
+            if row.public:
+                continue
+            if operation in common_allowlist:
+                authorize_route(
+                    connection, person_id=person_id, operation=operation
+                )
+            elif role == "FCO" and operation in fco_allowlist:
+                authorize_route(
+                    connection, person_id=person_id, operation=operation
+                )
+            elif role == "FC" and operation in fc_allowlist:
+                authorize_route(
+                    connection, person_id=person_id, operation=operation
+                )
+            else:
+                with pytest.raises(RouteAuthorizationError) as caught:
+                    authorize_route(
+                        connection, person_id=person_id, operation=operation
+                    )
+                assert caught.value.reason == "NOT_ROLE"
+    finally:
+        connection.close()
 
 
 def test_ac20_a_volunteer_cannot_claim_outside_their_vertical(

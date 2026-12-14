@@ -30,7 +30,7 @@ from backend import approvals
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
 from backend.notification_events import EVENT_CROSS_VERTICAL_DECISION
-from backend.review import accept_proposal
+from backend.review import AcceptanceBlockedError, accept_proposal
 from backend.tasks import visible_tasks
 
 # --- scenario constants ---------------------------------------------------
@@ -49,6 +49,7 @@ VOLUNTEER3 = 12
 VOL_V2_B = 14
 HEAD_V2_B = 15
 AH_V2_B = 16
+FCO = 17
 
 _SOURCE_VERTICAL = 1
 _RESPONSIBLE_VERTICAL = 2
@@ -133,6 +134,15 @@ def _seed_world(conn: sqlite3.Connection) -> None:
     )
 
 
+def _festival_role(conn: sqlite3.Connection, person_id: int, role: str) -> None:
+    """A festival-level role with no vertical membership or manager."""
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, f"{role} Coordinator", f"phone-{person_id}", role, f"R-{role}"),
+    )
+
+
 @pytest.fixture()
 def conn() -> Iterator[sqlite3.Connection]:
     connection = connect(":memory:")
@@ -175,8 +185,10 @@ def _make_proposal(
         (message_id,),
     )
     if assignees is None:
+        # CR1 (owner 2026-12-13): a cross-vertical task is assigned to a named
+        # active AH of the responsible vertical, never to a volunteer.
         assignees = (
-            (("Ravi", "RESOLVED", VOL_V2, "NAME_MATCH"),)
+            (("Kabir", "RESOLVED", AH_V2, "NAME_MATCH"),)
             if assignment_mode == "EXPLICIT"
             else ()
         )
@@ -297,6 +309,41 @@ def test_non_recipient_read_is_denied_and_recorded(
     assert str(denial["subject_type"]) == "approval_request"
     assert int(denial["subject_id"]) == request_id
     assert int(denial["actor_person_id"]) == actor
+
+
+@pytest.mark.parametrize("role,actor", [("FC", 50), ("FCO", 51)])
+def test_fc_denied_but_fco_can_use_pending_cross_vertical_approval(
+    conn: sqlite3.Connection, role: str, actor: int
+) -> None:
+    request_id, _ = _accept_request(conn)
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (actor, role, f"ph-{role}", role, f"R-{role}"),
+    )
+
+    if role == "FC":
+        with pytest.raises(approvals.ApprovalAuthorizationError):
+            approvals.get_approval_request(conn, request_id, actor_person_id=actor)
+        with pytest.raises(approvals.ApprovalAuthorizationError):
+            approvals.decide_request(
+                conn, request_id, actor_person_id=actor, decision="APPROVED"
+            )
+        denials = _denials(conn)
+        assert len(denials) == 2
+        assert all(
+            str(row["reason"]) == approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED
+            for row in denials
+        )
+    else:
+        assert approvals.get_approval_request(
+            conn, request_id, actor_person_id=actor
+        ).request_id == request_id
+        result = approvals.decide_request(
+            conn, request_id, actor_person_id=actor, decision="APPROVED"
+        )
+        assert result.changed is True
+        assert _denials(conn) == []
 
 
 def test_inactive_recipient_read_is_denied_and_recorded(
@@ -560,7 +607,7 @@ def test_approve_flips_state_without_bumping_version_and_goes_live(
     assert int(task["version"]) == 1
     assert result.changed is True
 
-    visible = visible_tasks(conn, viewer_person_id=VOL_V2)
+    visible = visible_tasks(conn, viewer_person_id=HEAD_V2)
     assert [summary.id for summary in visible] == [task_id]
 
 
@@ -579,7 +626,7 @@ def test_deny_keeps_task_hidden_and_keeps_the_decision(
     task = conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
     assert str(task["approval_state"]) == "DENIED"
     assert str(task["cancellation"]) == "ACTIVE"
-    assert visible_tasks(conn, viewer_person_id=VOL_V2) == ()
+    assert visible_tasks(conn, viewer_person_id=HEAD_V2) == ()
     (decision,) = _decision_rows(conn)
     assert str(decision["decision"]) == "DENIED"
     assert str(decision["decision_message"]) == "not this week"
@@ -789,38 +836,26 @@ def test_approval_stages_requester_and_explicit_assignee_rows(
 
     assignments = _events(conn, "TASK_ASSIGNED")
     (assignee_row,) = assignments
-    assert int(assignee_row["recipient_person_id"]) == VOL_V2
+    assert int(assignee_row["recipient_person_id"]) == AH_V2
     assert int(assignee_row["task_id"]) == task_id
     assert assignee_row["approval_request_id"] is None
-    assert str(assignee_row["dedupe_key"]) == f"TASK_ASSIGNED:{task_id}:{VOL_V2}"
+    assert str(assignee_row["dedupe_key"]) == f"TASK_ASSIGNED:{task_id}:{AH_V2}"
 
     assert _events(conn, "OPEN_TASK_AVAILABLE") == []
     assert result.notified == 2
 
 
-def test_approval_of_open_task_notifies_responsible_volunteers(
+def test_cross_vertical_open_request_can_never_reach_an_approval(
     conn: sqlite3.Connection,
 ) -> None:
-    """FR-XV-05: OPEN approval goes live to the responsible vertical's pool."""
-    request_id, task_id = _accept_request(
-        conn, assignment_mode="OPEN", people_needed=2
-    )
-    result = approvals.decide_request(
-        conn, request_id, actor_person_id=HEAD_V2, decision="APPROVED"
-    )
+    """CR1: OPEN is not a cross-vertical mode, so nothing is staged at all."""
+    with pytest.raises(AcceptanceBlockedError) as excinfo:
+        _accept_request(conn, assignment_mode="OPEN", people_needed=2)
 
-    available = _events(conn, "OPEN_TASK_AVAILABLE")
-    assert sorted(int(row["recipient_person_id"]) for row in available) == [
-        VOL_V2,
-        VOL_V2_B,
-    ]
-    assert all(int(row["task_id"]) == task_id for row in available)
-    assert all(
-        str(row["dedupe_key"]) == f"OPEN_TASK_AVAILABLE:{task_id}:{int(row['recipient_person_id'])}"
-        for row in available
-    )
-    assert _events(conn, "TASK_ASSIGNED") == []
-    assert result.notified == 3  # requester + two responsible volunteers
+    assert excinfo.value.code == "TASK_MODE_CONTRADICTION"
+    assert _notifications(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM approval_request").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM task").fetchone()[0] == 0
 
 
 def test_denial_notifies_only_the_requester(
@@ -876,9 +911,9 @@ def test_inactive_assignee_is_not_notified_on_approval(
 ) -> None:
     """FR-XV-05: only active assignees are told; inactive rows stay intact."""
     request_id, _ = _accept_request(conn)
-    conn.execute("UPDATE person SET active = 0 WHERE id = ?", (VOL_V2,))
+    conn.execute("UPDATE person SET active = 0 WHERE id = ?", (AH_V2,))
     result = approvals.decide_request(
-        conn, request_id, actor_person_id=AH_V2, decision="APPROVED"
+        conn, request_id, actor_person_id=HEAD_V2, decision="APPROVED"
     )
     assert _events(conn, "TASK_ASSIGNED") == []
     assert result.notified == 1  # requester only
@@ -988,3 +1023,112 @@ def test_the_approver_is_not_recorded_as_the_assigner(
     ).fetchone()
     assert after is not None
     assert int(after["assigned_by_person_id"]) == AH
+
+
+def test_fco_without_verticals_can_read_and_decide_pending_cross_vertical_request(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    request_id, task_id = _accept_request(conn)
+
+    pending = approvals.list_pending_approvals(conn, actor_person_id=FCO)
+    assert [item.request_id for item in pending] == [request_id]
+    assert approvals.get_approval_request(
+        conn, request_id, actor_person_id=FCO
+    ).task_id == task_id
+
+    result = approvals.decide_request(
+        conn,
+        request_id,
+        actor_person_id=FCO,
+        decision="APPROVED",
+    )
+    assert result.changed is True
+    assert result.decided_by == FCO
+    late = approvals.decide_request(
+        conn,
+        request_id,
+        actor_person_id=AH_V2,
+        decision="DENIED",
+    )
+    assert late.changed is False
+    assert (late.decision, late.decided_by) == ("APPROVED", FCO)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM approval_decision WHERE request_id = ?", (request_id,)
+    ).fetchone()[0] == 1
+    history = conn.execute(
+        "SELECT actor_role, actor_vertical_id FROM task_history"
+        " WHERE task_id = ? AND field_name = 'approval_state'",
+        (task_id,),
+    ).fetchone()
+    assert tuple(history) == ("FCO", None)
+    assert conn.execute(
+        "SELECT COUNT(*) FROM person_vertical WHERE person_id = ?", (FCO,)
+    ).fetchone()[0] == 0
+
+
+def test_fco_cannot_overwrite_an_existing_target_ah_decision(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    request_id, _task_id = _accept_request(conn)
+    first = approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="DENIED"
+    )
+    assert first.changed is True
+
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.decide_request(
+            conn, request_id, actor_person_id=FCO, decision="APPROVED"
+        )
+
+    row = conn.execute(
+        "SELECT decided_by, decision FROM approval_decision WHERE request_id = ?",
+        (request_id,),
+    ).fetchone()
+    assert (int(row["decided_by"]), str(row["decision"])) == (AH_V2, "DENIED")
+    assert conn.execute("SELECT COUNT(*) FROM approval_decision").fetchone()[0] == 1
+    assert str(_denials(conn)[-1]["reason"]) == (
+        approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED
+    )
+
+
+def test_fco_cannot_read_or_decide_an_ordinary_same_vertical_task(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    proposal_id = _make_proposal(
+        conn,
+        task_type="INTERNAL",
+        responsible_vertical_id=_SOURCE_VERTICAL,
+        assignment_mode="OPEN",
+        people_needed=1,
+    )
+    accept_proposal(
+        conn,
+        proposal_id,
+        actor_person_id=AH,
+        expected_revision_number=None,
+    )
+    task_id = int(conn.execute("SELECT id FROM task ORDER BY id DESC LIMIT 1").fetchone()["id"])
+    request_id = int(
+        conn.execute(
+            "INSERT INTO approval_request (task_id, requested_by, created_at)"
+            " VALUES (?, ?, '2026-01-01T10:00:00+00:00')",
+            (task_id, AH),
+        ).lastrowid
+        or 0
+    )
+
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.get_approval_request(conn, request_id, actor_person_id=FCO)
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.decide_request(
+            conn,
+            request_id,
+            actor_person_id=FCO,
+            decision="APPROVED",
+        )
+    assert conn.execute(
+        "SELECT COUNT(*) FROM approval_decision WHERE request_id = ?", (request_id,)
+    ).fetchone()[0] == 0

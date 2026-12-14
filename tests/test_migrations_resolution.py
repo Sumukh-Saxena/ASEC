@@ -22,6 +22,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 _RESOLUTION_TABLES = {
     "proposal_decision",
@@ -196,7 +197,7 @@ def test_reapplying_the_migrations_is_idempotent(tmp_path: Path) -> None:
         # Phase 7 added the 0016-0018 schema window, Phase 9 added 0019-0021 and
         # Phase 10 added 0022; the shared count expectation bumps to 22 with them
         # (PB-3/PB-5/PB-6).
-        assert [row["version"] for row in rows] == list(range(1, 31))
+        assert [row["version"] for row in rows] == list(range(1, LATEST_MIGRATION_VERSION + 1))
     finally:
         connection.close()
 

@@ -17,12 +17,19 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
 from backend.authorization import AuthorizationError, record_denial
 from backend.config import DISCORD_BOT_TOKEN_KEY, Config, NotificationSettings
+from backend.coordination import (
+    ITEM_TYPE_APPROVAL_REQUEST,
+    ITEM_TYPE_TASK,
+    NUDGE_FIELD_NAME,
+    NUDGE_REASON_PREFIX,
+)
 from backend.db.connection import transaction
 from backend.discord_adapter import DEFAULT_BASE_URL, PostTransport
 from backend.notification_events import (
@@ -31,6 +38,11 @@ from backend.notification_events import (
     EVENT_ASSIGNEE_DENIED,
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_CROSS_VERTICAL_REQUEST,
+    EVENT_FCO_COORDINATION_NUDGE,
+    EVENT_FCO_ESCALATION_RECEIVED,
+    EVENT_FCO_ESCALATION_STATUS_CHANGED,
+    EVENT_FESTIVAL_TASK_ASSIGNED,
+    EVENT_FESTIVAL_TASK_STATUS_CHANGED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
     EVENT_OPEN_TASK_AVAILABLE,
     EVENT_PROPOSAL_READY,
@@ -359,8 +371,9 @@ def _notification_row(
     connection: sqlite3.Connection, notification_id: int
 ) -> sqlite3.Row:
     row = connection.execute(
-        "SELECT n.id, n.event_type, n.recipient_person_id, n.proposal_id,"
+        "SELECT n.id, n.event_type, n.recipient_person_id, n.dedupe_key, n.proposal_id,"
         " n.task_id, n.approval_request_id, n.announcement_id,"
+        " n.festival_task_id, n.festival_task_history_id,"
         " n.delivery_state, n.created_at, r.read_at"
         " FROM notification AS n"
         " LEFT JOIN notification_read AS r ON r.notification_id = n.id"
@@ -395,6 +408,34 @@ def _task_row(connection: sqlite3.Connection, task_id: int) -> sqlite3.Row:
 
 def _task_description(task: sqlite3.Row) -> str:
     return str(task["description"])
+
+
+def _coordination_nudge_actor_name(
+    connection: sqlite3.Connection,
+    *,
+    task_id: int,
+    item_type: str,
+    item_id: int,
+    recipient_person_id: int,
+) -> str:
+    """The FCO who nudged this recipient, read from the append-only audit row."""
+    row = connection.execute(
+        "SELECT p.name FROM task_history AS h"
+        " JOIN person AS p ON p.id = h.actor_person_id"
+        " WHERE h.task_id = ? AND h.field_name = ? AND h.new_value = ?"
+        " AND h.reason = ? ORDER BY h.id DESC LIMIT 1",
+        (
+            task_id,
+            NUDGE_FIELD_NAME,
+            f"{item_type}:{item_id}",
+            f"{NUDGE_REASON_PREFIX}{recipient_person_id}",
+        ),
+    ).fetchone()
+    if row is None:
+        raise NotificationRenderError(
+            "coordination nudge has no matching audit row"
+        )
+    return str(row["name"])
 
 
 def _person_name(connection: sqlite3.Connection, person_id: int) -> str:
@@ -563,8 +604,10 @@ def _render_event(
             connection, "approval_request", int(row["approval_request_id"])
         )
         decision = connection.execute(
-            "SELECT decision, decision_message FROM approval_decision"
-            " WHERE request_id = ?",
+            "SELECT d.decision, d.decision_message, p.name AS decider_name,"
+            " p.role AS decider_role FROM approval_decision AS d"
+            " JOIN person AS p ON p.id = d.decided_by"
+            " WHERE d.request_id = ?",
             (int(request["id"]),),
         ).fetchone()
         if decision is None:
@@ -572,7 +615,13 @@ def _render_event(
                 f"approval request {int(request['id'])} has no decision"
             )
         word = "approved" if str(decision["decision"]) == "APPROVED" else "denied"
-        body = f"Your cross-vertical request was {word}."
+        if str(decision["decider_role"]).strip().casefold() == "fco":
+            if int(row["recipient_person_id"]) == int(request["requested_by"]):
+                body = f"Your cross-vertical request was {word} by FCO {decision['decider_name']}."
+            else:
+                body = f"The cross-vertical request was {word} by FCO {decision['decider_name']}."
+        else:
+            body = f"Your cross-vertical request was {word}."
         message = decision["decision_message"]
         if message is not None:
             body = f"{body} Decision message: {message}"
@@ -589,6 +638,13 @@ def _render_event(
         announcement = _subject_row(
             connection, "announcement", int(row["announcement_id"])
         )
+        if announcement["audience_type"] == "FCFCO":
+            content = announcement["content"]
+            if content is None:
+                raise NotificationRenderError(
+                    f"announcement {int(announcement['id'])} has no content"
+                )
+            return ("Festival announcement", str(content), None)
         proposal = _subject_row(
             connection, "proposal", int(announcement["proposal_id"])
         )
@@ -598,6 +654,143 @@ def _render_event(
                 f"announcement {int(announcement['id'])} has no accepted description"
             )
         return ("Announcement", str(description), None)
+
+    if event_type == EVENT_FCO_COORDINATION_NUDGE:
+        recipient_id = int(row["recipient_person_id"])
+        if row["approval_request_id"] is not None:
+            request_id = int(row["approval_request_id"])
+            request = _subject_row(connection, "approval_request", request_id)
+            task = _task_row(connection, int(request["task_id"]))
+            name = _coordination_nudge_actor_name(
+                connection,
+                task_id=int(request["task_id"]),
+                item_type=ITEM_TYPE_APPROVAL_REQUEST,
+                item_id=request_id,
+                recipient_person_id=recipient_id,
+            )
+            message = request["request_message"]
+            detail = (
+                _task_description(task)
+                if message is None or str(message).strip() == ""
+                else str(message)
+            )
+            return (
+                "Coordination nudge",
+                f"FCO {name} nudged you to decide this cross-vertical request:"
+                f" {detail}",
+                f"/approvals/{request_id}",
+            )
+        if row["task_id"] is not None:
+            task_id = int(row["task_id"])
+            task = _task_row(connection, task_id)
+            name = _coordination_nudge_actor_name(
+                connection,
+                task_id=task_id,
+                item_type=ITEM_TYPE_TASK,
+                item_id=task_id,
+                recipient_person_id=recipient_id,
+            )
+            return (
+                "Coordination nudge",
+                f"FCO {name} nudged you about this cross-vertical task:"
+                f" {_task_description(task)}",
+                f"/tasks/{task_id}",
+            )
+        raise NotificationRenderError(
+            "coordination nudge has no approval request or task subject"
+        )
+
+    if event_type == EVENT_FCO_ESCALATION_RECEIVED:
+        task_id = row["task_id"]
+        if task_id is None:
+            raise NotificationRenderError("escalation notification has no task subject")
+        escalation = connection.execute(
+            "SELECT id, reason FROM task_escalation WHERE task_id = ?",
+            (int(task_id),),
+        ).fetchone()
+        if escalation is None:
+            raise NotificationRenderError("escalation notification has no record")
+        task = _task_row(connection, int(task_id))
+        reason = escalation["reason"]
+        body = f"A cross-vertical task was escalated: {_task_description(task)}"
+        if reason is not None:
+            body = f"{body} Reason: {reason}"
+        return (
+            "Cross-vertical task escalated",
+            body,
+            f"/coordination/escalations/{int(escalation['id'])}",
+        )
+
+    if event_type == EVENT_FCO_ESCALATION_STATUS_CHANGED:
+        task_id = row["task_id"]
+        if task_id is None:
+            raise NotificationRenderError("escalation status notice has no task subject")
+        key_parts = str(row["dedupe_key"]).rsplit(":", 3)
+        if len(key_parts) != 4:
+            raise NotificationRenderError("escalation status notice has an invalid dedupe key")
+        try:
+            escalation_id = int(key_parts[1])
+            action_id = int(key_parts[2])
+        except ValueError as error:
+            raise NotificationRenderError(
+                "escalation status notice has an invalid dedupe key"
+            ) from error
+        escalation = connection.execute(
+            "SELECT e.id, a.new_status, p.name AS actor_name"
+            " FROM task_escalation AS e"
+            " JOIN task_escalation_action AS a ON a.escalation_id = e.id"
+            " JOIN person AS p ON p.id = a.actor_person_id"
+            " WHERE e.id = ? AND e.task_id = ? AND a.id = ?"
+            " AND a.action_type = 'STATUS_CHANGED'",
+            (escalation_id, int(task_id), action_id),
+        ).fetchone()
+        if escalation is None:
+            raise NotificationRenderError("escalation status notice has no status history")
+        return (
+            "Escalation status updated",
+            f"FCO {escalation['actor_name']} updated the escalation to {escalation['new_status']}.",
+            f"/coordination/escalations/{int(escalation['id'])}",
+        )
+
+    if event_type == EVENT_FESTIVAL_TASK_ASSIGNED:
+        task = _subject_row(
+            connection, "festival_task", int(row["festival_task_id"])
+        )
+        return (
+            "Festival task assigned",
+            f"Festival task assigned to you: {task['description']}",
+            f"/festival-tasks/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_FESTIVAL_TASK_STATUS_CHANGED:
+        task = _subject_row(
+            connection, "festival_task", int(row["festival_task_id"])
+        )
+        history_id = row["festival_task_history_id"]
+        if history_id is None:
+            status = str(task["status"])
+        else:
+            history = connection.execute(
+                "SELECT new_value FROM festival_task_history WHERE id = ?"
+                " AND festival_task_id = ?",
+                (int(history_id), int(task["id"])),
+            ).fetchone()
+            if history is None:
+                raise NotificationRenderError(
+                    f"festival task notification {int(row['id'])} has no matching history"
+                )
+            status = str(history["new_value"])
+        if status == "CANCELLED":
+            return (
+                "Festival task cancelled",
+                f"Festival task cancelled: {task['description']}",
+                f"/festival-tasks/{int(task['id'])}",
+            )
+        return (
+            "Festival task updated",
+            f"Festival task {status}: {task['description']}",
+            f"/festival-tasks/{int(task['id'])}",
+        )
 
     raise NotificationRenderError(f"no renderer for event type {event_type!r}")
 
@@ -1104,6 +1297,15 @@ def _announcement_recipients(
             " AND reports_to = ? ORDER BY id",
             (int(ah_person_id),),
         ).fetchall()
+    elif audience_type == "FCFCO":
+        rows = connection.execute(
+            "SELECT DISTINCT p.id FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " JOIN announcement_audience_vertical AS av"
+            " ON av.vertical_id = pv.vertical_id"
+            " WHERE av.announcement_id = ? AND p.active = 1 ORDER BY p.id",
+            (int(announcement["id"]),),
+        ).fetchall()
     else:
         raise NotificationRenderError(f"unknown audience type {audience_type!r}")
     return tuple(int(row["id"]) for row in rows)
@@ -1123,27 +1325,34 @@ def fan_out_announcement(
     """
     announcement = connection.execute(
         "SELECT id, proposal_id, audience_type, audience_vertical_id,"
-        " audience_ah_person_id FROM announcement WHERE id = ?",
+        " audience_ah_person_id, content FROM announcement WHERE id = ?",
         (announcement_id,),
     ).fetchone()
     if announcement is None:
         raise AnnouncementNotFoundError(announcement_id)
-    proposal = connection.execute(
-        "SELECT description FROM proposal WHERE id = ?",
-        (int(announcement["proposal_id"]),),
-    ).fetchone()
-    if proposal is None:
-        raise NotificationRenderError(
-            f"announcement {announcement_id} has no proposal"
-        )
-    if proposal["description"] is None:
-        raise NotificationRenderError(
-            f"announcement {announcement_id} has no accepted description"
-        )
+    if announcement["audience_type"] == "FCFCO":
+        if announcement["content"] is None:
+            raise NotificationRenderError(
+                f"announcement {announcement_id} has no content"
+            )
+    else:
+        proposal = connection.execute(
+            "SELECT description FROM proposal WHERE id = ?",
+            (int(announcement["proposal_id"]),),
+        ).fetchone()
+        if proposal is None or proposal["description"] is None:
+            raise NotificationRenderError(
+                f"announcement {announcement_id} has no accepted description"
+            )
 
     recipients = _announcement_recipients(connection, announcement)
     created_at = _utc_now() if now is None else now
-    with transaction(connection):
+    write_scope = (
+        nullcontext(connection)
+        if connection.in_transaction
+        else transaction(connection)
+    )
+    with write_scope:
         staged = 0
         for person_id in recipients:
             if stage_notification(

@@ -376,6 +376,178 @@
         ],
         "type": "object"
       },
+      "FestivalAnnouncementBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-announcements`` with a strict, explicit audience.",
+        "properties": {
+          "all_verticals": {
+            "default": false,
+            "title": "All Verticals",
+            "type": "boolean"
+          },
+          "content": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Content",
+            "type": "string"
+          },
+          "vertical_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vertical Ids"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "FestivalAnnouncementBody",
+        "type": "object"
+      },
+      "FestivalEscalationActionBody": {
+        "additionalProperties": false,
+        "description": "One append-only coordination note handled by an FCO.",
+        "properties": {
+          "details": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Details",
+            "type": "string"
+          }
+        },
+        "required": [
+          "details"
+        ],
+        "title": "FestivalEscalationActionBody",
+        "type": "object"
+      },
+      "FestivalEscalationRaiseBody": {
+        "additionalProperties": false,
+        "description": "One eligible cross-vertical task/request and an optional reason.",
+        "properties": {
+          "item_id": {
+            "minimum": 1.0,
+            "title": "Item Id",
+            "type": "integer"
+          },
+          "item_type": {
+            "enum": [
+              "APPROVAL_REQUEST",
+              "TASK"
+            ],
+            "title": "Item Type",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "item_type",
+          "item_id"
+        ],
+        "title": "FestivalEscalationRaiseBody",
+        "type": "object"
+      },
+      "FestivalEscalationStatusBody": {
+        "additionalProperties": false,
+        "description": "One forward status transition handled by an FCO.",
+        "properties": {
+          "status": {
+            "enum": [
+              "RECEIVED",
+              "UNDER_REVIEW",
+              "COORDINATION_IN_PROGRESS",
+              "RESOLVED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "FestivalEscalationStatusBody",
+        "type": "object"
+      },
+      "FestivalTaskCancelBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-tasks/{task_id}/cancel``; the reason stays optional.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "FestivalTaskCancelBody",
+        "type": "object"
+      },
+      "FestivalTaskCreateBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-tasks`` (S2c): one FC festival-level assignment.",
+        "properties": {
+          "assignee_person_id": {
+            "minimum": 1.0,
+            "title": "Assignee Person Id",
+            "type": "integer"
+          },
+          "description": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assignee_person_id",
+          "description"
+        ],
+        "title": "FestivalTaskCreateBody",
+        "type": "object"
+      },
+      "FestivalTaskStatusBody": {
+        "additionalProperties": false,
+        "description": "``POST /festival-tasks/{task_id}/status`` (S2c).",
+        "properties": {
+          "status": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "FestivalTaskStatusBody",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -387,6 +559,31 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "NudgeBody": {
+        "additionalProperties": false,
+        "description": "``POST /coordination/nudges`` (S2b): one explicit item nudge.",
+        "properties": {
+          "item_id": {
+            "minimum": 1.0,
+            "title": "Item Id",
+            "type": "integer"
+          },
+          "item_type": {
+            "enum": [
+              "APPROVAL_REQUEST",
+              "TASK"
+            ],
+            "title": "Item Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_type",
+          "item_id"
+        ],
+        "title": "NudgeBody",
         "type": "object"
       },
       "OtpRequestBody": {
@@ -1326,6 +1523,250 @@
         "summary": "Verify Otp"
       }
     },
+    "/coordination/escalations": {
+      "get": {
+        "description": "The FCO inbox with task details, reason and relevant history.",
+        "operationId": "list_coordination_escalations_coordination_escalations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Coordination Escalations"
+      },
+      "post": {
+        "description": "An involved Head/AH escalates eligible cross-vertical work to FCO.",
+        "operationId": "raise_coordination_escalation_coordination_escalations_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalEscalationRaiseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Raise Coordination Escalation"
+      }
+    },
+    "/coordination/escalations/{escalation_id}": {
+      "get": {
+        "description": "FCO sees full detail; the raiser sees status only.",
+        "operationId": "get_coordination_escalation_coordination_escalations__escalation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "escalation_id",
+            "required": true,
+            "schema": {
+              "title": "Escalation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Coordination Escalation"
+      }
+    },
+    "/coordination/escalations/{escalation_id}/actions": {
+      "post": {
+        "description": "An FCO appends a coordination action with actor and time.",
+        "operationId": "add_coordination_escalation_action_coordination_escalations__escalation_id__actions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "escalation_id",
+            "required": true,
+            "schema": {
+              "title": "Escalation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalEscalationActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Coordination Escalation Action"
+      }
+    },
+    "/coordination/escalations/{escalation_id}/status": {
+      "post": {
+        "description": "An FCO advances the lifecycle by one state and is audited as actor.",
+        "operationId": "update_coordination_escalation_status_coordination_escalations__escalation_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "escalation_id",
+            "required": true,
+            "schema": {
+              "title": "Escalation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalEscalationStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Coordination Escalation Status"
+      }
+    },
+    "/coordination/nudges": {
+      "post": {
+        "description": "Send one explicit in-app nudge to an eligible item's current targets.",
+        "operationId": "send_coordination_nudge_coordination_nudges_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NudgeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Coordination Nudge"
+      }
+    },
+    "/coordination/tracking": {
+      "get": {
+        "description": "FCO-only pending/decided requests and outstanding cross-vertical work.",
+        "operationId": "coordination_tracking_coordination_tracking_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Coordination Tracking Coordination Tracking Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Coordination Tracking"
+      }
+    },
     "/dashboard/admin": {
       "get": {
         "description": "FR-UI-05: festival counts, backlog and stop/resume flags.",
@@ -1408,6 +1849,323 @@
           }
         },
         "summary": "Volunteer Dashboard"
+      }
+    },
+    "/festival-announcements": {
+      "post": {
+        "description": "FC/FCO publishes to one/multiple selected verticals or all snapshot IDs.",
+        "operationId": "publish_festival_announcement_festival_announcements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalAnnouncementBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Festival Announcement"
+      }
+    },
+    "/festival-announcements/feed": {
+      "get": {
+        "description": "Feed of direct festival announcements matching current membership.",
+        "operationId": "festival_announcement_feed_festival_announcements_feed_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Announcement Feed Festival Announcements Feed Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Announcement Feed"
+      }
+    },
+    "/festival-announcements/sent": {
+      "get": {
+        "description": "Private sent view for the requesting FC/FCO.",
+        "operationId": "festival_announcements_sent_festival_announcements_sent_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Announcements Sent Festival Announcements Sent Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Announcements Sent"
+      }
+    },
+    "/festival-tasks": {
+      "post": {
+        "description": "FC assigns one festival-level task to an active Head or FCO.",
+        "operationId": "create_festival_task_festival_tasks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalTaskCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Festival Task"
+      }
+    },
+    "/festival-tasks/assigned-by-me": {
+      "get": {
+        "description": "FC sees only festival tasks they assigned.",
+        "operationId": "list_festival_tasks_assigned_by_me_festival_tasks_assigned_by_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Festival Tasks Assigned By Me Festival Tasks Assigned By Me Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Festival Tasks Assigned By Me"
+      }
+    },
+    "/festival-tasks/assigned-to-me": {
+      "get": {
+        "description": "Head/FCO sees only received festival tasks, including cancelled ones.",
+        "operationId": "list_festival_tasks_assigned_to_me_festival_tasks_assigned_to_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Festival Tasks Assigned To Me Festival Tasks Assigned To Me Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Festival Tasks Assigned To Me"
+      }
+    },
+    "/festival-tasks/assignees": {
+      "get": {
+        "description": "FC-only read of active Head/FCO identities without contact fields.",
+        "operationId": "list_festival_task_assignees_festival_tasks_assignees_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Festival Task Assignees Festival Tasks Assignees Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Festival Task Assignees"
+      }
+    },
+    "/festival-tasks/{task_id}/cancel": {
+      "post": {
+        "description": "The assigning FC cancels their unfinished festival task.",
+        "operationId": "cancel_festival_task_festival_tasks__task_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalTaskCancelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Festival Task"
+      }
+    },
+    "/festival-tasks/{task_id}/status": {
+      "post": {
+        "description": "Head/FCO assignee advances their own festival task status.",
+        "operationId": "update_festival_task_status_festival_tasks__task_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FestivalTaskStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Festival Task Status"
+      }
+    },
+    "/festival/heads": {
+      "get": {
+        "description": "FC/FCO organization-wide directory of active Heads and phone contacts.",
+        "operationId": "festival_heads_directory_festival_heads_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Heads Directory Festival Heads Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Heads Directory"
+      }
+    },
+    "/festival/overview": {
+      "get": {
+        "description": "FC/FCO high-level vertical and aggregate task progress view.",
+        "operationId": "festival_overview_festival_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Festival Overview Festival Overview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Festival Overview"
       }
     },
     "/healthz": {
@@ -2402,6 +3160,48 @@
         "summary": "Team Members"
       }
     },
+    "/team/{person_id}/tasks": {
+      "get": {
+        "description": "CR3: a subordinate's current tasks, read-only and scope-filtered.",
+        "operationId": "team_person_tasks_team__person_id__tasks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Team Person Tasks Team  Person Id  Tasks Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Team Person Tasks"
+      }
+    },
     "/verticals": {
       "get": {
         "description": "Read-only picker data: vertical ids and names only (all roles).",
@@ -2421,6 +3221,90 @@
           }
         },
         "summary": "List Verticals"
+      }
+    },
+    "/verticals/{vertical_id}/ah-contacts": {
+      "get": {
+        "description": "Audited active AH name/phone lookup for one selected vertical.",
+        "operationId": "fco_ah_contacts_verticals__vertical_id__ah_contacts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Fco Ah Contacts Verticals  Vertical Id  Ah Contacts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fco Ah Contacts"
+      }
+    },
+    "/verticals/{vertical_id}/ahs": {
+      "get": {
+        "description": "CR1/CR2: active AH id/name selection for one vertical (no contacts).",
+        "operationId": "vertical_ah_list_verticals__vertical_id__ahs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Vertical Ah List Verticals  Vertical Id  Ahs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Vertical Ah List"
       }
     }
   },

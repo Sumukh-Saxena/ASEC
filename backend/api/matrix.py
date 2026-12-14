@@ -21,9 +21,11 @@ from dataclasses import dataclass
 
 from backend.authorization import record_denial
 
-#: The four roster roles (0016's CHECK makes any other value unreachable).
+#: FR-AUT-04 remains the four-column SRS role matrix.
 ROLE_ORDER: tuple[str, ...] = ("Admin", "Head", "AH", "Volunteer")
 ALL_ROLES = frozenset(ROLE_ORDER)
+FC_FCO_ROLES = frozenset({"FC", "FCO"})
+SIGNED_IN_ROLES = ALL_ROLES | FC_FCO_ROLES
 REVIEW_ROLES = frozenset({"Admin", "Head", "AH"})
 VOLUNTEER_ROLES = frozenset({"Volunteer"})
 ADMIN_ROLES = frozenset({"Admin"})
@@ -55,6 +57,8 @@ SUBJECT_APPROVAL_REQUEST = "APPROVAL_REQUEST"
 SUBJECT_NOTIFICATION = "NOTIFICATION"
 SUBJECT_PUSH_ENDPOINT = "PUSH_ENDPOINT"
 SUBJECT_ADMIN = "ADMIN"
+SUBJECT_FESTIVAL_TASK = "FESTIVAL_TASK"
+SUBJECT_TASK_ESCALATION = "TASK_ESCALATION"
 
 
 class RouteAuthorizationError(Exception):
@@ -345,6 +349,13 @@ def _matrix_roles(*names: str) -> frozenset[str]:
     return frozenset(roles)
 
 
+# S2a adds the FCO approval authority as a route-level grant without changing
+# any of the four existing FR-AUT-04 matrix columns.
+FCO_CROSS_VERTICAL_APPROVAL_ROLES = _matrix_roles(
+    "DECIDE_CROSS_VERTICAL"
+) | {"FCO"}
+
+
 @dataclass(frozen=True)
 class Operation:
     """One classified route surface.
@@ -414,8 +425,29 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "ME_CONSENT_READ",
         "ME_CONSENT_ACCEPT",
         "VERTICAL_LIST",
+        "FESTIVAL_OVERVIEW",
+        "FESTIVAL_HEADS_DIRECTORY",
+        "AH_CONTACT_LOOKUP",
+        "COORDINATION_TRACKING",
+        "COORDINATION_NUDGE",
+        "FESTIVAL_TASK_CREATE",
+        "FESTIVAL_TASK_ASSIGNEES",
+        "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+        "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+        "FESTIVAL_TASK_STATUS",
+        "FESTIVAL_TASK_CANCEL",
+        "FESTIVAL_ANNOUNCEMENT_PUBLISH",
+        "FESTIVAL_ANNOUNCEMENT_FEED",
+        "FESTIVAL_ANNOUNCEMENT_SENT",
+        "COORDINATION_ESCALATION_RAISE",
+        "COORDINATION_ESCALATION_LIST",
+        "COORDINATION_ESCALATION_READ",
+        "COORDINATION_ESCALATION_STATUS",
+        "COORDINATION_ESCALATION_ACTION",
         "TEAM_READ",
         "TEAM_MEMBERS_READ",
+        "TEAM_PERSON_TASKS_READ",
+        "VERTICAL_AH_LIST",
         "NOTIFICATION_LIST",
         "NOTIFICATION_READ",
         "PUSH_ENDPOINT_REGISTER",
@@ -436,30 +468,144 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     ),
     _role_operation(
         "AUTH_LOGOUT", "any signed-in person revokes their own session",
-        SUBJECT_SESSION, ALL_ROLES,
+        SUBJECT_SESSION, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME", "any signed-in person reads their own identity",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_MANAGER",
         "any signed-in person reads their own direct manager (only while active)",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_CONSENT_READ", "a signed-in person reads their own consent",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_CONSENT_ACCEPT", "a signed-in person records their own consent",
-        SUBJECT_PERSON, ALL_ROLES,
+        SUBJECT_PERSON, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "VERTICAL_LIST",
         "any signed-in role reads vertical ids and names for pickers",
         SUBJECT_NONE,
-        ALL_ROLES,
+        SIGNED_IN_ROLES,
+    ),
+    _role_operation(
+        "FESTIVAL_OVERVIEW",
+        "FC/FCO read aggregate festival progress and responsible Heads",
+        SUBJECT_NONE,
+        FC_FCO_ROLES,
+    ),
+    _role_operation(
+        "FESTIVAL_HEADS_DIRECTORY",
+        "FC/FCO read the organization-wide active Heads directory",
+        SUBJECT_NONE,
+        FC_FCO_ROLES,
+    ),
+    _role_operation(
+        "AH_CONTACT_LOOKUP",
+        "FCO reads active AH contacts in one selected vertical",
+        SUBJECT_NONE,
+        frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "COORDINATION_TRACKING",
+        "an FCO reads pending/decided cross-vertical requests and outstanding work",
+        SUBJECT_NONE,
+        frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "COORDINATION_NUDGE",
+        "an FCO sends one explicit in-app nudge to an item's current Head/AH targets",
+        SUBJECT_NONE,
+        frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_CREATE",
+        "an FC assigns one festival-level task to an active Head or FCO",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"FC"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_ASSIGNEES",
+        "an FC reads active Head/FCO identities for task assignment",
+        SUBJECT_NONE,
+        frozenset({"FC"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+        "an FC lists only the festival tasks they assigned",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"FC"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+        "a Head or FCO lists the festival tasks assigned to them",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"Head", "FCO"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_STATUS",
+        "the Head/FCO assignee advances their own festival task status",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"Head", "FCO"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_CANCEL",
+        "the assigning FC cancels their own unfinished festival task",
+        SUBJECT_FESTIVAL_TASK,
+        frozenset({"FC"}),
+    ),
+    _role_operation(
+        "FESTIVAL_ANNOUNCEMENT_PUBLISH",
+        "an FC or FCO publishes an announcement to selected vertical audiences",
+        SUBJECT_NONE,
+        FC_FCO_ROLES,
+    ),
+    _role_operation(
+        "FESTIVAL_ANNOUNCEMENT_FEED",
+        "a signed-in person reads festival announcements addressed to their verticals",
+        SUBJECT_NONE,
+        SIGNED_IN_ROLES,
+    ),
+    _role_operation(
+        "FESTIVAL_ANNOUNCEMENT_SENT",
+        "an FC or FCO reads only announcements they sent",
+        SUBJECT_NONE,
+        FC_FCO_ROLES,
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_RAISE",
+        "an involved Head or AH escalates eligible cross-vertical work to FCO",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"Head", "AH"}),
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_LIST",
+        "an FCO reads the organisation-wide escalation inbox",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_READ",
+        "an FCO reads escalation detail or its raiser reads status",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"Head", "AH", "FCO"}),
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_STATUS",
+        "any FCO advances an escalation by one state",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "COORDINATION_ESCALATION_ACTION",
+        "any FCO records an escalation coordination action",
+        SUBJECT_TASK_ESCALATION,
+        frozenset({"FCO"}),
     ),
     _role_operation(
         "TEAM_READ",
@@ -472,6 +618,18 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "a Head reads the volunteers of one AH in the Head's vertical",
         SUBJECT_PERSON,
         frozenset({"Head"}),
+    ),
+    _role_operation(
+        "TEAM_PERSON_TASKS_READ",
+        "a Head or AH reads the current tasks of one person in their team scope",
+        SUBJECT_PERSON,
+        frozenset({"Head", "AH"}),
+    ),
+    _role_operation(
+        "VERTICAL_AH_LIST",
+        "a Head or AH reads active AH names of one vertical for assignment (CR1)",
+        SUBJECT_NONE,
+        frozenset({"Head", "AH"}),
     ),
     _role_operation(
         "TASK_CREATE",
@@ -536,16 +694,22 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         SUBJECT_PROPOSAL, matrix_operations=("DECIDE_PROPOSAL",),
     ),
     _role_operation(
-        "APPROVAL_LIST", "an approval recipient (AH/Head) or an Admin",
-        SUBJECT_APPROVAL_REQUEST, matrix_operations=("DECIDE_CROSS_VERTICAL",),
+        "APPROVAL_LIST", "an approval recipient (AH/Head), an FCO, or an Admin",
+        SUBJECT_APPROVAL_REQUEST,
+        FCO_CROSS_VERTICAL_APPROVAL_ROLES,
+        matrix_operations=("DECIDE_CROSS_VERTICAL",),
     ),
     _role_operation(
-        "APPROVAL_READ", "an approval recipient (AH/Head) or an Admin",
-        SUBJECT_APPROVAL_REQUEST, matrix_operations=("DECIDE_CROSS_VERTICAL",),
+        "APPROVAL_READ", "an approval recipient (AH/Head), an FCO, or an Admin",
+        SUBJECT_APPROVAL_REQUEST,
+        FCO_CROSS_VERTICAL_APPROVAL_ROLES,
+        matrix_operations=("DECIDE_CROSS_VERTICAL",),
     ),
     _role_operation(
-        "APPROVAL_DECIDE", "an approval recipient (AH/Head) or an Admin",
-        SUBJECT_APPROVAL_REQUEST, matrix_operations=("DECIDE_CROSS_VERTICAL",),
+        "APPROVAL_DECIDE", "an approval recipient (AH/Head), an FCO, or an Admin",
+        SUBJECT_APPROVAL_REQUEST,
+        FCO_CROSS_VERTICAL_APPROVAL_ROLES,
+        matrix_operations=("DECIDE_CROSS_VERTICAL",),
     ),
     _role_operation(
         "DASHBOARD_VOLUNTEER",
@@ -584,19 +748,19 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     ),
     _role_operation(
         "NOTIFICATION_LIST", "any signed-in person; the service filters by owner",
-        SUBJECT_NOTIFICATION, ALL_ROLES,
+        SUBJECT_NOTIFICATION, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "NOTIFICATION_READ", "any signed-in person; the service checks the owner",
-        SUBJECT_NOTIFICATION, ALL_ROLES,
+        SUBJECT_NOTIFICATION, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "PUSH_ENDPOINT_REGISTER", "any signed-in person registers their own device",
-        SUBJECT_PUSH_ENDPOINT, ALL_ROLES,
+        SUBJECT_PUSH_ENDPOINT, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "PUSH_ENDPOINT_DEACTIVATE", "any signed-in person deactivates their own device",
-        SUBJECT_PUSH_ENDPOINT, ALL_ROLES,
+        SUBJECT_PUSH_ENDPOINT, SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ADMIN_DENIALS", "an Admin reads the denial ledger",
@@ -646,8 +810,29 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/me/consent"): "ME_CONSENT_READ",
     ("POST", "/me/consent"): "ME_CONSENT_ACCEPT",
     ("GET", "/verticals"): "VERTICAL_LIST",
+    ("GET", "/verticals/{vertical_id}/ahs"): "VERTICAL_AH_LIST",
+    ("GET", "/festival/overview"): "FESTIVAL_OVERVIEW",
+    ("GET", "/festival/heads"): "FESTIVAL_HEADS_DIRECTORY",
+    ("GET", "/verticals/{vertical_id}/ah-contacts"): "AH_CONTACT_LOOKUP",
+    ("GET", "/coordination/tracking"): "COORDINATION_TRACKING",
+    ("POST", "/coordination/nudges"): "COORDINATION_NUDGE",
+    ("POST", "/festival-tasks"): "FESTIVAL_TASK_CREATE",
+    ("GET", "/festival-tasks/assignees"): "FESTIVAL_TASK_ASSIGNEES",
+    ("GET", "/festival-tasks/assigned-by-me"): "FESTIVAL_TASK_LIST_ASSIGNED_BY",
+    ("GET", "/festival-tasks/assigned-to-me"): "FESTIVAL_TASK_LIST_ASSIGNED_TO",
+    ("POST", "/festival-tasks/{task_id}/status"): "FESTIVAL_TASK_STATUS",
+    ("POST", "/festival-tasks/{task_id}/cancel"): "FESTIVAL_TASK_CANCEL",
+    ("POST", "/festival-announcements"): "FESTIVAL_ANNOUNCEMENT_PUBLISH",
+    ("GET", "/festival-announcements/feed"): "FESTIVAL_ANNOUNCEMENT_FEED",
+    ("GET", "/festival-announcements/sent"): "FESTIVAL_ANNOUNCEMENT_SENT",
+    ("POST", "/coordination/escalations"): "COORDINATION_ESCALATION_RAISE",
+    ("GET", "/coordination/escalations"): "COORDINATION_ESCALATION_LIST",
+    ("GET", "/coordination/escalations/{escalation_id}"): "COORDINATION_ESCALATION_READ",
+    ("POST", "/coordination/escalations/{escalation_id}/status"): "COORDINATION_ESCALATION_STATUS",
+    ("POST", "/coordination/escalations/{escalation_id}/actions"): "COORDINATION_ESCALATION_ACTION",
     ("GET", "/team"): "TEAM_READ",
     ("GET", "/team/{person_id}/members"): "TEAM_MEMBERS_READ",
+    ("GET", "/team/{person_id}/tasks"): "TEAM_PERSON_TASKS_READ",
     ("POST", "/tasks"): "TASK_CREATE",
     ("GET", "/tasks"): "TASK_LIST",
     ("GET", "/tasks/{task_id}"): "TASK_VIEW",

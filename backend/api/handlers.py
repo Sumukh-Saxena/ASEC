@@ -36,7 +36,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend import (
     approvals,
     auth,
+    coordination,
     dashboards,
+    festival_announcements,
+    festival_escalations,
+    festival_tasks,
     notification_delivery,
     privacy,
     review,
@@ -59,8 +63,10 @@ from backend.api.matrix import (
 )
 from backend.api.serializers import (
     accept_result_payload,
+    ah_contacts_payload,
     approval_payload,
     backlog_payload,
+    coordination_tracking_payload,
     dashboard_admin_payload,
     dashboard_ah_payload,
     dashboard_head_payload,
@@ -68,7 +74,14 @@ from backend.api.serializers import (
     decision_payload,
     edit_result_payload,
     eval_proposal_payload,
+    festival_announcement_payload,
+    festival_heads_directory_payload,
+    festival_overview_payload,
+    festival_task_list_payload,
+    festival_task_payload,
     notification_payload,
+    nudge_payload,
+    person_tasks_payload,
     proposal_review_payload,
     push_endpoint_payload,
     reject_result_payload,
@@ -277,6 +290,78 @@ class DecisionBody(BaseModel):
     message: str | None = Field(default=None, max_length=1000)
 
 
+class NudgeBody(BaseModel):
+    """``POST /coordination/nudges`` (S2b): one explicit item nudge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_type: Literal["APPROVAL_REQUEST", "TASK"]
+    item_id: int = Field(ge=1)
+
+
+class FestivalEscalationRaiseBody(BaseModel):
+    """One eligible cross-vertical task/request and an optional reason."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    item_type: Literal["APPROVAL_REQUEST", "TASK"]
+    item_id: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class FestivalEscalationStatusBody(BaseModel):
+    """One forward status transition handled by an FCO."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal[
+        "RECEIVED", "UNDER_REVIEW", "COORDINATION_IN_PROGRESS", "RESOLVED"
+    ]
+
+
+class FestivalEscalationActionBody(BaseModel):
+    """One append-only coordination note handled by an FCO."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    details: str = Field(min_length=1, max_length=1000)
+
+
+class FestivalTaskCreateBody(BaseModel):
+    """``POST /festival-tasks`` (S2c): one FC festival-level assignment."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    assignee_person_id: int = Field(ge=1)
+    description: str = Field(min_length=1, max_length=2000)
+
+
+class FestivalTaskStatusBody(BaseModel):
+    """``POST /festival-tasks/{task_id}/status`` (S2c)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(min_length=1, max_length=16)
+
+
+class FestivalTaskCancelBody(BaseModel):
+    """``POST /festival-tasks/{task_id}/cancel``; the reason stays optional."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str | None = Field(default=None, max_length=200)
+
+
+class FestivalAnnouncementBody(BaseModel):
+    """``POST /festival-announcements`` with a strict, explicit audience."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1, max_length=4000)
+    vertical_ids: list[int] | None = Field(default=None, min_length=1)
+    all_verticals: bool = False
+
+
 class PushEndpointBody(BaseModel):
     """``POST /push-endpoints``; the token is accepted, never echoed."""
 
@@ -300,6 +385,10 @@ _DOMAIN_ERRORS = (
     task_service.TaskError,
     review.ReviewError,
     approvals.ApprovalError,
+    coordination.CoordinationError,
+    festival_tasks.FestivalTaskError,
+    festival_announcements.FestivalAnnouncementError,
+    festival_escalations.FestivalEscalationError,
     notification_delivery.NotificationError,
     team.TeamError,
 )
@@ -442,6 +531,10 @@ def _api_error(error: Exception) -> ApiError:
             task_service.TaskNotFoundError,
             review.ProposalNotFoundError,
             approvals.ApprovalNotFoundError,
+            coordination.CoordinationNotFoundError,
+            festival_tasks.FestivalTaskNotFoundError,
+            festival_announcements.FestivalAnnouncementNotFoundError,
+            festival_escalations.FestivalEscalationNotFoundError,
             notification_delivery.NotificationNotFoundError,
         ),
     ):
@@ -452,6 +545,10 @@ def _api_error(error: Exception) -> ApiError:
             task_service.TaskAuthorizationError,
             review.ReviewAuthorizationError,
             approvals.ApprovalAuthorizationError,
+            coordination.CoordinationAuthorizationError,
+            festival_tasks.FestivalTaskAuthorizationError,
+            festival_announcements.FestivalAnnouncementAuthorizationError,
+            festival_escalations.FestivalEscalationAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
         ),
@@ -466,6 +563,11 @@ def _api_error(error: Exception) -> ApiError:
             review.TerminalStateError,
             review.NoChangesError,
             review.AcceptanceBlockedError,
+            coordination.CoordinationIneligibleError,
+            coordination.CoordinationCooldownError,
+            festival_tasks.FestivalTaskStateError,
+            festival_escalations.FestivalEscalationIneligibleError,
+            festival_escalations.FestivalEscalationConflictError,
         ),
     ):
         return ApiError("CONFLICT")
@@ -475,6 +577,9 @@ def _api_error(error: Exception) -> ApiError:
             task_service.InvalidAgreementError,
             review.InvalidEditError,
             approvals.InvalidDecisionError,
+            festival_tasks.InvalidFestivalTaskError,
+            festival_announcements.InvalidFestivalAnnouncementError,
+            festival_escalations.InvalidFestivalEscalationError,
         ),
     ):
         return ApiError("INVALID_REQUEST")
@@ -845,6 +950,430 @@ def list_verticals(
             {"id": int(row["id"]), "name": str(row["name"])} for row in rows
         ]
     }
+
+
+@router.get("/verticals/{vertical_id}/ahs")
+def vertical_ah_list(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """CR1/CR2: active AH id/name selection for one vertical (no contacts)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VERTICAL_AH_LIST", vertical_id)
+        exists = state.connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vertical_id,)
+        ).fetchone()
+        if exists is None:
+            raise ApiError("NOT_FOUND")
+        rows = state.connection.execute(
+            "SELECT DISTINCT p.id, p.name FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE pv.vertical_id = ? AND p.active = 1"
+            " AND lower(trim(p.role)) = 'ah' ORDER BY p.id",
+            (vertical_id,),
+        ).fetchall()
+    return {
+        "ahs": [
+            {"person_id": int(row["id"]), "name": str(row["name"])} for row in rows
+        ]
+    }
+
+
+@router.get("/festival/overview")
+def festival_overview(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC/FCO high-level vertical and aggregate task progress view."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_OVERVIEW")
+        view = dashboards.festival_overview(state.connection)
+    return festival_overview_payload(view)
+
+
+@router.get("/festival/heads")
+def festival_heads_directory(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC/FCO organization-wide directory of active Heads and phone contacts."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_HEADS_DIRECTORY")
+        view = dashboards.festival_heads_directory(state.connection)
+    return festival_heads_directory_payload(view)
+
+
+@router.get("/verticals/{vertical_id}/ah-contacts")
+def fco_ah_contacts(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Audited active AH name/phone lookup for one selected vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "AH_CONTACT_LOOKUP")
+        contacts = read_models.fco_ah_contacts(
+            state.connection,
+            actor_person_id=person.person_id,
+            actor_role=person.role,
+            vertical_id=vertical_id,
+            looked_up_at=state.now,
+        )
+        if contacts is None:
+            raise ApiError("NOT_FOUND")
+    return ah_contacts_payload(vertical_id, contacts)
+
+
+@router.get("/coordination/tracking")
+def coordination_tracking(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FCO-only pending/decided requests and outstanding cross-vertical work."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_TRACKING")
+        view = coordination.get_tracking(
+            state.connection,
+            actor_person_id=person.person_id,
+            now=state.now,
+        )
+    return coordination_tracking_payload(view)
+
+
+@router.post("/coordination/nudges")
+def send_coordination_nudge(
+    body: NudgeBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Send one explicit in-app nudge to an eligible item's current targets."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_NUDGE", body.item_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = coordination.send_nudge(
+                state.connection,
+                actor_person_id=person.person_id,
+                item_type=body.item_type,
+                item_id=body.item_id,
+                now=state.now,
+                cooldown_seconds=(
+                    request.app.state.fco_settings.nudge_cooldown_seconds
+                ),
+            )
+            return 200, nudge_payload(result)
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_NUDGE", work
+        )
+
+
+@router.post("/coordination/escalations", status_code=201)
+def raise_coordination_escalation(
+    body: FestivalEscalationRaiseBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """An involved Head/AH escalates eligible cross-vertical work to FCO."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_ESCALATION_RAISE")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            escalation, notified = festival_escalations.raise_escalation(
+                state.connection,
+                actor_person_id=person.person_id,
+                item_type=body.item_type,
+                item_id=body.item_id,
+                reason=body.reason,
+                now=state.now,
+            )
+            return 201, {"escalation": escalation, "notified": notified}
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_ESCALATION_RAISE", work
+        )
+
+
+@router.get("/coordination/escalations")
+def list_coordination_escalations(
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """The FCO inbox with task details, reason and relevant history."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_ESCALATION_LIST")
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "escalations": list(
+                        festival_escalations.fco_inbox(
+                            state.connection, actor_person_id=person.person_id
+                        )
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
+@router.get("/coordination/escalations/{escalation_id}")
+def get_coordination_escalation(
+    escalation_id: int,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FCO sees full detail; the raiser sees status only."""
+    with _request_state(request) as state:
+        _authorize(
+            state.connection,
+            person,
+            "COORDINATION_ESCALATION_READ",
+            escalation_id,
+        )
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "escalation": festival_escalations.read_escalation(
+                        state.connection,
+                        escalation_id,
+                        actor_person_id=person.person_id,
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
+@router.post("/coordination/escalations/{escalation_id}/status")
+def update_coordination_escalation_status(
+    escalation_id: int,
+    body: FestivalEscalationStatusBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """An FCO advances the lifecycle by one state and is audited as actor."""
+    with _request_state(request) as state:
+        _authorize(
+            state.connection, person, "COORDINATION_ESCALATION_STATUS", escalation_id
+        )
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = festival_escalations.advance_escalation(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+                new_status=body.status,
+                now=state.now,
+            )
+            return 200, {"escalation": result}
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_ESCALATION_STATUS", work
+        )
+
+
+@router.post("/coordination/escalations/{escalation_id}/actions", status_code=201)
+def add_coordination_escalation_action(
+    escalation_id: int,
+    body: FestivalEscalationActionBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """An FCO appends a coordination action with actor and time."""
+    with _request_state(request) as state:
+        _authorize(
+            state.connection, person, "COORDINATION_ESCALATION_ACTION", escalation_id
+        )
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = festival_escalations.record_coordination_action(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+                details=body.details,
+                now=state.now,
+            )
+            return 201, {"action": result}
+
+        return _run_mutation(
+            request, state, person, "COORDINATION_ESCALATION_ACTION", work
+        )
+
+
+# ---------------------------------------------------------------------------
+# Festival-level FC assignments (S2c; SPEC §§4.6, 5.8)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/festival-tasks/assignees")
+def list_festival_task_assignees(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC-only read of active Head/FCO identities without contact fields."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_ASSIGNEES")
+        assignees = festival_tasks.list_assignable_people(state.connection)
+    return {"assignees": assignees}
+
+
+@router.post("/festival-tasks", status_code=201)
+def create_festival_task(
+    body: FestivalTaskCreateBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FC assigns one festival-level task to an active Head or FCO."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_CREATE")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = festival_tasks.create_festival_task(
+                state.connection,
+                actor_person_id=person.person_id,
+                assignee_person_id=body.assignee_person_id,
+                description=body.description,
+                now=state.now,
+            )
+            return 201, {"festival_task": festival_task_payload(view)}
+
+        return _run_mutation(request, state, person, "FESTIVAL_TASK_CREATE", work)
+
+
+@router.get("/festival-tasks/assigned-by-me")
+def list_festival_tasks_assigned_by_me(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC sees only festival tasks they assigned."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_LIST_ASSIGNED_BY")
+        views = festival_tasks.list_assigned_by(
+            state.connection, actor_person_id=person.person_id
+        )
+    return festival_task_list_payload(views)
+
+
+@router.get("/festival-tasks/assigned-to-me")
+def list_festival_tasks_assigned_to_me(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Head/FCO sees only received festival tasks, including cancelled ones."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_LIST_ASSIGNED_TO")
+        views = festival_tasks.list_assigned_to(
+            state.connection, actor_person_id=person.person_id
+        )
+    return festival_task_list_payload(views)
+
+
+@router.post("/festival-tasks/{task_id}/status")
+def update_festival_task_status(
+    task_id: int,
+    body: FestivalTaskStatusBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Head/FCO assignee advances their own festival task status."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_STATUS", task_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = festival_tasks.update_festival_task_status(
+                state.connection,
+                task_id,
+                actor_person_id=person.person_id,
+                status=body.status,
+                now=state.now,
+            )
+            return 200, {"festival_task": festival_task_payload(view)}
+
+        return _run_mutation(request, state, person, "FESTIVAL_TASK_STATUS", work)
+
+
+@router.post("/festival-tasks/{task_id}/cancel")
+def cancel_festival_task(
+    task_id: int,
+    body: FestivalTaskCancelBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """The assigning FC cancels their unfinished festival task."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_CANCEL", task_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = festival_tasks.cancel_festival_task(
+                state.connection,
+                task_id,
+                actor_person_id=person.person_id,
+                reason=body.reason,
+                now=state.now,
+            )
+            return 200, {"festival_task": festival_task_payload(view)}
+
+        return _run_mutation(request, state, person, "FESTIVAL_TASK_CANCEL", work)
+
+
+@router.post("/festival-announcements", status_code=201)
+def publish_festival_announcement(
+    body: FestivalAnnouncementBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FC/FCO publishes to one/multiple selected verticals or all snapshot IDs."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_ANNOUNCEMENT_PUBLISH")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view, notification_count = festival_announcements.publish(
+                state.connection,
+                actor_person_id=person.person_id,
+                content=body.content,
+                vertical_ids=None if body.vertical_ids is None else tuple(body.vertical_ids),
+                all_verticals=body.all_verticals,
+                now=state.now,
+            )
+            return 201, {
+                "announcement": festival_announcement_payload(view),
+                "notification_count": notification_count,
+            }
+
+        return _run_mutation(
+            request, state, person, "FESTIVAL_ANNOUNCEMENT_PUBLISH", work
+        )
+
+
+@router.get("/festival-announcements/feed")
+def festival_announcement_feed(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Feed of direct festival announcements matching current membership."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_ANNOUNCEMENT_FEED")
+        views = festival_announcements.audience_feed(
+            state.connection, actor_person_id=person.person_id
+        )
+    return {"announcements": [festival_announcement_payload(item) for item in views]}
+
+
+@router.get("/festival-announcements/sent")
+def festival_announcements_sent(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Private sent view for the requesting FC/FCO."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_ANNOUNCEMENT_SENT")
+        views = festival_announcements.sent_by(
+            state.connection, actor_person_id=person.person_id
+        )
+    return {"announcements": [festival_announcement_payload(item) for item in views]}
 
 
 # ---------------------------------------------------------------------------
@@ -1474,6 +2003,30 @@ def team_members(
                         state.connection,
                         actor_person_id=person.person_id,
                         ah_person_id=person_id,
+                    )
+                ),
+            )
+        )
+    return payload
+
+
+@router.get("/team/{person_id}/tasks")
+def team_person_tasks(
+    person_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """CR3: a subordinate's current tasks, read-only and scope-filtered."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TEAM_PERSON_TASKS_READ", person_id)
+        _status, payload = _execute(
+            lambda: (
+                200,
+                person_tasks_payload(
+                    team.person_tasks(
+                        state.connection,
+                        actor_person_id=person.person_id,
+                        person_id=person_id,
                     )
                 ),
             )

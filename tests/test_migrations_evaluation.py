@@ -26,6 +26,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 _RUN_SQL = (
     "INSERT INTO evaluation_run"
@@ -222,7 +223,7 @@ def test_0022_run_foreign_key_is_restrict(conn: sqlite3.Connection) -> None:
 def test_0022_fresh_apply_and_noop_reapply(tmp_path: Path) -> None:
     connection = connect(tmp_path / "fresh.db")
     try:
-        assert apply_migrations(connection) == list(range(1, 31))
+        assert apply_migrations(connection) == list(range(1, LATEST_MIGRATION_VERSION + 1))
         assert apply_migrations(connection) == []
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

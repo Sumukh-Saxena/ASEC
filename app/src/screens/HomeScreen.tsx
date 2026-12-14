@@ -28,6 +28,14 @@ export interface HomeScreenProps {
   onOpenApprovals?: () => void;
   onOpenSettings?: () => void;
   onOpenNotifications?: () => void;
+  onOpenFestivalOverview?: () => void;
+  onOpenFestivalHeads?: () => void;
+  onOpenAhContacts?: () => void;
+  onOpenAnnouncements?: () => void;
+  onOpenFestivalTasks?: () => void;
+  onOpenAssignedFestivalTasks?: () => void;
+  onOpenCoordination?: () => void;
+  onOpenEscalations?: () => void;
 }
 
 /**
@@ -49,6 +57,14 @@ export function HomeScreen({
   onOpenApprovals,
   onOpenSettings,
   onOpenNotifications,
+  onOpenFestivalOverview,
+  onOpenFestivalHeads,
+  onOpenAhContacts,
+  onOpenAnnouncements,
+  onOpenFestivalTasks,
+  onOpenAssignedFestivalTasks,
+  onOpenCoordination,
+  onOpenEscalations,
 }: HomeScreenProps) {
   const pushState = usePushState(push);
   const [busy, setBusy] = useState(false);
@@ -89,6 +105,14 @@ export function HomeScreen({
         return unreadCount > 0
           ? `Notifications (${unreadCount})`
           : 'Notifications';
+      case 'festivalOverview': return 'Festival overview';
+      case 'festivalHeads': return 'Heads directory';
+      case 'ahContacts': return 'AH contacts';
+      case 'announcements': return 'Announcements';
+      case 'festivalTasks': return 'Festival tasks';
+      case 'assignedFestivalTasks': return 'Tasks from FC';
+      case 'coordination': return 'Coordination';
+      case 'escalations': return 'Escalations';
     }
   };
 
@@ -112,6 +136,14 @@ export function HomeScreen({
         return onOpenSettings;
       case 'notifications':
         return onOpenNotifications;
+      case 'festivalOverview': return onOpenFestivalOverview;
+      case 'festivalHeads': return onOpenFestivalHeads;
+      case 'ahContacts': return onOpenAhContacts;
+      case 'announcements': return onOpenAnnouncements;
+      case 'festivalTasks': return onOpenFestivalTasks;
+      case 'assignedFestivalTasks': return onOpenAssignedFestivalTasks;
+      case 'coordination': return onOpenCoordination;
+      case 'escalations': return onOpenEscalations;
     }
   };
 

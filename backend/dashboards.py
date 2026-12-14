@@ -136,6 +136,36 @@ class VerticalTaskCounts:
 
 
 @dataclass(frozen=True)
+class FestivalOverviewVertical:
+    """One FC/FCO vertical glance with aggregate task progress only."""
+
+    vertical_id: int
+    name: str
+    heads: tuple[tuple[int, str], ...]
+    task_progress: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class FestivalHeadContact:
+    """An active Head and the verticals they lead in the directory."""
+
+    person_id: int
+    name: str
+    phone: str
+    verticals: tuple[tuple[int, str], ...]
+
+
+@dataclass(frozen=True)
+class FestivalOverview:
+    verticals: tuple[FestivalOverviewVertical, ...]
+
+
+@dataclass(frozen=True)
+class FestivalHeadsDirectory:
+    heads: tuple[FestivalHeadContact, ...]
+
+
+@dataclass(frozen=True)
 class AdminDashboard:
     """FR-UI-05 festival-at-a-glance counts (owner decision B, Phase 12 D1)."""
 
@@ -276,6 +306,111 @@ def _require_limit(limit: int) -> int:
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
         raise ValueError(f"limit must be a positive integer, got {limit!r}")
     return limit
+
+
+def festival_overview(connection: sqlite3.Connection) -> FestivalOverview:
+    """The festival's verticals, responsible Heads and aggregate work status.
+
+    Task content, identities below Head level and individual assignment data
+    are not selected into this model.
+    """
+    vertical_rows = connection.execute(
+        "SELECT id, name FROM vertical ORDER BY id"
+    ).fetchall()
+    head_rows = connection.execute(
+        "SELECT p.id, p.name, pv.vertical_id"
+        " FROM person AS p JOIN person_vertical AS pv ON pv.person_id = p.id"
+        " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
+        " ORDER BY pv.vertical_id, p.id"
+    ).fetchall()
+    heads_by_vertical: dict[int, list[tuple[int, str]]] = {}
+    for row in head_rows:
+        heads_by_vertical.setdefault(int(row["vertical_id"]), []).append(
+            (int(row["id"]), str(row["name"]))
+        )
+
+    task_rows = connection.execute(
+        "SELECT t.id, t.responsible_vertical_id AS vertical_id"
+        " FROM task AS t"
+        " WHERE t.approval_state IN ('NOT_REQUIRED', 'APPROVED')"
+        " AND t.cancellation = 'ACTIVE' ORDER BY t.id"
+    ).fetchall()
+    task_ids = [int(row["id"]) for row in task_rows]
+    assignees: dict[int, list[tuple[str, str]]] = {}
+    if task_ids:
+        placeholders = ", ".join("?" for _ in task_ids)
+        for row in connection.execute(
+            "SELECT task_id, agreement, work_status FROM task_assignee"
+            f" WHERE cancelled = 0 AND agreement = 'ACCEPTED' AND task_id IN ({placeholders})",
+            tuple(task_ids),
+        ).fetchall():
+            assignees.setdefault(int(row["task_id"]), []).append(
+                (str(row["agreement"]), str(row["work_status"]))
+            )
+    totals: dict[int, dict[str, int]] = {}
+    for task in task_rows:
+        task_id = int(task["id"])
+        vertical_id = int(task["vertical_id"])
+        statuses = [status for _agreement, status in assignees.get(task_id, [])]
+        if statuses and all(status == "COMPLETED" for status in statuses):
+            status_key = "completed"
+        elif any(status == "IN_PROGRESS" for status in statuses):
+            status_key = "in_progress"
+        else:
+            status_key = "not_started"
+        counts = totals.setdefault(
+            vertical_id,
+            {"total": 0, "completed": 0, "in_progress": 0, "not_started": 0},
+        )
+        counts["total"] += 1
+        counts[status_key] += 1
+
+    return FestivalOverview(
+        verticals=tuple(
+            FestivalOverviewVertical(
+                vertical_id=int(row["id"]),
+                name=str(row["name"]),
+                heads=tuple(heads_by_vertical.get(int(row["id"]), ())),
+                task_progress=tuple(
+                    (key, totals.get(int(row["id"]), {}).get(key, 0))
+                    for key in ("total", "completed", "in_progress", "not_started")
+                ),
+            )
+            for row in vertical_rows
+        )
+    )
+
+
+def festival_heads_directory(connection: sqlite3.Connection) -> FestivalHeadsDirectory:
+    """All active Heads with organization-wide phone contact and verticals."""
+    rows = connection.execute(
+        "SELECT p.id, p.name, p.phone, v.id AS vertical_id, v.name AS vertical_name"
+        " FROM person AS p"
+        " LEFT JOIN person_vertical AS pv ON pv.person_id = p.id"
+        " LEFT JOIN vertical AS v ON v.id = pv.vertical_id"
+        " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
+        " ORDER BY p.id, v.id"
+    ).fetchall()
+    entries: dict[int, tuple[str, str, list[tuple[int, str]]]] = {}
+    for row in rows:
+        person_id = int(row["id"])
+        entry = entries.get(person_id)
+        if entry is None:
+            entry = (str(row["name"]), str(row["phone"]), [])
+            entries[person_id] = entry
+        if row["vertical_id"] is not None:
+            entry[2].append((int(row["vertical_id"]), str(row["vertical_name"])))
+    return FestivalHeadsDirectory(
+        heads=tuple(
+            FestivalHeadContact(
+                person_id=person_id,
+                name=entry[0],
+                phone=entry[1],
+                verticals=tuple(entry[2]),
+            )
+            for person_id, entry in sorted(entries.items())
+        )
+    )
 
 
 def _cap[Item](

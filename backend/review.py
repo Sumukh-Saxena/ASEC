@@ -830,11 +830,22 @@ def _validate_eligibility(
     sender_role: str,
     source_vertical_id: int,
 ) -> None:
-    """A6: active assignee, role pool and vertical pool."""
+    """A6: active assignee, role pool and vertical pool.
+
+    CR1/CR4 (owner 2026-12-13): a cross-vertical task may target only active
+    AHs of the responsible vertical regardless of the sender's role; a Head's
+    internal task may target own-vertical AHs, while an AH's internal task
+    still targets volunteers only.
+    """
     if ptype != "TASK":
         return
     pool_vertical = draft.responsible_vertical_id or source_vertical_id
-    allowed_roles = {"volunteer"} if sender_role == "AH" else {"volunteer", "ah"}
+    if draft.task_type == "CROSS_VERTICAL":
+        allowed_roles = frozenset({"ah"})
+    elif sender_role == "AH":
+        allowed_roles = frozenset({"volunteer"})
+    else:
+        allowed_roles = frozenset({"volunteer", "ah"})
     for assignee in draft.assignees:
         if assignee.person_id is None:
             continue
@@ -915,6 +926,13 @@ def _validate_task_gates(
         raise AcceptanceBlockedError("TASK_MODE_CONTRADICTION")
     responsible = draft.responsible_vertical_id
     if draft.task_type == "CROSS_VERTICAL":
+        # CR1 (owner 2026-12-13): a cross-vertical task is always EXPLICIT
+        # with named active AHs of the responsible vertical, never OPEN/NONE.
+        if draft.assignment_mode != "EXPLICIT":
+            raise AcceptanceBlockedError(
+                "TASK_MODE_CONTRADICTION",
+                ("a cross-vertical task must be EXPLICIT",),
+            )
         if responsible == source_vertical_id:
             raise AcceptanceBlockedError("CROSS_VERTICAL_VERTICAL_CONTRADICTION")
     else:
