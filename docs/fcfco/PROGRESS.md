@@ -1,8 +1,9 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: BACKEND COMPLETE — S5a–S5c closed; CR1 demo fix next
+Status: BACKEND COMPLETE — S5a–S5c and CR1 closed; owner review next
 ## Commands
+- CR1 demo fix: `.venv\Scripts\python.exe -m pytest tests\test_demo_pipeline.py` -> 12 passed in 10.81s. Full backend via `scripts\run_tests_chunked.py N 10` (N=1..10, demo included) -> 259 passed in each chunk (2,590 total). `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 59 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a legacy invalid-role proof: `tests/test_migrations_roster_integrity.py` (lines 206-207) inserts `admin`/`VOLUNTEER`/`Coordinator`/`Moderator` into a fully migrated database and expects `sqlite3.IntegrityError` matching `person_role_known`; 0031's widened CHECK admits only Admin/Head/AH/Volunteer/FC/FCO, so `Coordinator`/`Moderator` still fail. `tests/test_migrations_fcfco_roles.py` also proves invalid insert and update raise.
@@ -31,13 +32,18 @@ Status: BACKEND COMPLETE — S5a–S5c closed; CR1 demo fix next
 - [x] S5a role foundation/API contracts — tests `7a515c1`, implementation `9ef53dd`, version assertion fix included; Jest 32 suites/264 tests, lint/typecheck clean
 - [x] S5b overview, directory, announcements and FC task assignment UI — closed; app 33 suites/283 tests, lint/typecheck clean; backend 10 chunks 2,578 passed (2578 = 258x8 + 257x2), Ruff/mypy/OpenAPI green
 - [x] S5c FCO coordination, approval and escalation UI — closed; app 35 suites/292 tests, lint/typecheck clean; Ruff/mypy/OpenAPI green (no backend change)
+- [x] CR1 demo cross-vertical assignment — closed; backend 10 chunks 2,590 passed (demo included), Ruff/mypy/OpenAPI green
 ## Current slice
-CR1 demo fix. Correct `backend/demo.py` cross-vertical assignments to use the responsible vertical's AH (`FAKE-AH-01`) and keep `tests/test_demo_pipeline.py` expectations aligned.
+None open on this branch. S5a–S5c and CR1 are closed; owner review/merge is the next step.
 
 ## In-flight
-S5b closed at `162d91c`. S5c closed: app `npm test -- --runInBand` 35 suites/292 tests passed; `npm run lint` clean; `npm run typecheck` clean; `ruff check .` all checks passed; `mypy` success in 59 source files; `python -m backend openapi --check` up to date. No backend files changed in S5c, so the chunked backend suite from S5b's close remains the latest full run.
+S5b closed at `162d91c`; S5c closed at `079097f`. CR1 closed: `backend/demo.py` `demo-g2-06` now mentions `FAKE-AH-01`, whose `@m1` mention token resolves by Discord ID to the responsible-vertical AH regardless of the source vertical's name space; the task agreement is accepted for `ah1` instead of `vol1`, and the demo role-dashboard expectation for FAKE-VOL-01 follows (2 own tasks). `tests/test_demo_pipeline.py`: 12 passed. Full backend `scripts/run_tests_chunked.py N 10` (demo included, N=1..10): 259 passed per chunk, 2,590 total. Ruff/mypy (59 files)/OpenAPI green. App unchanged in CR1, so the S5c app run (35 suites/292 tests, lint/typecheck clean) remains current.
 
-RESUME HERE: CR1 demo fix (`ASSIGNEE_NOT_ELIGIBLE`, `backend/demo.py` `_run_human_actions` cross-vertical assignment must target responsible-vertical AH `FAKE-AH-01`; same for `(task7, vol1)` agreement). Then rerun `tests/test_demo_pipeline.py`, the demo-related chunks, Ruff/mypy/OpenAPI and full app suite if app is untouched.
+RESUME HERE: owner review of S5a–S5c and CR1, then merge decision. No known failures.
+## CR1 verification findings
+- Root cause was `ASSIGNEE_NOT_ELIGIBLE` — the cross-vertical `demo-g2-06` proposal assigned `vol1`, but CR1/CR4 allow only active AHs of the responsible vertical.
+- Assignee text resolution is scoped to the source vertical for names, so a name like `Fake AH 01` (vertical 1) cannot be resolved from the Decor message (vertical 2). The mention route resolves the mapped Discord ID without that scope, so the message now mentions `FAKE-AH-01` and the draft keeps `@m1`.
+- The Head approval step and `assignments_accepted` total are unchanged; only FAKE-VOL-01's own-task count moves 3 → 2.
 ## S5c verification findings
 - New app client `app/src/coordination/coordinationApi.ts` covers `GET /coordination/tracking`, `POST /coordination/nudges`, escalation list/read/status/action with path helpers and validators; contract/types added in `app/src/api/contract.ts`/`validators.ts`.
 - `CoordinationScreens.tsx`: `CoordinationScreen` (pending/decided/outstanding, elapsed age, per-item nudge), `EscalationInboxScreen`, `EscalationDetailScreen` (one-step status advance, append-only action; raiser status-only shape has no controls).

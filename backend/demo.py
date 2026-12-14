@@ -271,9 +271,9 @@ _GROUPS: tuple[_Group, ...] = (
                 "FAKE-AH-02",
                 5,
                 "Fake Logistics team se kal ke liye 3 extension boards chahiye."
-                " Fake Volunteer 01 please confirm.",
+                " Fake AH 01 please confirm.",
                 "RELEVANT",
-                ("FAKE-VOL-01",),
+                ("FAKE-AH-01",),
             ),
             _Message(
                 "demo-g2-07",
@@ -1056,7 +1056,7 @@ def _run_human_actions(
         (task3, vol5),
         (task4, vol2),
         (task4, vol4),
-        (task7, vol1),
+        (task7, ah1),
         (task9, vol5),
     ):
         task_service.set_agreement(
