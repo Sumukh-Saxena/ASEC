@@ -26,6 +26,7 @@ from tests.api_fixtures import (  # noqa: E402
 
 FC_ID = 20
 FCO_ID = 21
+AH_ID = 3
 TARGET_HEAD_ID = 8
 TARGET_AH_ID = 9
 OTHER_AH_ID = 10
@@ -250,3 +251,129 @@ def test_completed_task_cannot_be_escalated(tmp_path: Path) -> None:
         connection.close()
     response = _raise(harness, TARGET_HEAD_ROLL, item_type="TASK", item_id=task_id)
     assert response.status == 409
+
+
+def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    _, request_id = _pending_request(harness)
+    raised = _raise(harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id)
+    assert raised.status == 201, raised.body
+    escalation_id = raised.json()["escalation"]["id"]
+    second_fco_id = 22
+    connection = connect(harness.database)
+    try:
+        connection.execute(
+            "INSERT INTO person (id, name, discord_user_id, phone, role,"
+            " reports_to, active, roll_number)"
+            " VALUES (?, 'Second FCO', ?, 'synthetic-private-number', 'FCO', NULL, 1, ?)",
+            (second_fco_id, "user-second-fco", "R-FCO-2"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    received = harness.call(
+        "POST", f"/coordination/escalations/{escalation_id}/status",
+        headers=_headers(harness, FCO_ROLL), json_body={"status": "RECEIVED"},
+    )
+    assert received.status == 200, received.body
+    under_review = harness.call(
+        "POST", f"/coordination/escalations/{escalation_id}/status",
+        headers=_headers(harness, "R-FCO-2"), json_body={"status": "UNDER_REVIEW"},
+    )
+    assert under_review.status == 200, under_review.body
+    in_progress = harness.call(
+        "POST", f"/coordination/escalations/{escalation_id}/status",
+        headers=_headers(harness, FCO_ROLL),
+        json_body={"status": "COORDINATION_IN_PROGRESS"},
+    )
+    assert in_progress.status == 200, in_progress.body
+    resolved = harness.call(
+        "POST", f"/coordination/escalations/{escalation_id}/status",
+        headers=_headers(harness, "R-FCO-2"), json_body={"status": "RESOLVED"},
+    )
+    assert resolved.status == 200, resolved.body
+    noted = harness.call(
+        "POST", f"/coordination/escalations/{escalation_id}/actions",
+        headers=_headers(harness, "R-FCO-2"),
+        json_body={"details": "Coordinating target vertical coverage"},
+    )
+    assert noted.status == 201, noted.body
+    denied_note = harness.call(
+        "POST", f"/coordination/escalations/{escalation_id}/actions",
+        headers=_headers(harness, FC_ROLL), json_body={"details": "Unauthorized"},
+    )
+    assert denied_note.status == 403
+
+    detail = harness.call(
+        "GET", f"/coordination/escalations/{escalation_id}",
+        headers=_headers(harness, "R-FCO-2"),
+    ).json()["escalation"]
+    assert detail["status"] == "RESOLVED"
+    assert detail["handler_person_id"] == FCO_ID
+    assert [action["actor_person_id"] for action in detail["history"]] == [
+        AH_ID, FCO_ID, second_fco_id, FCO_ID, second_fco_id, second_fco_id,
+    ]
+    assert detail["history"][-1]["details"] == "Coordinating target vertical coverage"
+    assert "synthetic-private-number" not in str(detail)
+
+    recipients = query(
+        harness.database,
+        "SELECT DISTINCT recipient_person_id FROM notification"
+        " WHERE event_type = 'FCO_ESCALATION_STATUS_CHANGED'",
+    )
+    assert {int(row["recipient_person_id"]) for row in recipients} >= {
+        AH_ID, TARGET_HEAD_ID, TARGET_AH_ID,
+    }
+    assert len(recipients) == 3
+
+
+def test_escalation_lifecycle_rejects_non_fco_and_non_forward_statuses(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    _, request_id = _pending_request(harness)
+    raised = _raise(harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id)
+    escalation_id = raised.json()["escalation"]["id"]
+    endpoint = f"/coordination/escalations/{escalation_id}/status"
+    assert harness.call(
+        "POST", endpoint, headers=_headers(harness, FC_ROLL),
+        json_body={"status": "RECEIVED"},
+    ).status == 403
+    assert harness.call(
+        "POST", endpoint, headers=_headers(harness, HEAD_ROLL),
+        json_body={"status": "RECEIVED"},
+    ).status == 403
+    assert harness.call(
+        "POST", endpoint, headers=_headers(harness, FCO_ROLL),
+        json_body={"status": "UNDER_REVIEW"},
+    ).status == 409
+    assert query(
+        harness.database,
+        "SELECT status FROM task_escalation WHERE id = ?", (escalation_id,),
+    )[0]["status"] == "ESCALATED_TO_FCO"
+
+
+def test_fco_decides_escalated_request_through_existing_approval_service(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    task_id, request_id = _pending_request(harness)
+    raised = _raise(harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id)
+    assert raised.status == 201
+    decision = harness.call(
+        "POST", f"/approvals/{request_id}/decision",
+        headers=_headers(harness, FCO_ROLL),
+        json_body={"decision": "APPROVED", "message": "Approved after coordination"},
+    )
+    assert decision.status == 200, decision.body
+    assert query(
+        harness.database,
+        "SELECT decided_by, decision FROM approval_decision WHERE request_id = ?",
+        (request_id,),
+    ) == [{"decided_by": FCO_ID, "decision": "APPROVED"}]
+    assert query(
+        harness.database, "SELECT approval_state FROM task WHERE id = ?", (task_id,),
+    )[0]["approval_state"] == "APPROVED"
