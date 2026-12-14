@@ -3,7 +3,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { ApiError } from '../../src/api/errors';
 import { NotificationItem } from '../../src/api/contract';
 import { NotificationsApi } from '../../src/notifications/notificationsApi';
-import { getRoleHomeConfig, ROLE_LABELS } from '../../src/roles/roleConfig';
+import {
+  canNavigateLegacyWorkScreens,
+  getRoleHomeConfig,
+  normalizeRole,
+  ROLE_LABELS,
+} from '../../src/roles/roleConfig';
 import { HomeScreen } from '../../src/screens/HomeScreen';
 import { NotificationInboxScreen } from '../../src/screens/NotificationInboxScreen';
 import { ScreenState } from '../../src/screens/ScreenState';
@@ -24,10 +29,12 @@ function makeNotification(
 }
 
 describe('U4 role mapping and HomeScreen', () => {
-  it('uses one role mapping for all four roles', () => {
+  it('uses one role mapping for all six roles without changing existing roles', () => {
     expect(Object.keys(ROLE_LABELS).sort()).toEqual([
       'admin',
       'ah',
+      'fc',
+      'fco',
       'head',
       'volunteer',
     ]);
@@ -54,6 +61,15 @@ describe('U4 role mapping and HomeScreen', () => {
       'settings',
     ]);
     expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications', 'settings']);
+    expect(getRoleHomeConfig('FC').actions).toEqual(['notifications', 'settings']);
+    expect(getRoleHomeConfig('FCO').actions).toEqual(['notifications', 'settings']);
+    expect(getRoleHomeConfig(' FCO ').label).toBe('FCO');
+    expect(normalizeRole(' fc ')).toBe('fc');
+    expect(normalizeRole('unknown')).toBeNull();
+    expect(canNavigateLegacyWorkScreens('FC')).toBe(false);
+    expect(canNavigateLegacyWorkScreens('FCO')).toBe(false);
+    expect(canNavigateLegacyWorkScreens('Volunteer')).toBe(true);
+    expect(canNavigateLegacyWorkScreens('Admin')).toBe(true);
   });
 
   it('renders Volunteer home actions and unread count on Notifications button', async () => {

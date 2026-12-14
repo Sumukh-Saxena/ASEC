@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: BACKEND COMPLETE — S4b closed; S5a starting
+Status: BACKEND COMPLETE — S4b closed; S5a tests drafted
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -31,7 +31,7 @@ Status: BACKEND COMPLETE — S4b closed; S5a starting
 S5a frontend role foundation, API contracts and client modules. Create `pre-s5a`; inspect existing role config, navigator, contracts, validators, dashboard API and tests. Write tests first, then implement only the S5a plan files. Run app tests, lint and typecheck with Node 24.16.0.
 
 ## In-flight
-S4b fixes were committed after owner verification at `8b5677a`: role table updated, OpenAPI regenerated, Ruff fixes applied, `lastrowid` guarded. The requested available tests passed (29), Ruff/mypy/OpenAPI green. Starting S5a: tag `pre-s5a`, inspect only its listed files/tests and add tests before implementation.
+S4b fixes were committed/pushed as `aaf9566`; `pre-s5a` is pushed. S5a tests now cover all six role labels/actions, FC/FCO restricted navigation, role normalization, festival read API paths and malformed-body rejection. Next run focused app tests to establish red, then implement the role/client foundation.
 
 RESUME HERE: S5a; create `pre-s5a`, inspect role foundation/contracts/client tests, write tests first, then implement and run `npm test -- --runInBand`, `npm run lint`, `npm run typecheck` under Node 24.16.0.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
