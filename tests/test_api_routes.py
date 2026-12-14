@@ -98,6 +98,7 @@ def test_route_table_is_exactly_the_classified_routes(
         "/coordination/escalations/{escalation_id}/status": ("post",),
         "/coordination/escalations/{escalation_id}/actions": ("post",),
         "/festival-tasks": ("post",),
+        "/festival-tasks/assignees": ("get",),
         "/festival-tasks/assigned-by-me": ("get",),
         "/festival-tasks/assigned-to-me": ("get",),
         "/festival-tasks/{task_id}/status": ("post",),

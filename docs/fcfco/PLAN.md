@@ -125,9 +125,9 @@ Every backend slice is independently testable and committed, with positive and n
 
 **Feature scope:** SPEC §§4.2–4.4, 4.6, 5.2 items 1–5, 5.6, 5.8, 9. **SRS:** FR-UI-02..08.
 
-**Files:** Add overview, Heads directory/contact, announcement/feed/sent-history, and festival-task create/list/detail/status screens; extend `RootNavigator.tsx`, role home, festival-task API client/contracts and relevant `app/__tests__/screens/*`/`app/__tests__/api/*`.
+**Files:** Add a forward-only FC-only `GET /festival-tasks/assignees` read returning active Head/FCO id, name and role (no contact fields); extend `backend/festival_tasks.py`, `backend/api/handlers.py`, `backend/api/matrix.py`, and route/API authorization tests. Add overview, Heads directory/contact, announcement/feed/sent-history, and festival-task create/list/detail/status screens; extend `RootNavigator.tsx`, role home, festival API client/contracts and relevant app screen/API tests.
 
-**Tests:** FC overview, directory, announce flow, create festival task and list only FC-assigned tasks; Heads/FCO list and update only received festival tasks, with no reassignment UI; FCO can select one vertical and view its active AH name/phone list; audience feed and own sent history; role access and non-audience behavior; existing screens regressions.
+**Tests:** FC overview, directory, announce flow, create festival task and list only FC-assigned tasks; FC assignee lookup returns only active Heads/FCOs and is denied to other roles; Heads/FCO list and update only received festival tasks, with no reassignment UI; FCO can select one vertical and view its active AH name/phone list; audience feed and own sent history; role access and non-audience behavior; existing screens regressions.
 
 ### S5c — Frontend FCO coordination, tracking, approval, and escalation
 

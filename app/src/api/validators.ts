@@ -2,6 +2,12 @@ import {
   AhContactsResponse,
   FestivalHeadsResponse,
   FestivalOverviewResponse,
+  FestivalTaskAssigneesResponse,
+  FestivalTask,
+  FestivalTasksResponse,
+  FestivalTaskResponse,
+  FestivalAnnouncementsResponse,
+  FestivalAnnouncementPublishResponse,
   Person,
 } from './contract';
 
@@ -126,4 +132,45 @@ export function isAhContactsResponse(
         isString(contact.phone),
     )
   );
+}
+
+export function isFestivalTaskAssigneesResponse(value: unknown): value is FestivalTaskAssigneesResponse {
+  return isRecord(value) && Array.isArray(value.assignees) && value.assignees.every(
+    (item) => isRecord(item) && isNumber(item.person_id) && isString(item.name) &&
+      (item.role === 'Head' || item.role === 'FCO') && !('phone' in item),
+  );
+}
+
+function isFestivalTask(value: unknown): value is FestivalTask {
+  return isRecord(value) && isNumber(value.id) && isRecord(value.assigner) &&
+    isNumber(value.assigner.person_id) && isString(value.assigner.name) &&
+    isString(value.assigner.role) && isRecord(value.assignee) &&
+    isNumber(value.assignee.person_id) && isString(value.assignee.name) &&
+    isString(value.assignee.role) && isString(value.description) &&
+    ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(String(value.status)) &&
+    isNullableString(value.cancellation_reason) &&
+    isNullableNumber(value.cancelled_by_person_id) && isNullableString(value.cancelled_at) &&
+    isString(value.created_at) && isString(value.updated_at);
+}
+
+export function isFestivalTasksResponse(value: unknown): value is FestivalTasksResponse {
+  return isRecord(value) && Array.isArray(value.festival_tasks) && value.festival_tasks.every(isFestivalTask);
+}
+
+export function isFestivalTaskResponse(value: unknown): value is FestivalTaskResponse {
+  return isRecord(value) && isFestivalTask(value.festival_task);
+}
+
+function isAnnouncement(value: unknown): boolean {
+  return isRecord(value) && isNumber(value.id) && isNumber(value.sender_person_id) &&
+    isString(value.sender_name) && isString(value.content) &&
+    isString(value.published_at) && isNumberArray(value.vertical_ids);
+}
+
+export function isFestivalAnnouncementsResponse(value: unknown): value is FestivalAnnouncementsResponse {
+  return isRecord(value) && Array.isArray(value.announcements) && value.announcements.every(isAnnouncement);
+}
+
+export function isFestivalAnnouncementPublishResponse(value: unknown): value is FestivalAnnouncementPublishResponse {
+  return isRecord(value) && isAnnouncement(value.announcement) && isNumber(value.notification_count);
 }

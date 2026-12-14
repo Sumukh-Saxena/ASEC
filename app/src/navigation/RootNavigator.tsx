@@ -28,6 +28,9 @@ import { TaskDetailScreen } from '../screens/TaskDetailScreen';
 import { VolunteerTasksScreen } from '../screens/VolunteerTasksScreen';
 import { TasksApi } from '../tasks/tasksApi';
 import { TeamApi } from '../teamApi';
+import { FestivalApi } from '../festival/festivalApi';
+import { VerticalSummary } from '../api/contract';
+import { AhContactLookupScreen, FestivalAnnouncementsScreen, FestivalHeadsDirectoryScreen, FestivalOverviewScreen, FestivalTaskCreateScreen, FestivalTaskListScreen } from '../screens/FestivalScreens';
 
 export type RootStackParamList = {
   SignIn: undefined;
@@ -47,6 +50,15 @@ export type RootStackParamList = {
   RestoreError: undefined;
   PrivacyConsent: undefined;
   PrivacyConsentError: undefined;
+  FestivalOverview: undefined;
+  FestivalHeads: undefined;
+  AhContacts: undefined;
+  Announcements: undefined;
+  AnnouncementCompose: undefined;
+  AnnouncementSent: undefined;
+  FestivalTasks: undefined;
+  FestivalTaskCreate: undefined;
+  AssignedFestivalTasks: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -60,6 +72,7 @@ export interface RootNavigatorProps {
   tasksApi?: TasksApi;
   dashboardApi?: DashboardApi;
   teamApi?: TeamApi;
+  festivalApi?: FestivalApi;
 }
 
 export function RootNavigator({
@@ -70,12 +83,25 @@ export function RootNavigator({
   tasksApi,
   dashboardApi,
   teamApi,
+  festivalApi,
 }: RootNavigatorProps) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [approvalCount, setApprovalCount] = useState(0);
+  const [verticals, setVerticals] = useState<VerticalSummary[]>([]);
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
   const signedInRole = state.status === 'signedIn' ? state.me.role : null;
+
+  useEffect(() => {
+    if (state.status !== 'signedIn' || !dashboardApi) return undefined;
+    let live = true;
+    void controller.getToken().then(async (token) => {
+      if (!token) return;
+      const result = await dashboardApi.verticals(token);
+      if (live) setVerticals(result.verticals);
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [state.status, controller, dashboardApi]);
 
   const flushIntent = useCallback(
     (intent: PushRouteIntent) => {
@@ -216,6 +242,12 @@ export function RootNavigator({
                       ? () => navigation.navigate('Notifications')
                       : undefined
                   }
+                  onOpenFestivalOverview={festivalApi ? () => navigation.navigate('FestivalOverview') : undefined}
+                  onOpenFestivalHeads={festivalApi ? () => navigation.navigate('FestivalHeads') : undefined}
+                  onOpenAhContacts={festivalApi ? () => navigation.navigate('AhContacts') : undefined}
+                  onOpenAnnouncements={festivalApi ? () => navigation.navigate('Announcements') : undefined}
+                  onOpenFestivalTasks={festivalApi ? () => navigation.navigate('FestivalTasks') : undefined}
+                  onOpenAssignedFestivalTasks={festivalApi ? () => navigation.navigate('AssignedFestivalTasks') : undefined}
                   onOpenTeam={dashboardApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? () => navigation.navigate('Team') : undefined}
                   onOpenMyTasks={
                     dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
@@ -342,6 +374,25 @@ export function RootNavigator({
                     ) : null}
                   </>
                 ) : null}
+              </>
+            ) : null}
+            {festivalApi ? (
+              <>
+                {['fc', 'fco'].includes(state.me.role.trim().toLowerCase()) ? <>
+                  <Stack.Screen name="FestivalOverview" options={{ headerShown: true, title: 'Festival overview' }}>{() => <FestivalOverviewScreen api={festivalApi} getToken={controller.getToken} />}</Stack.Screen>
+                  <Stack.Screen name="FestivalHeads" options={{ headerShown: true, title: 'Heads directory' }}>{() => <FestivalHeadsDirectoryScreen api={festivalApi} getToken={controller.getToken} />}</Stack.Screen>
+                </> : null}
+                {state.me.role.trim().toLowerCase() === 'fco' ? <Stack.Screen name="AhContacts" options={{ headerShown: true, title: 'AH contacts' }}>{() => <AhContactLookupScreen api={festivalApi} verticals={verticals} getToken={controller.getToken} />}</Stack.Screen> : null}
+                <Stack.Screen name="Announcements" options={{ headerShown: true, title: 'Announcements' }}>{() => <FestivalAnnouncementsScreen api={festivalApi} mode="feed" verticals={verticals} getToken={controller.getToken} />}</Stack.Screen>
+                {['fc', 'fco'].includes(state.me.role.trim().toLowerCase()) ? <>
+                  <Stack.Screen name="AnnouncementCompose" options={{ headerShown: true, title: 'Compose announcement' }}>{() => <FestivalAnnouncementsScreen api={festivalApi} mode="compose" verticals={verticals} getToken={controller.getToken} />}</Stack.Screen>
+                  <Stack.Screen name="AnnouncementSent" options={{ headerShown: true, title: 'Sent announcements' }}>{() => <FestivalAnnouncementsScreen api={festivalApi} mode="sent" verticals={verticals} getToken={controller.getToken} />}</Stack.Screen>
+                </> : null}
+                {state.me.role.trim().toLowerCase() === 'fc' ? <>
+                  <Stack.Screen name="FestivalTasks" options={{ headerShown: true, title: 'Festival tasks' }}>{({ navigation }) => <FestivalTaskListScreen api={festivalApi} mode="assignedByMe" getToken={controller.getToken} onCreate={() => navigation.navigate('FestivalTaskCreate')} />}</Stack.Screen>
+                  <Stack.Screen name="FestivalTaskCreate" options={{ headerShown: true, title: 'Assign festival task' }}>{({ navigation }) => <FestivalTaskCreateScreen api={festivalApi} getToken={controller.getToken} onCreated={() => navigation.goBack()} />}</Stack.Screen>
+                </> : null}
+                {['head', 'fco'].includes(state.me.role.trim().toLowerCase()) ? <Stack.Screen name="AssignedFestivalTasks" options={{ headerShown: true, title: 'Tasks from FC' }}>{() => <FestivalTaskListScreen api={festivalApi} mode="assignedToMe" getToken={controller.getToken} />}</Stack.Screen> : null}
               </>
             ) : null}
             {dashboardApi && canNavigateLegacyWorkScreens(state.me.role) ? (

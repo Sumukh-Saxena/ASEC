@@ -1208,6 +1208,18 @@ def add_coordination_escalation_action(
 # ---------------------------------------------------------------------------
 
 
+@router.get("/festival-tasks/assignees")
+def list_festival_task_assignees(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC-only read of active Head/FCO identities without contact fields."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "FESTIVAL_TASK_ASSIGNEES")
+        assignees = festival_tasks.list_assignable_people(state.connection)
+    return {"assignees": assignees}
+
+
 @router.post("/festival-tasks", status_code=201)
 def create_festival_task(
     body: FestivalTaskCreateBody,

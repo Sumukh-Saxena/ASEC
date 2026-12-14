@@ -36,6 +36,7 @@ OPERATION_FESTIVAL_TASK_LIST_ASSIGNED_BY = "FESTIVAL_TASK_LIST_ASSIGNED_BY"
 OPERATION_FESTIVAL_TASK_LIST_ASSIGNED_TO = "FESTIVAL_TASK_LIST_ASSIGNED_TO"
 OPERATION_FESTIVAL_TASK_STATUS = "FESTIVAL_TASK_STATUS"
 OPERATION_FESTIVAL_TASK_CANCEL = "FESTIVAL_TASK_CANCEL"
+OPERATION_FESTIVAL_TASK_ASSIGNEES = "FESTIVAL_TASK_ASSIGNEES"
 
 SUBJECT_TYPE_FESTIVAL_TASK = "FESTIVAL_TASK"
 
@@ -331,6 +332,19 @@ def list_assigned_by(
         connection,
         where="t.assigner_person_id = ?",
         parameters=(actor_person_id,),
+    )
+
+
+def list_assignable_people(connection: sqlite3.Connection) -> tuple[dict[str, object], ...]:
+    """Return active Head/FCO identities for an FC assignment picker."""
+    rows = connection.execute(
+        "SELECT id AS person_id, name, role FROM person"
+        " WHERE active = 1 AND lower(trim(role)) IN ('head', 'fco')"
+        " ORDER BY lower(trim(role)), lower(name), id"
+    ).fetchall()
+    return tuple(
+        {"person_id": int(row["person_id"]), "name": str(row["name"]), "role": str(row["role"])}
+        for row in rows
     )
 
 

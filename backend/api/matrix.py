@@ -431,6 +431,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "COORDINATION_TRACKING",
         "COORDINATION_NUDGE",
         "FESTIVAL_TASK_CREATE",
+        "FESTIVAL_TASK_ASSIGNEES",
         "FESTIVAL_TASK_LIST_ASSIGNED_BY",
         "FESTIVAL_TASK_LIST_ASSIGNED_TO",
         "FESTIVAL_TASK_STATUS",
@@ -526,6 +527,12 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "FESTIVAL_TASK_CREATE",
         "an FC assigns one festival-level task to an active Head or FCO",
         SUBJECT_FESTIVAL_TASK,
+        frozenset({"FC"}),
+    ),
+    _role_operation(
+        "FESTIVAL_TASK_ASSIGNEES",
+        "an FC reads active Head/FCO identities for task assignment",
+        SUBJECT_NONE,
         frozenset({"FC"}),
     ),
     _role_operation(
@@ -810,6 +817,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/coordination/tracking"): "COORDINATION_TRACKING",
     ("POST", "/coordination/nudges"): "COORDINATION_NUDGE",
     ("POST", "/festival-tasks"): "FESTIVAL_TASK_CREATE",
+    ("GET", "/festival-tasks/assignees"): "FESTIVAL_TASK_ASSIGNEES",
     ("GET", "/festival-tasks/assigned-by-me"): "FESTIVAL_TASK_LIST_ASSIGNED_BY",
     ("GET", "/festival-tasks/assigned-to-me"): "FESTIVAL_TASK_LIST_ASSIGNED_TO",
     ("POST", "/festival-tasks/{task_id}/status"): "FESTIVAL_TASK_STATUS",

@@ -170,6 +170,12 @@ def _cancel(
     )
 
 
+def _assignees(harness: ApiHarness, roll: str):
+    return harness.call(
+        "GET", "/festival-tasks/assignees", headers=_headers(harness, roll)
+    )
+
+
 def _festival_task_row(harness: ApiHarness, task_id: int) -> dict[str, object]:
     rows = query(
         harness.database,
@@ -179,6 +185,35 @@ def _festival_task_row(harness: ApiHarness, task_id: int) -> dict[str, object]:
     )
     assert len(rows) == 1
     return dict(rows[0])
+
+
+def test_fc_assignee_directory_contains_only_active_heads_and_fcos(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    response = _assignees(harness, FC_ROLL)
+    assert response.status == 200, response.body
+    assignees = response.json()["assignees"]
+    assert {
+        (entry["person_id"], entry["name"], entry["role"])
+        for entry in assignees
+    } == {
+        (2, "Head One", "Head"),
+        (HEAD2_ID, "Head Two", "Head"),
+        (FCO_ID, "Festival Coordinator", "FCO"),
+        (FCO2_ID, "Second Coordinator", "FCO"),
+    }
+    assert all(set(entry) == {"person_id", "name", "role"} for entry in assignees)
+    assert all("phone" not in entry for entry in assignees)
+
+
+@pytest.mark.parametrize(
+    "roll", [ADMIN_ROLL, HEAD_ROLL, AH_ROLL, VOLUNTEER_ROLL, FCO_ROLL]
+)
+def test_only_fc_can_read_festival_task_assignee_directory(
+    tmp_path: Path, roll: str
+) -> None:
+    assert _assignees(_harness(tmp_path), roll).status == 403
 
 
 def test_fc_assigns_to_head_and_fco_with_audit_and_notification(

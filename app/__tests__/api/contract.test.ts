@@ -86,6 +86,32 @@ describe('contract endpoints', () => {
       path: '/verticals/{vertical_id}/ahs',
       operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
     });
+    expect(ENDPOINTS.festivalTaskAssignees).toMatchObject({
+      method: 'GET', path: '/festival-tasks/assignees',
+      operation: 'festival_task_assignees_festival_tasks_assignees_get',
+    });
+    expect(ENDPOINTS.festivalTaskCreate.path).toBe('/festival-tasks');
+    expect(ENDPOINTS.festivalTasksAssignedByMe.path).toBe(
+      '/festival-tasks/assigned-by-me',
+    );
+    expect(ENDPOINTS.festivalTasksAssignedToMe.path).toBe(
+      '/festival-tasks/assigned-to-me',
+    );
+    expect(ENDPOINTS.festivalTaskStatus.path).toBe(
+      '/festival-tasks/{task_id}/status',
+    );
+    expect(ENDPOINTS.festivalTaskCancel.path).toBe(
+      '/festival-tasks/{task_id}/cancel',
+    );
+    expect(ENDPOINTS.festivalAnnouncementPublish.path).toBe(
+      '/festival-announcements',
+    );
+    expect(ENDPOINTS.festivalAnnouncementFeed.path).toBe(
+      '/festival-announcements/feed',
+    );
+    expect(ENDPOINTS.festivalAnnouncementSent.path).toBe(
+      '/festival-announcements/sent',
+    );
     expect(ENDPOINTS.teamPersonTasks).toMatchObject({
       method: 'GET',
       path: '/team/{person_id}/tasks',

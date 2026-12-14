@@ -81,6 +81,7 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "COORDINATION_TRACKING": {"FCO"},
         "COORDINATION_NUDGE": {"FCO"},
         "FESTIVAL_TASK_CREATE": {"FC"},
+        "FESTIVAL_TASK_ASSIGNEES": {"FC"},
         "FESTIVAL_TASK_LIST_ASSIGNED_BY": {"FC"},
         "FESTIVAL_TASK_LIST_ASSIGNED_TO": {"Head", "FCO"},
         "FESTIVAL_TASK_STATUS": {"Head", "FCO"},

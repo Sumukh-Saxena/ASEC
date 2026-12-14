@@ -385,6 +385,53 @@ export interface AhContactsResponse {
   ah_contacts: AhContact[];
 }
 
+export interface FestivalTaskAssignee {
+  person_id: number;
+  name: string;
+  role: 'Head' | 'FCO';
+}
+
+export interface FestivalTaskAssigneesResponse {
+  assignees: FestivalTaskAssignee[];
+}
+
+export interface FestivalTask {
+  id: number;
+  assigner: { person_id: number; name: string; role: string };
+  assignee: { person_id: number; name: string; role: string };
+  description: string;
+  status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+  cancellation_reason: string | null;
+  cancelled_by_person_id: number | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FestivalTasksResponse { festival_tasks: FestivalTask[] }
+export interface FestivalTaskResponse { festival_task: FestivalTask }
+export interface FestivalAnnouncement {
+  id: number;
+  sender_person_id: number;
+  sender_name: string;
+  content: string;
+  published_at: string;
+  vertical_ids: number[];
+}
+export interface FestivalAnnouncementsResponse { announcements: FestivalAnnouncement[] }
+export interface FestivalAnnouncementPublishResponse {
+  announcement: FestivalAnnouncement;
+  notification_count: number;
+}
+export interface FestivalTaskCreateRequest { assignee_person_id: number; description: string }
+export interface FestivalTaskStatusRequest { status: 'IN_PROGRESS' | 'COMPLETED' }
+export interface FestivalTaskCancelRequest { reason?: string }
+export interface FestivalAnnouncementPublishRequest {
+  content: string;
+  vertical_ids: number[] | null;
+  all_verticals: boolean;
+}
+
 export function verticalAhsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ahs`;
 }
@@ -676,6 +723,42 @@ export const ENDPOINTS = {
     path: '/festival/heads',
     operation: 'festival_heads_directory_festival_heads_get',
     sessionBearing: true,
+  },
+  festivalTaskAssignees: {
+    method: 'GET', path: '/festival-tasks/assignees',
+    operation: 'festival_task_assignees_festival_tasks_assignees_get', sessionBearing: true,
+  },
+  festivalTaskCreate: {
+    method: 'POST', path: '/festival-tasks',
+    operation: 'create_festival_task_festival_tasks_post', sessionBearing: true,
+  },
+  festivalTasksAssignedByMe: {
+    method: 'GET', path: '/festival-tasks/assigned-by-me',
+    operation: 'list_festival_tasks_assigned_by_me_festival_tasks_assigned_by_me_get', sessionBearing: true,
+  },
+  festivalTasksAssignedToMe: {
+    method: 'GET', path: '/festival-tasks/assigned-to-me',
+    operation: 'list_festival_tasks_assigned_to_me_festival_tasks_assigned_to_me_get', sessionBearing: true,
+  },
+  festivalTaskStatus: {
+    method: 'POST', path: '/festival-tasks/{task_id}/status',
+    operation: 'update_festival_task_status_festival_tasks__task_id__status_post', sessionBearing: true,
+  },
+  festivalTaskCancel: {
+    method: 'POST', path: '/festival-tasks/{task_id}/cancel',
+    operation: 'cancel_festival_task_festival_tasks__task_id__cancel_post', sessionBearing: true,
+  },
+  festivalAnnouncementPublish: {
+    method: 'POST', path: '/festival-announcements',
+    operation: 'publish_festival_announcement_festival_announcements_post', sessionBearing: true,
+  },
+  festivalAnnouncementFeed: {
+    method: 'GET', path: '/festival-announcements/feed',
+    operation: 'festival_announcement_feed_festival_announcements_feed_get', sessionBearing: true,
+  },
+  festivalAnnouncementSent: {
+    method: 'GET', path: '/festival-announcements/sent',
+    operation: 'festival_announcements_sent_festival_announcements_sent_get', sessionBearing: true,
   },
   verticalAhContacts: {
     method: 'GET',

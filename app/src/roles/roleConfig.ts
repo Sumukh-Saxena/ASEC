@@ -19,7 +19,13 @@ export type HomeActionKey =
   | 'team'
   | 'approvals'
   | 'settings'
-  | 'notifications';
+  | 'notifications'
+  | 'festivalOverview'
+  | 'festivalHeads'
+  | 'ahContacts'
+  | 'announcements'
+  | 'festivalTasks'
+  | 'assignedFestivalTasks';
 
 export interface RoleHomeConfig {
   roleKey: RoleKey | null;
@@ -52,7 +58,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.volunteer,
-      actions: ['myTasks', 'openTasks', 'notifications', 'settings'],
+      actions: ['myTasks', 'openTasks', 'announcements', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -60,7 +66,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.ah,
-      actions: ['createdTasks', 'createTask', 'approvals', 'team', 'notifications', 'settings'],
+      actions: ['createdTasks', 'createTask', 'approvals', 'team', 'announcements', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -68,7 +74,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.head,
-      actions: ['verticalOverview', 'createTask', 'approvals', 'team', 'notifications', 'settings'],
+      actions: ['verticalOverview', 'createTask', 'approvals', 'team', 'announcements', 'assignedFestivalTasks', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -76,7 +82,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.admin,
-      actions: ['notifications', 'settings'],
+      actions: ['announcements', 'notifications', 'settings'],
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };
   }
@@ -84,7 +90,9 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS[roleKey],
-      actions: ['notifications', 'settings'],
+      actions: roleKey === 'fc'
+        ? ['festivalOverview', 'festivalHeads', 'announcements', 'festivalTasks', 'notifications', 'settings']
+        : ['festivalOverview', 'festivalHeads', 'ahContacts', 'announcements', 'assignedFestivalTasks', 'notifications', 'settings'],
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };
   }

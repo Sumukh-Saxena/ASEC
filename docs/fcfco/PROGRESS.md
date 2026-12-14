@@ -35,7 +35,7 @@ Status: BACKEND COMPLETE — S5a closed; S5b tests starting
 S5b overview, Heads directory, announcements, FC festival-task assignment and FCO AH contact lookup. `pre-s5b` is next. Read only PLAN S5b, then add tests first. Build overview, Heads directory, announcement compose/feed/sent, FC create/list/cancel, Head/FCO tasks-from-FC list/status, and FCO single-vertical AH contact screens. No reassignment UI.
 
 ## In-flight
-S5a closed and pushed. Exact next action: commit S5a closure, push and tag `pre-s5b`; inspect only S5b plan and relevant app test/API/screen files, then add S5b tests.
+S5a closure committed/pushed as `0e57866`; `pre-s5b` pushed. Owner approved an additive FC-only `GET /festival-tasks/assignees`; PLAN S5b now includes it. About to write server route/auth tests plus festival API and screen tests before implementation.
 
 RESUME HERE: S5b tests first; cover overview, directories, announcements, festival tasks, assigned-to-me status, and single-vertical AH lookup, then implement.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
