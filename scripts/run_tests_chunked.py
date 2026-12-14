@@ -14,6 +14,9 @@ FAILURES = ROOT / ".pytest-chunk-failures"
 PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
 if not PYTHON.exists():
     PYTHON = Path(sys.executable)
+
+if PYTHON.resolve() != Path(sys.executable).resolve():
+    raise SystemExit(subprocess.call([str(PYTHON), str(Path(__file__).resolve()), *sys.argv[1:]]))
 SUMMARY = re.compile(r"(?m)^=+ .* in [^\n]+ =+$")
 FAILED = re.compile(r"(?m)^(?:FAILED|ERROR) (.+)$")
 
