@@ -5,6 +5,7 @@ import {
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SessionController, SessionState } from '../auth/sessionController';
+import { canNavigateLegacyWorkScreens } from '../roles/roleConfig';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { NotificationsApi } from '../notifications/notificationsApi';
 import { dispatchPushIntent, PushRouteIntent } from '../push/deepLink';
@@ -74,6 +75,7 @@ export function RootNavigator({
   const [approvalCount, setApprovalCount] = useState(0);
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
+  const signedInRole = state.status === 'signedIn' ? state.me.role : null;
 
   const flushIntent = useCallback(
     (intent: PushRouteIntent) => {
@@ -82,9 +84,21 @@ export function RootNavigator({
         return;
       }
       dispatchPushIntent(intent, (screen, params) => {
-        if (screen === 'TaskDetail' && tasksApi && params?.taskId) {
+        if (
+          screen === 'TaskDetail' &&
+          signedInRole !== null &&
+          canNavigateLegacyWorkScreens(signedInRole) &&
+          tasksApi &&
+          params?.taskId
+        ) {
           navigationRef.navigate('TaskDetail', { taskId: params.taskId });
-        } else if (screen === 'ApprovalDetail' && dashboardApi && params?.requestId) {
+        } else if (
+          screen === 'ApprovalDetail' &&
+          signedInRole !== null &&
+          canNavigateLegacyWorkScreens(signedInRole) &&
+          dashboardApi &&
+          params?.requestId
+        ) {
           navigationRef.navigate('ApprovalDetail', { requestId: params.requestId });
         } else if (notificationsApi) {
           navigationRef.navigate('Notifications', {
@@ -93,7 +107,7 @@ export function RootNavigator({
         }
       });
     },
-    [state.status, navigationRef, tasksApi, notificationsApi, dashboardApi],
+    [state.status, signedInRole, navigationRef, tasksApi, notificationsApi, dashboardApi],
   );
 
   useEffect(() => {
@@ -204,22 +218,24 @@ export function RootNavigator({
                   }
                   onOpenTeam={dashboardApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? () => navigation.navigate('Team') : undefined}
                   onOpenMyTasks={
-                    dashboardApi
+                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('MyTasks')
                       : undefined
                   }
                   onOpenOpenTasks={
-                    dashboardApi
+                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('OpenTasks')
                       : undefined
                   }
                   onOpenCreatedTasks={
-                    dashboardApi
+                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('CreatedTasks')
                       : undefined
                   }
                   onOpenCreateTask={
-                    dashboardApi && tasksApi
+                    dashboardApi &&
+                    tasksApi &&
+                    canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('CreateTask')
                       : undefined
                   }
@@ -275,56 +291,60 @@ export function RootNavigator({
                     />
                   )}
                 </Stack.Screen>
-                <Stack.Screen
-                  name="Approvals"
-                  options={{ headerShown: true, title: 'Approvals' }}
-                >
-                  {({ navigation }) => (
-                    <ApprovalsScreen
-                      api={dashboardApi}
-                      getToken={controller.getToken}
-                      onSelectApproval={(requestId) =>
-                        navigation.navigate('ApprovalDetail', { requestId })
-                      }
-                    />
-                  )}
-                </Stack.Screen>
-                <Stack.Screen
-                  name="ApprovalDetail"
-                  options={{ headerShown: true, title: 'Approval' }}
-                >
-                  {({ route }) => (
-                    <ApprovalDetailScreen
-                      requestId={route.params.requestId}
-                      api={dashboardApi}
-                      getToken={controller.getToken}
-                      onDecisionSaved={(changed) => {
-                        if (changed) {
-                          setApprovalCount((count) => Math.max(0, count - 1));
-                        }
-                      }}
-                    />
-                  )}
-                </Stack.Screen>
-                {state.me.role.trim().toLowerCase() === 'head' ? (
-                  <Stack.Screen
-                    name="HeadOverview"
-                    options={{ headerShown: true, title: 'Vertical overview' }}
-                  >
-                    {({ navigation }) => (
-                      <HeadOverviewScreen
-                        api={dashboardApi}
-                        getToken={controller.getToken}
-                        onSelectTask={(taskId) =>
-                          navigation.navigate('CreatedTaskDetail', { taskId })
-                        }
-                      />
-                    )}
-                  </Stack.Screen>
+                {canNavigateLegacyWorkScreens(state.me.role) ? (
+                  <>
+                    <Stack.Screen
+                      name="Approvals"
+                      options={{ headerShown: true, title: 'Approvals' }}
+                    >
+                      {({ navigation }) => (
+                        <ApprovalsScreen
+                          api={dashboardApi}
+                          getToken={controller.getToken}
+                          onSelectApproval={(requestId) =>
+                            navigation.navigate('ApprovalDetail', { requestId })
+                          }
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="ApprovalDetail"
+                      options={{ headerShown: true, title: 'Approval' }}
+                    >
+                      {({ route }) => (
+                        <ApprovalDetailScreen
+                          requestId={route.params.requestId}
+                          api={dashboardApi}
+                          getToken={controller.getToken}
+                          onDecisionSaved={(changed) => {
+                            if (changed) {
+                              setApprovalCount((count) => Math.max(0, count - 1));
+                            }
+                          }}
+                        />
+                      )}
+                    </Stack.Screen>
+                    {state.me.role.trim().toLowerCase() === 'head' ? (
+                      <Stack.Screen
+                        name="HeadOverview"
+                        options={{ headerShown: true, title: 'Vertical overview' }}
+                      >
+                        {({ navigation }) => (
+                          <HeadOverviewScreen
+                            api={dashboardApi}
+                            getToken={controller.getToken}
+                            onSelectTask={(taskId) =>
+                              navigation.navigate('CreatedTaskDetail', { taskId })
+                            }
+                          />
+                        )}
+                      </Stack.Screen>
+                    ) : null}
+                  </>
                 ) : null}
               </>
             ) : null}
-            {dashboardApi ? (
+            {dashboardApi && canNavigateLegacyWorkScreens(state.me.role) ? (
               <>
                 <Stack.Screen
                   name="MyTasks"
@@ -358,7 +378,7 @@ export function RootNavigator({
                 </Stack.Screen>
               </>
             ) : null}
-            {tasksApi ? (
+            {tasksApi && canNavigateLegacyWorkScreens(state.me.role) ? (
               <Stack.Screen
                 name="TaskDetail"
                 options={{ headerShown: true, title: 'Task' }}
@@ -373,7 +393,9 @@ export function RootNavigator({
                 )}
               </Stack.Screen>
             ) : null}
-            {dashboardApi && tasksApi ? (
+            {dashboardApi &&
+            tasksApi &&
+            canNavigateLegacyWorkScreens(state.me.role) ? (
               <>
                 <Stack.Screen
                   name="CreatedTasks"

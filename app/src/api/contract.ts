@@ -340,8 +340,57 @@ export interface VerticalListResponse {
   verticals: VerticalSummary[];
 }
 
+export interface FestivalOverviewHead {
+  person_id: number;
+  name: string;
+}
+
+export interface FestivalTaskProgress {
+  total: number;
+  completed: number;
+  in_progress: number;
+  not_started: number;
+}
+
+export interface FestivalOverviewVertical {
+  vertical_id: number;
+  name: string;
+  heads: FestivalOverviewHead[];
+  task_progress: FestivalTaskProgress;
+}
+
+export interface FestivalOverviewResponse {
+  verticals: FestivalOverviewVertical[];
+}
+
+export interface FestivalHeadDirectoryEntry {
+  person_id: number;
+  name: string;
+  phone: string;
+  verticals: Array<{ vertical_id: number; name: string }>;
+}
+
+export interface FestivalHeadsResponse {
+  heads: FestivalHeadDirectoryEntry[];
+}
+
+export interface AhContact {
+  person_id: number;
+  name: string;
+  phone: string;
+}
+
+export interface AhContactsResponse {
+  vertical_id: number;
+  ah_contacts: AhContact[];
+}
+
 export function verticalAhsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ahs`;
+}
+
+export function verticalAhContactsPath(verticalId: number): string {
+  return `/verticals/${verticalId}/ah-contacts`;
 }
 
 export interface ApprovalRequest {
@@ -614,6 +663,24 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/verticals/{vertical_id}/ahs',
     operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
+    sessionBearing: true,
+  },
+  festivalOverview: {
+    method: 'GET',
+    path: '/festival/overview',
+    operation: 'festival_overview_festival_overview_get',
+    sessionBearing: true,
+  },
+  festivalHeads: {
+    method: 'GET',
+    path: '/festival/heads',
+    operation: 'festival_heads_directory_festival_heads_get',
+    sessionBearing: true,
+  },
+  verticalAhContacts: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/ah-contacts',
+    operation: 'fco_ah_contacts_verticals__vertical_id__ah_contacts_get',
     sessionBearing: true,
   },
   healthz: {

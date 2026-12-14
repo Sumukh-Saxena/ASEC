@@ -1,4 +1,4 @@
-export type RoleKey = 'volunteer' | 'ah' | 'head' | 'admin';
+export type RoleKey = 'volunteer' | 'ah' | 'head' | 'admin' | 'fc' | 'fco';
 
 /** Single mapping for all role display strings in the app. */
 export const ROLE_LABELS: Record<RoleKey, string> = {
@@ -6,6 +6,8 @@ export const ROLE_LABELS: Record<RoleKey, string> = {
   ah: 'AH',
   head: 'Head',
   admin: 'Admin',
+  fc: 'FC',
+  fco: 'FCO',
 };
 
 export type HomeActionKey =
@@ -35,7 +37,9 @@ export function normalizeRole(role: string): RoleKey | null {
     key === 'volunteer' ||
     key === 'ah' ||
     key === 'head' ||
-    key === 'admin'
+    key === 'admin' ||
+    key === 'fc' ||
+    key === 'fco'
   ) {
     return key;
   }
@@ -76,10 +80,28 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };
   }
+  if (roleKey === 'fc' || roleKey === 'fco') {
+    return {
+      roleKey,
+      label: ROLE_LABELS[roleKey],
+      actions: ['notifications', 'settings'],
+      unsupportedNote: UNSUPPORTED_ROLE_NOTE,
+    };
+  }
   return {
     roleKey: null,
     label: role,
     actions: ['notifications'],
     unsupportedNote: UNSUPPORTED_ROLE_NOTE,
   };
+}
+
+/** FC/FCO do not receive the legacy task or approval navigation in S5a. */
+export function canNavigateLegacyWorkScreens(role: string): boolean {
+  const roleKey = normalizeRole(role);
+  return (
+    roleKey !== null &&
+    roleKey !== 'fc' &&
+    roleKey !== 'fco'
+  );
 }

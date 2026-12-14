@@ -70,6 +70,7 @@ describe('U4 role mapping and HomeScreen', () => {
     expect(canNavigateLegacyWorkScreens('FCO')).toBe(false);
     expect(canNavigateLegacyWorkScreens('Volunteer')).toBe(true);
     expect(canNavigateLegacyWorkScreens('Admin')).toBe(true);
+    expect(canNavigateLegacyWorkScreens('unknown')).toBe(false);
   });
 
   it('renders Volunteer home actions and unread count on Notifications button', async () => {

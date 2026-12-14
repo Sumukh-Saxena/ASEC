@@ -1,6 +1,9 @@
 import recordedFixture from '../fixtures/real-api-shapes.json';
 import { ApiClient } from '../../src/api/client';
-import { ENDPOINTS } from '../../src/api/contract';
+import {
+  ENDPOINTS,
+  verticalAhContactsPath,
+} from '../../src/api/contract';
 import { HttpAuthApi } from '../../src/auth/authApi';
 
 /**
@@ -100,6 +103,22 @@ describe('contract endpoints', () => {
     expect(ENDPOINTS.acceptConsent.sessionBearing).toBe(true);
     expect(ENDPOINTS.privacyNotice.sessionBearing).toBe(false);
     expect(ENDPOINTS.verticalAhs.sessionBearing).toBe(true);
+    expect(ENDPOINTS.festivalOverview).toMatchObject({
+      method: 'GET',
+      path: '/festival/overview',
+      operation: 'festival_overview_festival_overview_get',
+    });
+    expect(ENDPOINTS.festivalHeads).toMatchObject({
+      method: 'GET',
+      path: '/festival/heads',
+      operation: 'festival_heads_directory_festival_heads_get',
+    });
+    expect(ENDPOINTS.verticalAhContacts).toMatchObject({
+      method: 'GET',
+      path: '/verticals/{vertical_id}/ah-contacts',
+      operation: 'fco_ah_contacts_verticals__vertical_id__ah_contacts_get',
+    });
+    expect(verticalAhContactsPath(8)).toBe('/verticals/8/ah-contacts');
     expect(ENDPOINTS.teamPersonTasks.sessionBearing).toBe(true);
   });
 });

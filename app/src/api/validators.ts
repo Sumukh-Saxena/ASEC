@@ -1,4 +1,9 @@
-import { Person } from './contract';
+import {
+  AhContactsResponse,
+  FestivalHeadsResponse,
+  FestivalOverviewResponse,
+  Person,
+} from './contract';
 
 /**
  * Shared runtime shape helpers.
@@ -52,5 +57,73 @@ export function isPerson(value: unknown): value is Person {
     isString(value.role) &&
     isNumberArray(value.vertical_ids) &&
     (value.phone === undefined || isString(value.phone))
+  );
+}
+
+function isVerticalName(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isNumber(value.vertical_id) &&
+    isString(value.name)
+  );
+}
+
+export function isFestivalOverviewResponse(
+  value: unknown,
+): value is FestivalOverviewResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.verticals) &&
+    value.verticals.every(
+      (vertical) =>
+        isRecord(vertical) &&
+        isNumber(vertical.vertical_id) &&
+        isString(vertical.name) &&
+        Array.isArray(vertical.heads) &&
+        vertical.heads.every(
+          (head) =>
+            isRecord(head) && isNumber(head.person_id) && isString(head.name),
+        ) &&
+        hasRecordFields(
+          vertical.task_progress,
+          ['total', 'completed', 'in_progress', 'not_started'],
+          isNumber,
+        ),
+    )
+  );
+}
+
+export function isFestivalHeadsResponse(
+  value: unknown,
+): value is FestivalHeadsResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.heads) &&
+    value.heads.every(
+      (head) =>
+        isRecord(head) &&
+        isNumber(head.person_id) &&
+        isString(head.name) &&
+        isString(head.phone) &&
+        Array.isArray(head.verticals) &&
+        head.verticals.every(isVerticalName),
+    )
+  );
+}
+
+export function isAhContactsResponse(
+  value: unknown,
+): value is AhContactsResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.vertical_id) &&
+    Array.isArray(value.ah_contacts) &&
+    value.ah_contacts.every(
+      (contact) =>
+        isRecord(contact) &&
+        isNumber(contact.person_id) &&
+        isString(contact.name) &&
+        isString(contact.phone),
+    )
   );
 }

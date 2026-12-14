@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: BACKEND COMPLETE — S4b closed; S5a tests drafted
+Status: BACKEND COMPLETE — S4b closed; S5a implementation ready for app-wide checks
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -13,6 +13,7 @@ Status: BACKEND COMPLETE — S4b closed; S5a tests drafted
 - S4b focused `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= --tb=short tests\test_api_fcfco_escalations.py::test_any_fco_can_advance_and_record_actions_without_handler_lockout tests\test_api_fcfco_escalations.py::test_escalation_lifecycle_rejects_non_fco_and_non_forward_statuses tests\test_api_fcfco_escalations.py::test_fco_decides_escalated_request_through_existing_approval_service` -> 3 passed in 11.80s; `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= --tb=short tests\test_api_routes.py::test_route_table_is_exactly_the_classified_routes tests\test_api_authorization_matrix.py::test_fc_fco_are_limited_to_common_routes_registered_today` -> 3 passed in 4.21s; single lifecycle notification-rendering regression -> 1 passed in 6.27s.
 - S4b closed. Owner verification at 8b5677a: 2,569 passed, 2 failed (the two causes fixed above), excluding test_demo_pipeline.
 - S4b fixes: `.venv\Scripts\ruff.exe check . --fix` -> Found 1 error (1 fixed, 0 remaining); `.venv\Scripts\python.exe -m backend openapi` -> wrote docs/api/openapi.json; focused `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_route_coverage.py tests\test_openapi.py tests\test_api_fcfco_escalations.py` -> 29 passed in 35.20s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe --cache-dir "$env:TEMP\fcfco-mypy-cache"` -> Success, no issues found in 59 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date. `tests/test_fcfco_escalation_service.py` is absent; lifecycle cases reside in `tests/test_api_fcfco_escalations.py`.
+- S5a focused app tests under Node 24.16.0: `npm test -- --runInBand --runTestsByPath __tests__/screens/u4HomeAndInbox.test.tsx -t "uses one role mapping"` -> 1 passed; `npm test -- --runInBand --runTestsByPath __tests__/api/festivalApi.test.ts __tests__/api/contract.test.ts` -> 20 passed.
 - S1b: full pytest exit 0 with no failures; focused migration/push/API regressions reached 100% with no failures; Ruff, mypy (55 files), OpenAPI green.
 - S1a: full pytest exit 0 with no failures; focused role/FCO tests 27 passed, matrix default-deny 2 passed; Ruff, mypy (55 files), OpenAPI green.
 ## Slices
@@ -31,9 +32,9 @@ Status: BACKEND COMPLETE — S4b closed; S5a tests drafted
 S5a frontend role foundation, API contracts and client modules. Create `pre-s5a`; inspect existing role config, navigator, contracts, validators, dashboard API and tests. Write tests first, then implement only the S5a plan files. Run app tests, lint and typecheck with Node 24.16.0.
 
 ## In-flight
-S4b fixes were committed/pushed as `aaf9566`; `pre-s5a` is pushed. S5a tests now cover all six role labels/actions, FC/FCO restricted navigation, role normalization, festival read API paths and malformed-body rejection. Next run focused app tests to establish red, then implement the role/client foundation.
+S4b fixes committed/pushed as `aaf9566`; `pre-s5a` is pushed. S5a role/API foundation now adds FC/FCO role parsing/labels, restricted legacy navigation, festival overview/Heads/AH-contact contracts, validators and `HttpFestivalApi`. Focused Jest: role test 1 passed; API/contract suites 20 passed. Next checkpoint implementation, then run full prescribed app test, lint and typecheck under Node 24.16.0.
 
-RESUME HERE: S5a; create `pre-s5a`, inspect role foundation/contracts/client tests, write tests first, then implement and run `npm test -- --runInBand`, `npm run lint`, `npm run typecheck` under Node 24.16.0.
+RESUME HERE: S5a app-wide checks; run `npm test -- --runInBand`, `npm run lint`, `npm run typecheck` under Node 24.16.0, fix any slice-caused failures, then close S5a.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
