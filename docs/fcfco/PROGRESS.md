@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: BACKEND COMPLETE — S4b closed; S5a implementation ready for app-wide checks
+Status: BACKEND COMPLETE — S4b closed; S5a app tests have one existing release-version failure
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -14,6 +14,7 @@ Status: BACKEND COMPLETE — S4b closed; S5a implementation ready for app-wide c
 - S4b closed. Owner verification at 8b5677a: 2,569 passed, 2 failed (the two causes fixed above), excluding test_demo_pipeline.
 - S4b fixes: `.venv\Scripts\ruff.exe check . --fix` -> Found 1 error (1 fixed, 0 remaining); `.venv\Scripts\python.exe -m backend openapi` -> wrote docs/api/openapi.json; focused `.venv\Scripts\python.exe -m pytest -p no:cacheprovider -o addopts= tests\test_api_route_coverage.py tests\test_openapi.py tests\test_api_fcfco_escalations.py` -> 29 passed in 35.20s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe --cache-dir "$env:TEMP\fcfco-mypy-cache"` -> Success, no issues found in 59 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date. `tests/test_fcfco_escalation_service.py` is absent; lifecycle cases reside in `tests/test_api_fcfco_escalations.py`.
 - S5a focused app tests under Node 24.16.0: `npm test -- --runInBand --runTestsByPath __tests__/screens/u4HomeAndInbox.test.tsx -t "uses one role mapping"` -> 1 passed; `npm test -- --runInBand --runTestsByPath __tests__/api/festivalApi.test.ts __tests__/api/contract.test.ts` -> 20 passed.
+- S5a full app `npm test -- --runInBand` (Node 24.16.0) -> 31 suites passed, 1 failed; 263 passed, 1 failed (264 total). Existing unrelated `__tests__/releaseSigning.test.ts` expects `versionCode=1`, while `android/release-version.properties` contains `versionCode=2`. `npm run lint` -> exit 0; `npm run typecheck` -> exit 0.
 - S1b: full pytest exit 0 with no failures; focused migration/push/API regressions reached 100% with no failures; Ruff, mypy (55 files), OpenAPI green.
 - S1a: full pytest exit 0 with no failures; focused role/FCO tests 27 passed, matrix default-deny 2 passed; Ruff, mypy (55 files), OpenAPI green.
 ## Slices
@@ -32,9 +33,9 @@ Status: BACKEND COMPLETE — S4b closed; S5a implementation ready for app-wide c
 S5a frontend role foundation, API contracts and client modules. Create `pre-s5a`; inspect existing role config, navigator, contracts, validators, dashboard API and tests. Write tests first, then implement only the S5a plan files. Run app tests, lint and typecheck with Node 24.16.0.
 
 ## In-flight
-S4b fixes committed/pushed as `aaf9566`; `pre-s5a` is pushed. S5a role/API foundation now adds FC/FCO role parsing/labels, restricted legacy navigation, festival overview/Heads/AH-contact contracts, validators and `HttpFestivalApi`. Focused Jest: role test 1 passed; API/contract suites 20 passed. Next checkpoint implementation, then run full prescribed app test, lint and typecheck under Node 24.16.0.
+S4b fixes committed/pushed as `aaf9566`; `pre-s5a` is pushed. S5a implementation committed as `9ef53dd`; focused Jest is green, lint and typecheck exit 0. Full Jest has one pre-existing release version expectation mismatch, outside S5a files. Exact next action: resolve or receive direction on `releaseSigning.test.ts` expectation (`1` vs checked-in `2`), then rerun `npm test -- --runInBand`; do not begin S5b until S5a closes.
 
-RESUME HERE: S5a app-wide checks; run `npm test -- --runInBand`, `npm run lint`, `npm run typecheck` under Node 24.16.0, fix any slice-caused failures, then close S5a.
+RESUME HERE: S5a remains open only because full Jest reports one unrelated version fixture mismatch (`releaseSigning.test.ts`: expects versionCode 1, file is 2). Lint and typecheck pass. Resolve that mismatch, rerun the full app test, then close S5a.
 - Pending at orientation was recorded once: S2c API/routes and hard-coded migration expectations are resolved; CR1 demo failure `ASSIGNEE_NOT_ELIGIBLE` remains deliberately deferred until backend slices finish.
 ## S1a Step 0 findings
 - Role enum/validator: `backend/roster.py` `VALID_ROLES` and `_ROLE_BY_CASEFOLD`; `backend/api/matrix.py` `ROLE_ORDER`, `ALL_ROLES`, and four-column matrix.
@@ -71,6 +72,7 @@ RESUME HERE: S5a app-wide checks; run `npm test -- --runInBand`, `npm run lint`,
 - `backend/__main__.py` is an operator CLI with no roster-actor role gate, so a refusal test per actor role is inapplicable there; its test covers FC/FCO role display. Dependency/delay reporting remains limited by absent explicit dependency edges and due dates.
 - S1a implementation is authorized by the human-set `PLAN_APPROVED: yes` flag.
 - No backend notification-preference table/service exists. S4b uses existing staged in-app notifications and dedupe; preference-based suppression cannot be applied without a new preference feature.
+- S5a full app test failure is isolated to the pre-existing Android release version assertion (`versionCode=1` expected, `versionCode=2` configured); no S5a file changes that configuration.
 ## Known limitations
 - FCO contact lookup deliberately permits access to active AH names and phone numbers in any one selected vertical; each lookup is auditable by actor/vertical/time, and phone numbers must not enter logs. No bulk or all-AH-list endpoint is planned.
 - One escalation per task (`task_id UNIQUE`).
