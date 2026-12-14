@@ -432,6 +432,143 @@ export interface FestivalAnnouncementPublishRequest {
   all_verticals: boolean;
 }
 
+export interface CoordinationPendingRequest {
+  request_id: number;
+  task_id: number;
+  requester_person_id: number;
+  requester_name: string;
+  request_message: string | null;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  task_description: string;
+  created_at: string;
+  elapsed_seconds: number;
+}
+
+export interface CoordinationDecidedRequest {
+  request_id: number;
+  task_id: number;
+  decision: string;
+  decision_message: string | null;
+  decider_person_id: number;
+  decider_name: string;
+  decider_role: string;
+  decided_at: string;
+}
+
+export interface CoordinationOutstandingTask {
+  task_id: number;
+  description: string;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  approval_state: string;
+  assignment_mode: string;
+  people_needed: number | null;
+  people_needed_unlimited: boolean;
+  accepted_count: number;
+  completed_count: number;
+  created_at: string;
+  elapsed_seconds: number;
+}
+
+export interface CoordinationTrackingResponse {
+  pending_requests: CoordinationPendingRequest[];
+  decided_requests: CoordinationDecidedRequest[];
+  outstanding_tasks: CoordinationOutstandingTask[];
+}
+
+export type CoordinationItemType = 'APPROVAL_REQUEST' | 'TASK';
+
+export interface NudgeRequest {
+  item_type: CoordinationItemType;
+  item_id: number;
+}
+
+export interface NudgeResponse {
+  item_type: CoordinationItemType;
+  item_id: number;
+  nudged_person_ids: number[];
+  skipped_person_ids: number[];
+  notified: number;
+}
+
+export type EscalationStatus =
+  | 'ESCALATED_TO_FCO'
+  | 'RECEIVED'
+  | 'UNDER_REVIEW'
+  | 'COORDINATION_IN_PROGRESS'
+  | 'RESOLVED';
+
+export interface EscalationAction {
+  id: number;
+  action_type: string;
+  old_status: EscalationStatus | null;
+  new_status: EscalationStatus | null;
+  details: string | null;
+  actor_person_id: number;
+  actor_name: string;
+  actor_role: string;
+  acted_at: string;
+}
+
+export interface EscalationHistoryEntry {
+  id: number;
+  field_name: string;
+  old_value: string | null;
+  new_value: string | null;
+  changed_at: string;
+  actor_role: string | null;
+}
+
+export interface EscalationTaskSummary {
+  id: number;
+  description: string;
+  task_type: string;
+  approval_state: string;
+  cancellation: string;
+  created_at: string;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  request_message: string | null;
+}
+
+export interface Escalation {
+  id: number;
+  task_id?: number;
+  approval_request_id?: number | null;
+  reason: string | null;
+  status: EscalationStatus;
+  raised_at: string;
+  updated_at: string;
+  raised_by?: { person_id: number; name: string; role: string };
+  handler_person_id?: number | null;
+  task?: EscalationTaskSummary;
+  history?: EscalationAction[];
+  task_history?: EscalationHistoryEntry[];
+}
+
+export interface EscalationListResponse {
+  escalations: Escalation[];
+}
+
+export interface EscalationResponse {
+  escalation: Escalation;
+}
+
+export interface EscalationStatusRequest {
+  status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>;
+}
+
+export interface EscalationActionRequest {
+  details: string;
+}
+
 export function verticalAhsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ahs`;
 }
@@ -446,6 +583,18 @@ export function festivalTaskStatusPath(taskId: number): string {
 
 export function festivalTaskCancelPath(taskId: number): string {
   return `/festival-tasks/${taskId}/cancel`;
+}
+
+export function escalationPath(escalationId: number): string {
+  return `/coordination/escalations/${escalationId}`;
+}
+
+export function escalationStatusPath(escalationId: number): string {
+  return `/coordination/escalations/${escalationId}/status`;
+}
+
+export function escalationActionPath(escalationId: number): string {
+  return `/coordination/escalations/${escalationId}/actions`;
 }
 
 export interface ApprovalRequest {
@@ -767,6 +916,45 @@ export const ENDPOINTS = {
   festivalAnnouncementSent: {
     method: 'GET', path: '/festival-announcements/sent',
     operation: 'festival_announcements_sent_festival_announcements_sent_get', sessionBearing: true,
+  },
+  coordinationTracking: {
+    method: 'GET',
+    path: '/coordination/tracking',
+    operation: 'coordination_tracking_coordination_tracking_get',
+    sessionBearing: true,
+  },
+  coordinationNudge: {
+    method: 'POST',
+    path: '/coordination/nudges',
+    operation: 'send_coordination_nudge_coordination_nudges_post',
+    sessionBearing: true,
+  },
+  escalationList: {
+    method: 'GET',
+    path: '/coordination/escalations',
+    operation: 'list_coordination_escalations_coordination_escalations_get',
+    sessionBearing: true,
+  },
+  escalationRead: {
+    method: 'GET',
+    path: '/coordination/escalations/{escalation_id}',
+    operation:
+      'get_coordination_escalation_coordination_escalations__escalation_id__get',
+    sessionBearing: true,
+  },
+  escalationStatus: {
+    method: 'POST',
+    path: '/coordination/escalations/{escalation_id}/status',
+    operation:
+      'update_coordination_escalation_status_coordination_escalations__escalation_id__status_post',
+    sessionBearing: true,
+  },
+  escalationAction: {
+    method: 'POST',
+    path: '/coordination/escalations/{escalation_id}/actions',
+    operation:
+      'add_coordination_escalation_action_coordination_escalations__escalation_id__actions_post',
+    sessionBearing: true,
   },
   verticalAhContacts: {
     method: 'GET',

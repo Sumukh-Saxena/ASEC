@@ -2,6 +2,9 @@ import recordedFixture from '../fixtures/real-api-shapes.json';
 import { ApiClient } from '../../src/api/client';
 import {
   ENDPOINTS,
+  escalationActionPath,
+  escalationPath,
+  escalationStatusPath,
   festivalTaskCancelPath,
   festivalTaskStatusPath,
   verticalAhContactsPath,
@@ -107,6 +110,37 @@ describe('contract endpoints', () => {
     );
     expect(festivalTaskStatusPath(7)).toBe('/festival-tasks/7/status');
     expect(festivalTaskCancelPath(7)).toBe('/festival-tasks/7/cancel');
+    expect(ENDPOINTS.coordinationTracking).toMatchObject({
+      method: 'GET',
+      path: '/coordination/tracking',
+      operation: 'coordination_tracking_coordination_tracking_get',
+    });
+    expect(ENDPOINTS.coordinationNudge).toMatchObject({
+      method: 'POST',
+      path: '/coordination/nudges',
+      operation: 'send_coordination_nudge_coordination_nudges_post',
+    });
+    expect(ENDPOINTS.escalationList).toMatchObject({
+      method: 'GET',
+      path: '/coordination/escalations',
+      operation: 'list_coordination_escalations_coordination_escalations_get',
+    });
+    expect(ENDPOINTS.escalationRead.path).toBe(
+      '/coordination/escalations/{escalation_id}',
+    );
+    expect(ENDPOINTS.escalationStatus.path).toBe(
+      '/coordination/escalations/{escalation_id}/status',
+    );
+    expect(ENDPOINTS.escalationAction.path).toBe(
+      '/coordination/escalations/{escalation_id}/actions',
+    );
+    expect(escalationPath(9)).toBe('/coordination/escalations/9');
+    expect(escalationStatusPath(9)).toBe(
+      '/coordination/escalations/9/status',
+    );
+    expect(escalationActionPath(9)).toBe(
+      '/coordination/escalations/9/actions',
+    );
     expect(ENDPOINTS.festivalAnnouncementPublish.path).toBe(
       '/festival-announcements',
     );

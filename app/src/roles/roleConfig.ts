@@ -25,7 +25,9 @@ export type HomeActionKey =
   | 'ahContacts'
   | 'announcements'
   | 'festivalTasks'
-  | 'assignedFestivalTasks';
+  | 'assignedFestivalTasks'
+  | 'coordination'
+  | 'escalations';
 
 export interface RoleHomeConfig {
   roleKey: RoleKey | null;
@@ -92,7 +94,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
       label: ROLE_LABELS[roleKey],
       actions: roleKey === 'fc'
         ? ['festivalOverview', 'festivalHeads', 'announcements', 'festivalTasks', 'notifications', 'settings']
-        : ['festivalOverview', 'festivalHeads', 'ahContacts', 'announcements', 'assignedFestivalTasks', 'notifications', 'settings'],
+        : ['festivalOverview', 'festivalHeads', 'ahContacts', 'coordination', 'approvals', 'escalations', 'announcements', 'assignedFestivalTasks', 'notifications', 'settings'],
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };
   }

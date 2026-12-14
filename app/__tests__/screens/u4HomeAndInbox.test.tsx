@@ -81,23 +81,28 @@ describe('U4 role mapping and HomeScreen', () => {
     expect(canNavigateLegacyWorkScreens('unknown')).toBe(false);
   });
 
-  it('adds only S5b festival actions to the roles authorized for them', () => {
+  it('adds only S5b/S5c festival and FCO actions to the roles authorized for them', () => {
     expect(getRoleHomeConfig('FC').actions).toEqual([
       'festivalOverview', 'festivalHeads', 'announcements', 'festivalTasks',
       'notifications', 'settings',
     ]);
     expect(getRoleHomeConfig('FCO').actions).toEqual([
-      'festivalOverview', 'festivalHeads', 'ahContacts', 'announcements',
-      'assignedFestivalTasks', 'notifications', 'settings',
+      'festivalOverview', 'festivalHeads', 'ahContacts', 'coordination',
+      'approvals', 'escalations', 'announcements', 'assignedFestivalTasks',
+      'notifications', 'settings',
     ]);
     expect(getRoleHomeConfig('Head').actions).toContain('assignedFestivalTasks');
     expect(getRoleHomeConfig('Head').actions).toContain('announcements');
     expect(getRoleHomeConfig('Volunteer').actions).toContain('announcements');
     expect(getRoleHomeConfig('AH').actions).toContain('announcements');
     expect(getRoleHomeConfig('Admin').actions).toContain('announcements');
-    expect(getRoleHomeConfig('FCO').actions).not.toContain('approvals');
+    expect(getRoleHomeConfig('FCO').actions).toContain('approvals');
+    expect(getRoleHomeConfig('FCO').actions).not.toContain('createdTasks');
     expect(getRoleHomeConfig('FC').actions).not.toContain('myTasks');
     expect(getRoleHomeConfig('FC').actions).not.toContain('ahContacts');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('coordination');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('approvals');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('escalations');
     expect(getRoleHomeConfig('FCO').actions).not.toContain('festivalTasks');
     expect(getRoleHomeConfig('Head').actions).not.toContain('festivalTasks');
   });

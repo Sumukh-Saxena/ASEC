@@ -1,7 +1,7 @@
 # FC/FCO Progress
 PLAN_APPROVED: yes
 Branch: feat/fc-fco
-Status: BACKEND COMPLETE — S5a and S5b closed; S5c next
+Status: BACKEND COMPLETE — S5a–S5c closed; CR1 demo fix next
 ## Commands
 - S2b: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_tracking.py tests\test_notification_rendering.py tests\test_api_route_coverage.py tests\test_api_authorization_matrix.py tests\test_config.py` -> 169 passed in 114.35s; route-table regression rerun `.venv\Scripts\python.exe -m pytest tests\test_api_routes.py` -> 35 passed in 29.16s; full `.venv\Scripts\python.exe -m pytest` -> 2469 passed in 757.94s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 56 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
 - S2a: focused `.venv\Scripts\python.exe -m pytest tests\test_api_fcfco_approvals.py tests\test_approval_service.py tests\test_api_approvals.py tests\test_notification_rendering.py tests\test_api_authorization_matrix.py tests\test_api_route_coverage.py tests\test_task_service.py tests\test_manual_tasks.py tests\test_review_service.py` -> 391 passed in 60.83s; full `.venv\Scripts\python.exe -m pytest` -> 2450 passed in 1421.62s; `.venv\Scripts\ruff.exe check .` -> All checks passed; `.venv\Scripts\mypy.exe` -> Success, no issues found in 55 source files; `.venv\Scripts\python.exe -m backend openapi --check` -> openapi: up to date.
@@ -30,15 +30,22 @@ Status: BACKEND COMPLETE — S5a and S5b closed; S5c next
 - [x] S4b escalation lifecycle and notifications — closed; owner verification at 8b5677a (2,569 passed, 2 failed before fixes, excluding demo); focused 29 passed; Ruff/mypy/OpenAPI green
 - [x] S5a role foundation/API contracts — tests `7a515c1`, implementation `9ef53dd`, version assertion fix included; Jest 32 suites/264 tests, lint/typecheck clean
 - [x] S5b overview, directory, announcements and FC task assignment UI — closed; app 33 suites/283 tests, lint/typecheck clean; backend 10 chunks 2,578 passed (2578 = 258x8 + 257x2), Ruff/mypy/OpenAPI green
-- [ ] S5c FCO coordination, approval and escalation UI — after backend
+- [x] S5c FCO coordination, approval and escalation UI — closed; app 35 suites/292 tests, lint/typecheck clean; Ruff/mypy/OpenAPI green (no backend change)
 ## Current slice
-S5c FCO coordination, approval and escalation UI. Read only PLAN S5c, then add tests first.
+CR1 demo fix. Correct `backend/demo.py` cross-vertical assignments to use the responsible vertical's AH (`FAKE-AH-01`) and keep `tests/test_demo_pipeline.py` expectations aligned.
 
 ## In-flight
-S5b closed. Verification: app `npm test -- --runInBand` 33 suites/283 tests passed; `npm run lint` clean; `npm run typecheck` clean. Backend `scripts/run_tests_chunked.py N 10 --skip-demo` N=1..10: eight chunks 258 passed and two chunks 257 passed (2,578 total); `ruff check .` all checks passed; `mypy` success in 59 source files; `python -m backend openapi --check` up to date.
+S5b closed at `162d91c`. S5c closed: app `npm test -- --runInBand` 35 suites/292 tests passed; `npm run lint` clean; `npm run typecheck` clean; `ruff check .` all checks passed; `mypy` success in 59 source files; `python -m backend openapi --check` up to date. No backend files changed in S5c, so the chunked backend suite from S5b's close remains the latest full run.
 
-RESUME HERE: start S5c only after re-reading PLAN S5c and SPEC 5.2-5.5, 5.7. Likely app work: FCO coordination tracking, cross-vertical approval queue, escalation inbox/detail/actions and nudge controls, reusing existing backend APIs from S2/S4.
-## S5b verification findings
+RESUME HERE: CR1 demo fix (`ASSIGNEE_NOT_ELIGIBLE`, `backend/demo.py` `_run_human_actions` cross-vertical assignment must target responsible-vertical AH `FAKE-AH-01`; same for `(task7, vol1)` agreement). Then rerun `tests/test_demo_pipeline.py`, the demo-related chunks, Ruff/mypy/OpenAPI and full app suite if app is untouched.
+## S5c verification findings
+- New app client `app/src/coordination/coordinationApi.ts` covers `GET /coordination/tracking`, `POST /coordination/nudges`, escalation list/read/status/action with path helpers and validators; contract/types added in `app/src/api/contract.ts`/`validators.ts`.
+- `CoordinationScreens.tsx`: `CoordinationScreen` (pending/decided/outstanding, elapsed age, per-item nudge), `EscalationInboxScreen`, `EscalationDetailScreen` (one-step status advance, append-only action; raiser status-only shape has no controls).
+- FCO reuses the existing approval list/detail/decision screens through `DashboardApi`; the FCO home approval badge counts pending queue items. Head/AH approval routes are unchanged.
+- Push/inbox deep links now parse `/coordination/escalations/{id}` and route FCO to `EscalationDetail`; `/approvals/{id}` now opens for FCO as well as legacy roles.
+- FCO role home adds `coordination`, `approvals` and `escalations`; FC still has none of these and keeps no legacy task/approval screens.
+
+## S1a Step 0 findings
 - Cut-off WIP was committed unchanged as `f1b5853` and pushed before any edits; branch `feat/fc-fco` only.
 - `app/src/navigation/RootNavigator.tsx` already registered the S5b routes from the cut-off session; it was reformatted to repo style, given a `FestivalTaskDetail` route (`{taskId, mode}`), `canManage` on compose/sent, and the `no-void` lint fix. `App.tsx` now constructs and passes `HttpFestivalApi`.
 - FC-only `GET /festival-tasks/assignees` verified: registered in `handlers.py`; `FESTIVAL_TASK_ASSIGNEES` is a non-matrix operation allowed only for FC in `backend/api/matrix.py`; returns only `person_id`, `name`, `role` for active Heads/FCOs; route-coverage `{"FC"}`; positive FC plus negative FCO/Head/AH/Volunteer/Admin tests; OpenAPI regenerated.

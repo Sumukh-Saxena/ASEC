@@ -34,6 +34,8 @@ export interface HomeScreenProps {
   onOpenAnnouncements?: () => void;
   onOpenFestivalTasks?: () => void;
   onOpenAssignedFestivalTasks?: () => void;
+  onOpenCoordination?: () => void;
+  onOpenEscalations?: () => void;
 }
 
 /**
@@ -61,6 +63,8 @@ export function HomeScreen({
   onOpenAnnouncements,
   onOpenFestivalTasks,
   onOpenAssignedFestivalTasks,
+  onOpenCoordination,
+  onOpenEscalations,
 }: HomeScreenProps) {
   const pushState = usePushState(push);
   const [busy, setBusy] = useState(false);
@@ -107,6 +111,8 @@ export function HomeScreen({
       case 'announcements': return 'Announcements';
       case 'festivalTasks': return 'Festival tasks';
       case 'assignedFestivalTasks': return 'Tasks from FC';
+      case 'coordination': return 'Coordination';
+      case 'escalations': return 'Escalations';
     }
   };
 
@@ -136,6 +142,8 @@ export function HomeScreen({
       case 'announcements': return onOpenAnnouncements;
       case 'festivalTasks': return onOpenFestivalTasks;
       case 'assignedFestivalTasks': return onOpenAssignedFestivalTasks;
+      case 'coordination': return onOpenCoordination;
+      case 'escalations': return onOpenEscalations;
     }
   };
 
