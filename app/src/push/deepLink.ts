@@ -1,6 +1,7 @@
 export type PushRouteIntent =
   | { kind: 'task'; taskId: number }
   | { kind: 'approval'; requestId: number }
+  | { kind: 'escalation'; escalationId: number }
   | { kind: 'inbox'; bannerMessage?: string };
 
 const REVIEW_NOT_SUPPORTED_MESSAGE = 'Review is not in this version.';
@@ -29,12 +30,26 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
   if (/^\/review\/\d+$/.test(trimmed)) {
     return { kind: 'inbox', bannerMessage: REVIEW_NOT_SUPPORTED_MESSAGE };
   }
+  const escalationMatch = /^\/coordination\/escalations\/([1-9]\d*)$/.exec(
+    trimmed,
+  );
+  if (escalationMatch) {
+    const escalationId = Number(escalationMatch[1]);
+    if (Number.isSafeInteger(escalationId)) {
+      return { kind: 'escalation', escalationId };
+    }
+  }
   return { kind: 'inbox' };
 }
 
 export type PushNavigateFn = (
-  screen: 'TaskDetail' | 'ApprovalDetail' | 'Notifications',
-  params?: { taskId?: number; requestId?: number; bannerMessage?: string },
+  screen: 'TaskDetail' | 'ApprovalDetail' | 'EscalationDetail' | 'Notifications',
+  params?: {
+    taskId?: number;
+    requestId?: number;
+    escalationId?: number;
+    bannerMessage?: string;
+  },
 ) => void;
 
 export function dispatchPushIntent(
@@ -47,6 +62,10 @@ export function dispatchPushIntent(
   }
   if (intent.kind === 'approval') {
     navigate('ApprovalDetail', { requestId: intent.requestId });
+    return;
+  }
+  if (intent.kind === 'escalation') {
+    navigate('EscalationDetail', { escalationId: intent.escalationId });
     return;
   }
   navigate('Notifications', { bannerMessage: intent.bannerMessage });

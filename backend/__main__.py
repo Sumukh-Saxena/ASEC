@@ -1648,8 +1648,8 @@ def _run_seed_fake(args: Sequence[str], *, config: Config) -> int:
             for row in report.rows
             if row.role == role and row.active
         ]
-        if rolls:
-            print(f"{role}: {', '.join(rolls)}")
+        if rolls or role in {"FC", "FCO"}:
+            print(f"{role}: {', '.join(rolls) if rolls else 'none'}")
     inactive = [row.roll_number for row in report.rows if not row.active]
     if inactive:
         print(f"Inactive: {', '.join(inactive)}")

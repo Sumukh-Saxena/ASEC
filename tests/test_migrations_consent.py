@@ -10,6 +10,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 
 @pytest.fixture()
@@ -29,7 +30,7 @@ def _columns(connection: sqlite3.Connection) -> set[str]:
 def test_0028_applies_once_and_only_adds_the_approved_consent_fields(
     conn: sqlite3.Connection,
 ) -> None:
-    assert apply_migrations(conn) == list(range(1, 31))
+    assert apply_migrations(conn) == list(range(1, LATEST_MIGRATION_VERSION + 1))
     assert _columns(conn) == {
         "person_id",
         "notice_version",

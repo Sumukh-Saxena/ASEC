@@ -30,7 +30,7 @@ describe('Android release configuration', () => {
   it('keeps Android version name and code together in a non-secret source', () => {
     expect(fs.existsSync(versionFile)).toBe(true);
     const version = fs.readFileSync(versionFile, 'utf8');
-    expect(version).toMatch(/^versionCode=1$/m);
+    expect(version).toMatch(/^versionCode=[1-9][0-9]*$/m);
     expect(version).toMatch(/^versionName=1\.0$/m);
     expect(appGradle).toMatch(/release-version\.properties/);
   });

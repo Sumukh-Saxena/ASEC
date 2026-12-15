@@ -64,6 +64,13 @@ describe('U6 parsePushDeepLink', () => {
   it('routes /tasks/<id> to task detail, /review/<id> to inbox with message, and malformed/unknown to inbox', () => {
     expect(parsePushDeepLink('/tasks/42')).toEqual({ kind: 'task', taskId: 42 });
     expect(parsePushDeepLink('/approvals/42')).toEqual({ kind: 'approval', requestId: 42 });
+    expect(parsePushDeepLink('/coordination/escalations/9')).toEqual({
+      kind: 'escalation',
+      escalationId: 9,
+    });
+    expect(parsePushDeepLink('/coordination/escalations/0')).toEqual({
+      kind: 'inbox',
+    });
     expect(parsePushDeepLink('/review/7')).toEqual({
       kind: 'inbox',
       bannerMessage: expect.stringMatching(/review is not in this version/i),
@@ -138,6 +145,11 @@ describe('U6 dispatchPushIntent', () => {
 
     dispatchPushIntent({ kind: 'task', taskId: 42 }, navigate);
     expect(navigate).toHaveBeenCalledWith('TaskDetail', { taskId: 42 });
+
+    dispatchPushIntent({ kind: 'escalation', escalationId: 9 }, navigate);
+    expect(navigate).toHaveBeenCalledWith('EscalationDetail', {
+      escalationId: 9,
+    });
 
     dispatchPushIntent(
       { kind: 'inbox', bannerMessage: 'Review is not in this version.' },

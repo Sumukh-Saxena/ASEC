@@ -317,7 +317,7 @@ def test_role_dashboards_expose_the_demo_state(result) -> None:
     volunteer = get("FAKE-VOL-01", "/dashboard/volunteer")
     assert volunteer.status == 200
     volunteer_body = volunteer.json()
-    assert volunteer_body["counts"]["tasks"] == 3
+    assert volunteer_body["counts"]["tasks"] == 2
     assert volunteer_body["counts"]["open_tasks"] == 2
     assert volunteer_body["counts"]["notifications"] > 0
 

@@ -1,6 +1,14 @@
 import recordedFixture from '../fixtures/real-api-shapes.json';
 import { ApiClient } from '../../src/api/client';
-import { ENDPOINTS } from '../../src/api/contract';
+import {
+  ENDPOINTS,
+  escalationActionPath,
+  escalationPath,
+  escalationStatusPath,
+  festivalTaskCancelPath,
+  festivalTaskStatusPath,
+  verticalAhContactsPath,
+} from '../../src/api/contract';
 import { HttpAuthApi } from '../../src/auth/authApi';
 
 /**
@@ -78,6 +86,75 @@ describe('contract endpoints', () => {
       path: '/healthz',
       operation: 'healthz_healthz_get',
     });
+    expect(ENDPOINTS.verticalAhs).toMatchObject({
+      method: 'GET',
+      path: '/verticals/{vertical_id}/ahs',
+      operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
+    });
+    expect(ENDPOINTS.festivalTaskAssignees).toMatchObject({
+      method: 'GET', path: '/festival-tasks/assignees',
+      operation: 'festival_task_assignees_festival_tasks_assignees_get',
+    });
+    expect(ENDPOINTS.festivalTaskCreate.path).toBe('/festival-tasks');
+    expect(ENDPOINTS.festivalTasksAssignedByMe.path).toBe(
+      '/festival-tasks/assigned-by-me',
+    );
+    expect(ENDPOINTS.festivalTasksAssignedToMe.path).toBe(
+      '/festival-tasks/assigned-to-me',
+    );
+    expect(ENDPOINTS.festivalTaskStatus.path).toBe(
+      '/festival-tasks/{task_id}/status',
+    );
+    expect(ENDPOINTS.festivalTaskCancel.path).toBe(
+      '/festival-tasks/{task_id}/cancel',
+    );
+    expect(festivalTaskStatusPath(7)).toBe('/festival-tasks/7/status');
+    expect(festivalTaskCancelPath(7)).toBe('/festival-tasks/7/cancel');
+    expect(ENDPOINTS.coordinationTracking).toMatchObject({
+      method: 'GET',
+      path: '/coordination/tracking',
+      operation: 'coordination_tracking_coordination_tracking_get',
+    });
+    expect(ENDPOINTS.coordinationNudge).toMatchObject({
+      method: 'POST',
+      path: '/coordination/nudges',
+      operation: 'send_coordination_nudge_coordination_nudges_post',
+    });
+    expect(ENDPOINTS.escalationList).toMatchObject({
+      method: 'GET',
+      path: '/coordination/escalations',
+      operation: 'list_coordination_escalations_coordination_escalations_get',
+    });
+    expect(ENDPOINTS.escalationRead.path).toBe(
+      '/coordination/escalations/{escalation_id}',
+    );
+    expect(ENDPOINTS.escalationStatus.path).toBe(
+      '/coordination/escalations/{escalation_id}/status',
+    );
+    expect(ENDPOINTS.escalationAction.path).toBe(
+      '/coordination/escalations/{escalation_id}/actions',
+    );
+    expect(escalationPath(9)).toBe('/coordination/escalations/9');
+    expect(escalationStatusPath(9)).toBe(
+      '/coordination/escalations/9/status',
+    );
+    expect(escalationActionPath(9)).toBe(
+      '/coordination/escalations/9/actions',
+    );
+    expect(ENDPOINTS.festivalAnnouncementPublish.path).toBe(
+      '/festival-announcements',
+    );
+    expect(ENDPOINTS.festivalAnnouncementFeed.path).toBe(
+      '/festival-announcements/feed',
+    );
+    expect(ENDPOINTS.festivalAnnouncementSent.path).toBe(
+      '/festival-announcements/sent',
+    );
+    expect(ENDPOINTS.teamPersonTasks).toMatchObject({
+      method: 'GET',
+      path: '/team/{person_id}/tasks',
+      operation: 'team_person_tasks_team__person_id__tasks_get',
+    });
   });
 
   it('marks exactly the token-bearing endpoints as session-bearing', () => {
@@ -89,6 +166,24 @@ describe('contract endpoints', () => {
     expect(ENDPOINTS.meConsent.sessionBearing).toBe(true);
     expect(ENDPOINTS.acceptConsent.sessionBearing).toBe(true);
     expect(ENDPOINTS.privacyNotice.sessionBearing).toBe(false);
+    expect(ENDPOINTS.verticalAhs.sessionBearing).toBe(true);
+    expect(ENDPOINTS.festivalOverview).toMatchObject({
+      method: 'GET',
+      path: '/festival/overview',
+      operation: 'festival_overview_festival_overview_get',
+    });
+    expect(ENDPOINTS.festivalHeads).toMatchObject({
+      method: 'GET',
+      path: '/festival/heads',
+      operation: 'festival_heads_directory_festival_heads_get',
+    });
+    expect(ENDPOINTS.verticalAhContacts).toMatchObject({
+      method: 'GET',
+      path: '/verticals/{vertical_id}/ah-contacts',
+      operation: 'fco_ah_contacts_verticals__vertical_id__ah_contacts_get',
+    });
+    expect(verticalAhContactsPath(8)).toBe('/verticals/8/ah-contacts');
+    expect(ENDPOINTS.teamPersonTasks.sessionBearing).toBe(true);
   });
 });
 

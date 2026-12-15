@@ -5,6 +5,7 @@ from pathlib import Path
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 
 def test_0029_adds_only_a_hashed_source_attempt_ledger(tmp_path: Path) -> None:
@@ -12,7 +13,7 @@ def test_0029_adds_only_a_hashed_source_attempt_ledger(tmp_path: Path) -> None:
     connection = connect(database)
     try:
         applied = apply_migrations(connection)
-        assert applied[-1] == 30
+        assert applied[-1] == LATEST_MIGRATION_VERSION
         assert apply_migrations(connection) == []
         columns = {
             str(row[1])

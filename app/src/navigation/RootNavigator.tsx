@@ -5,6 +5,7 @@ import {
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SessionController, SessionState } from '../auth/sessionController';
+import { canNavigateLegacyWorkScreens } from '../roles/roleConfig';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { NotificationsApi } from '../notifications/notificationsApi';
 import { dispatchPushIntent, PushRouteIntent } from '../push/deepLink';
@@ -27,6 +28,23 @@ import { TaskDetailScreen } from '../screens/TaskDetailScreen';
 import { VolunteerTasksScreen } from '../screens/VolunteerTasksScreen';
 import { TasksApi } from '../tasks/tasksApi';
 import { TeamApi } from '../teamApi';
+import { FestivalApi } from '../festival/festivalApi';
+import { CoordinationApi } from '../coordination/coordinationApi';
+import { VerticalSummary } from '../api/contract';
+import {
+  CoordinationScreen,
+  EscalationDetailScreen,
+  EscalationInboxScreen,
+} from '../screens/CoordinationScreens';
+import {
+  AhContactLookupScreen,
+  FestivalAnnouncementsScreen,
+  FestivalHeadsDirectoryScreen,
+  FestivalOverviewScreen,
+  FestivalTaskCreateScreen,
+  FestivalTaskDetailScreen,
+  FestivalTaskListScreen,
+} from '../screens/FestivalScreens';
 
 export type RootStackParamList = {
   SignIn: undefined;
@@ -46,6 +64,22 @@ export type RootStackParamList = {
   RestoreError: undefined;
   PrivacyConsent: undefined;
   PrivacyConsentError: undefined;
+  FestivalOverview: undefined;
+  FestivalHeads: undefined;
+  AhContacts: undefined;
+  Announcements: undefined;
+  AnnouncementCompose: undefined;
+  AnnouncementSent: undefined;
+  FestivalTasks: undefined;
+  FestivalTaskCreate: undefined;
+  FestivalTaskDetail: {
+    taskId: number;
+    mode: 'assignedByMe' | 'assignedToMe';
+  };
+  AssignedFestivalTasks: undefined;
+  Coordination: undefined;
+  Escalations: undefined;
+  EscalationDetail: { escalationId: number };
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -59,6 +93,8 @@ export interface RootNavigatorProps {
   tasksApi?: TasksApi;
   dashboardApi?: DashboardApi;
   teamApi?: TeamApi;
+  festivalApi?: FestivalApi;
+  coordinationApi?: CoordinationApi;
 }
 
 export function RootNavigator({
@@ -69,11 +105,37 @@ export function RootNavigator({
   tasksApi,
   dashboardApi,
   teamApi,
+  festivalApi,
+  coordinationApi,
 }: RootNavigatorProps) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [approvalCount, setApprovalCount] = useState(0);
+  const [verticals, setVerticals] = useState<VerticalSummary[]>([]);
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
+  const signedInRole = state.status === 'signedIn' ? state.me.role : null;
+
+  useEffect(() => {
+    if (state.status !== 'signedIn' || !dashboardApi) {
+      return undefined;
+    }
+    let live = true;
+    controller
+      .getToken()
+      .then(async (token) => {
+        if (!token) {
+          return;
+        }
+        const result = await dashboardApi.verticals(token);
+        if (live) {
+          setVerticals(result.verticals);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [state.status, controller, dashboardApi]);
 
   const flushIntent = useCallback(
     (intent: PushRouteIntent) => {
@@ -82,10 +144,33 @@ export function RootNavigator({
         return;
       }
       dispatchPushIntent(intent, (screen, params) => {
-        if (screen === 'TaskDetail' && tasksApi && params?.taskId) {
+        if (
+          screen === 'TaskDetail' &&
+          signedInRole !== null &&
+          canNavigateLegacyWorkScreens(signedInRole) &&
+          tasksApi &&
+          params?.taskId
+        ) {
           navigationRef.navigate('TaskDetail', { taskId: params.taskId });
-        } else if (screen === 'ApprovalDetail' && dashboardApi && params?.requestId) {
+        } else if (
+          screen === 'ApprovalDetail' &&
+          signedInRole !== null &&
+          (canNavigateLegacyWorkScreens(signedInRole) ||
+            signedInRole.trim().toLowerCase() === 'fco') &&
+          dashboardApi &&
+          params?.requestId
+        ) {
           navigationRef.navigate('ApprovalDetail', { requestId: params.requestId });
+        } else if (
+          screen === 'EscalationDetail' &&
+          signedInRole !== null &&
+          signedInRole.trim().toLowerCase() === 'fco' &&
+          coordinationApi &&
+          params?.escalationId
+        ) {
+          navigationRef.navigate('EscalationDetail', {
+            escalationId: params.escalationId,
+          });
         } else if (notificationsApi) {
           navigationRef.navigate('Notifications', {
             bannerMessage: params?.bannerMessage,
@@ -93,7 +178,7 @@ export function RootNavigator({
         }
       });
     },
-    [state.status, navigationRef, tasksApi, notificationsApi, dashboardApi],
+    [state.status, signedInRole, navigationRef, tasksApi, notificationsApi, dashboardApi, coordinationApi],
   );
 
   useEffect(() => {
@@ -144,7 +229,7 @@ export function RootNavigator({
       return;
     }
     const role = state.me.role.trim().toLowerCase();
-    if (role !== 'ah' && role !== 'head') {
+    if (role !== 'ah' && role !== 'head' && role !== 'fco') {
       setApprovalCount(0);
       return;
     }
@@ -153,6 +238,15 @@ export function RootNavigator({
       try {
         const token = await controller.getToken();
         if (!token || cancelled) {
+          return;
+        }
+        if (role === 'fco') {
+          const queue = await dashboardApi.approvals(token);
+          if (!cancelled) {
+            setApprovalCount(
+              queue.approvals.filter((item) => item.decision === null).length,
+            );
+          }
           return;
         }
         const response =
@@ -202,24 +296,34 @@ export function RootNavigator({
                       ? () => navigation.navigate('Notifications')
                       : undefined
                   }
+                  onOpenFestivalOverview={festivalApi ? () => navigation.navigate('FestivalOverview') : undefined}
+                  onOpenFestivalHeads={festivalApi ? () => navigation.navigate('FestivalHeads') : undefined}
+                  onOpenAhContacts={festivalApi ? () => navigation.navigate('AhContacts') : undefined}
+                  onOpenAnnouncements={festivalApi ? () => navigation.navigate('Announcements') : undefined}
+                  onOpenFestivalTasks={festivalApi ? () => navigation.navigate('FestivalTasks') : undefined}
+                  onOpenAssignedFestivalTasks={festivalApi ? () => navigation.navigate('AssignedFestivalTasks') : undefined}
+                  onOpenCoordination={coordinationApi ? () => navigation.navigate('Coordination') : undefined}
+                  onOpenEscalations={coordinationApi ? () => navigation.navigate('Escalations') : undefined}
                   onOpenTeam={dashboardApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? () => navigation.navigate('Team') : undefined}
                   onOpenMyTasks={
-                    dashboardApi
+                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('MyTasks')
                       : undefined
                   }
                   onOpenOpenTasks={
-                    dashboardApi
+                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('OpenTasks')
                       : undefined
                   }
                   onOpenCreatedTasks={
-                    dashboardApi
+                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('CreatedTasks')
                       : undefined
                   }
                   onOpenCreateTask={
-                    dashboardApi && tasksApi
+                    dashboardApi &&
+                    tasksApi &&
+                    canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('CreateTask')
                       : undefined
                   }
@@ -275,56 +379,245 @@ export function RootNavigator({
                     />
                   )}
                 </Stack.Screen>
-                <Stack.Screen
-                  name="Approvals"
-                  options={{ headerShown: true, title: 'Approvals' }}
-                >
-                  {({ navigation }) => (
-                    <ApprovalsScreen
-                      api={dashboardApi}
-                      getToken={controller.getToken}
-                      onSelectApproval={(requestId) =>
-                        navigation.navigate('ApprovalDetail', { requestId })
-                      }
-                    />
-                  )}
-                </Stack.Screen>
-                <Stack.Screen
-                  name="ApprovalDetail"
-                  options={{ headerShown: true, title: 'Approval' }}
-                >
-                  {({ route }) => (
-                    <ApprovalDetailScreen
-                      requestId={route.params.requestId}
-                      api={dashboardApi}
-                      getToken={controller.getToken}
-                      onDecisionSaved={(changed) => {
-                        if (changed) {
-                          setApprovalCount((count) => Math.max(0, count - 1));
-                        }
+                {canNavigateLegacyWorkScreens(state.me.role) ? (
+                  <>
+                    <Stack.Screen
+                      name="Approvals"
+                      options={{ headerShown: true, title: 'Approvals' }}
+                    >
+                      {({ navigation }) => (
+                        <ApprovalsScreen
+                          api={dashboardApi}
+                          getToken={controller.getToken}
+                          onSelectApproval={(requestId) =>
+                            navigation.navigate('ApprovalDetail', { requestId })
+                          }
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="ApprovalDetail"
+                      options={{ headerShown: true, title: 'Approval' }}
+                    >
+                      {({ route }) => (
+                        <ApprovalDetailScreen
+                          requestId={route.params.requestId}
+                          api={dashboardApi}
+                          getToken={controller.getToken}
+                          onDecisionSaved={(changed) => {
+                            if (changed) {
+                              setApprovalCount((count) => Math.max(0, count - 1));
+                            }
+                          }}
+                        />
+                      )}
+                    </Stack.Screen>
+                    {state.me.role.trim().toLowerCase() === 'head' ? (
+                      <Stack.Screen
+                        name="HeadOverview"
+                        options={{ headerShown: true, title: 'Vertical overview' }}
+                      >
+                        {({ navigation }) => (
+                          <HeadOverviewScreen
+                            api={dashboardApi}
+                            getToken={controller.getToken}
+                            onSelectTask={(taskId) =>
+                              navigation.navigate('CreatedTaskDetail', { taskId })
+                            }
+                          />
+                        )}
+                      </Stack.Screen>
+                    ) : null}
+                  </>
+                ) : null}
+              </>
+            ) : null}
+            {festivalApi ? (
+              <>
+                {['fc', 'fco'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
+                  <>
+                    <Stack.Screen
+                      name="FestivalOverview"
+                      options={{
+                        headerShown: true,
+                        title: 'Festival overview',
                       }}
+                    >
+                      {() => (
+                        <FestivalOverviewScreen
+                          api={festivalApi}
+                          getToken={controller.getToken}
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="FestivalHeads"
+                      options={{
+                        headerShown: true,
+                        title: 'Heads directory',
+                      }}
+                    >
+                      {() => (
+                        <FestivalHeadsDirectoryScreen
+                          api={festivalApi}
+                          getToken={controller.getToken}
+                        />
+                      )}
+                    </Stack.Screen>
+                  </>
+                ) : null}
+                {state.me.role.trim().toLowerCase() === 'fco' ? (
+                  <Stack.Screen
+                    name="AhContacts"
+                    options={{ headerShown: true, title: 'AH contacts' }}
+                  >
+                    {() => (
+                      <AhContactLookupScreen
+                        api={festivalApi}
+                        verticals={verticals}
+                        getToken={controller.getToken}
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
+                <Stack.Screen
+                  name="Announcements"
+                  options={{ headerShown: true, title: 'Announcements' }}
+                >
+                  {() => (
+                    <FestivalAnnouncementsScreen
+                      api={festivalApi}
+                      mode="feed"
+                      verticals={verticals}
+                      getToken={controller.getToken}
                     />
                   )}
                 </Stack.Screen>
-                {state.me.role.trim().toLowerCase() === 'head' ? (
+                {['fc', 'fco'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
+                  <>
+                    <Stack.Screen
+                      name="AnnouncementCompose"
+                      options={{
+                        headerShown: true,
+                        title: 'Compose announcement',
+                      }}
+                    >
+                      {() => (
+                        <FestivalAnnouncementsScreen
+                          api={festivalApi}
+                          mode="compose"
+                          verticals={verticals}
+                          getToken={controller.getToken}
+                          canManage
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="AnnouncementSent"
+                      options={{
+                        headerShown: true,
+                        title: 'Sent announcements',
+                      }}
+                    >
+                      {() => (
+                        <FestivalAnnouncementsScreen
+                          api={festivalApi}
+                          mode="sent"
+                          verticals={verticals}
+                          getToken={controller.getToken}
+                          canManage
+                        />
+                      )}
+                    </Stack.Screen>
+                  </>
+                ) : null}
+                {state.me.role.trim().toLowerCase() === 'fc' ? (
+                  <>
+                    <Stack.Screen
+                      name="FestivalTasks"
+                      options={{ headerShown: true, title: 'Festival tasks' }}
+                    >
+                      {({ navigation }) => (
+                        <FestivalTaskListScreen
+                          api={festivalApi}
+                          mode="assignedByMe"
+                          getToken={controller.getToken}
+                          onCreate={() =>
+                            navigation.navigate('FestivalTaskCreate')
+                          }
+                          onOpenTask={(taskId) =>
+                            navigation.navigate('FestivalTaskDetail', {
+                              taskId,
+                              mode: 'assignedByMe',
+                            })
+                          }
+                        />
+                      )}
+                    </Stack.Screen>
+                    <Stack.Screen
+                      name="FestivalTaskCreate"
+                      options={{
+                        headerShown: true,
+                        title: 'Assign festival task',
+                      }}
+                    >
+                      {({ navigation }) => (
+                        <FestivalTaskCreateScreen
+                          api={festivalApi}
+                          getToken={controller.getToken}
+                          onCreated={() => navigation.goBack()}
+                        />
+                      )}
+                    </Stack.Screen>
+                  </>
+                ) : null}
+                {['head', 'fco'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
                   <Stack.Screen
-                    name="HeadOverview"
-                    options={{ headerShown: true, title: 'Vertical overview' }}
+                    name="AssignedFestivalTasks"
+                    options={{ headerShown: true, title: 'Tasks from FC' }}
                   >
                     {({ navigation }) => (
-                      <HeadOverviewScreen
-                        api={dashboardApi}
+                      <FestivalTaskListScreen
+                        api={festivalApi}
+                        mode="assignedToMe"
                         getToken={controller.getToken}
-                        onSelectTask={(taskId) =>
-                          navigation.navigate('CreatedTaskDetail', { taskId })
+                        onOpenTask={(taskId) =>
+                          navigation.navigate('FestivalTaskDetail', {
+                            taskId,
+                            mode: 'assignedToMe',
+                          })
                         }
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
+                {['fc', 'fco', 'head'].includes(
+                  state.me.role.trim().toLowerCase(),
+                ) ? (
+                  <Stack.Screen
+                    name="FestivalTaskDetail"
+                    options={{ headerShown: true, title: 'Festival task' }}
+                  >
+                    {({ navigation, route }) => (
+                      <FestivalTaskDetailScreen
+                        api={festivalApi}
+                        mode={route.params.mode}
+                        taskId={route.params.taskId}
+                        getToken={controller.getToken}
+                        onBack={() => navigation.goBack()}
                       />
                     )}
                   </Stack.Screen>
                 ) : null}
               </>
             ) : null}
-            {dashboardApi ? (
+            {dashboardApi && canNavigateLegacyWorkScreens(state.me.role) ? (
               <>
                 <Stack.Screen
                   name="MyTasks"
@@ -358,7 +651,7 @@ export function RootNavigator({
                 </Stack.Screen>
               </>
             ) : null}
-            {tasksApi ? (
+            {tasksApi && canNavigateLegacyWorkScreens(state.me.role) ? (
               <Stack.Screen
                 name="TaskDetail"
                 options={{ headerShown: true, title: 'Task' }}
@@ -373,7 +666,9 @@ export function RootNavigator({
                 )}
               </Stack.Screen>
             ) : null}
-            {dashboardApi && tasksApi ? (
+            {dashboardApi &&
+            tasksApi &&
+            canNavigateLegacyWorkScreens(state.me.role) ? (
               <>
                 <Stack.Screen
                   name="CreatedTasks"
@@ -417,6 +712,83 @@ export function RootNavigator({
                       tasksApi={tasksApi}
                       getToken={controller.getToken}
                       onCancelled={() => navigation.goBack()}
+                    />
+                  )}
+                </Stack.Screen>
+              </>
+            ) : null}
+            {dashboardApi &&
+            coordinationApi &&
+            state.me.role.trim().toLowerCase() === 'fco' ? (
+              <>
+                <Stack.Screen
+                  name="Approvals"
+                  options={{ headerShown: true, title: 'Approvals' }}
+                >
+                  {({ navigation }) => (
+                    <ApprovalsScreen
+                      api={dashboardApi}
+                      getToken={controller.getToken}
+                      onSelectApproval={(requestId) =>
+                        navigation.navigate('ApprovalDetail', { requestId })
+                      }
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen
+                  name="ApprovalDetail"
+                  options={{ headerShown: true, title: 'Approval' }}
+                >
+                  {({ route }) => (
+                    <ApprovalDetailScreen
+                      requestId={route.params.requestId}
+                      api={dashboardApi}
+                      getToken={controller.getToken}
+                      onDecisionSaved={(changed) => {
+                        if (changed) {
+                          setApprovalCount((count) => Math.max(0, count - 1));
+                        }
+                      }}
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen
+                  name="Coordination"
+                  options={{ headerShown: true, title: 'Coordination' }}
+                >
+                  {() => (
+                    <CoordinationScreen
+                      api={coordinationApi}
+                      getToken={controller.getToken}
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen
+                  name="Escalations"
+                  options={{ headerShown: true, title: 'Escalations' }}
+                >
+                  {({ navigation }) => (
+                    <EscalationInboxScreen
+                      api={coordinationApi}
+                      getToken={controller.getToken}
+                      onOpenEscalation={(escalationId) =>
+                        navigation.navigate('EscalationDetail', {
+                          escalationId,
+                        })
+                      }
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen
+                  name="EscalationDetail"
+                  options={{ headerShown: true, title: 'Escalation' }}
+                >
+                  {({ navigation, route }) => (
+                    <EscalationDetailScreen
+                      api={coordinationApi}
+                      escalationId={route.params.escalationId}
+                      getToken={controller.getToken}
+                      onBack={() => navigation.goBack()}
                     />
                   )}
                 </Stack.Screen>

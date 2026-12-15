@@ -1,4 +1,4 @@
-"""Admin read models (W4; plan §4.3, FR-UI-05, NFR-REL-06).
+"""Admin and festival read models (W4/S1b; NFR-REL-06, NFR-SEC-03).
 
 These are the only statements behind the Admin read routes. Each one is a
 bounded, newest-first page over an existing ledger table, and each one selects
@@ -6,8 +6,9 @@ an explicit column list: the raw ``processing_attempt.error`` text is reduced to
 ``has_error`` because that column may carry a provider string and this API never
 returns free-text diagnostics (NFR-SEC-01, EIR-02).
 
-Read-only by construction: no function here writes, opens a transaction or
-returns a domain object with behaviour.
+Admin list reads are read-only. The FCO AH lookup is the deliberate exception:
+it records actor, vertical and time in a dedicated access table, never contact
+data, before returning the selected vertical's active AH contacts.
 """
 
 from __future__ import annotations
@@ -15,6 +16,9 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 from typing import Any
+
+from backend.db.connection import transaction
+from backend.visibility import CONTACT_FIELD, festival_contact_fields
 
 #: The ledger rows a page of denials may contain.
 _DENIAL_COLUMNS = (
@@ -139,3 +143,48 @@ def otp_deliveries_page(
         )
     return tuple(deliveries)
 
+
+
+def fco_ah_contacts(
+    connection: sqlite3.Connection,
+    *,
+    actor_person_id: int,
+    actor_role: str,
+    vertical_id: int,
+    looked_up_at: str,
+) -> tuple[dict[str, object], ...] | None:
+    """Audit and return active AH contacts for exactly one selected vertical.
+
+    ``None`` means the vertical does not exist; no access row is written in
+    that case. The route matrix separately restricts the endpoint to FCO.
+    """
+    if festival_contact_fields(actor_role, "AH").isdisjoint({CONTACT_FIELD}):
+        return None
+    with transaction(connection):
+        exists = connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vertical_id,)
+        ).fetchone()
+        if exists is None:
+            return None
+        rows = connection.execute(
+            "SELECT id, name, role, phone FROM person"
+            " WHERE active = 1 AND lower(trim(role)) = 'ah'"
+            " AND EXISTS (SELECT 1 FROM person_vertical AS pv"
+            " WHERE pv.person_id = person.id AND pv.vertical_id = ?)"
+            " ORDER BY id",
+            (vertical_id,),
+        ).fetchall()
+        contacts = tuple(
+            {
+                "person_id": int(row["id"]),
+                "name": str(row["name"]),
+                "phone": str(row["phone"]),
+            }
+            for row in rows
+        )
+        connection.execute(
+            "INSERT INTO fco_ah_contact_lookup"
+            " (actor_person_id, vertical_id, looked_up_at) VALUES (?, ?, ?)",
+            (actor_person_id, vertical_id, looked_up_at),
+        )
+    return contacts

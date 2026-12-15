@@ -22,6 +22,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import MIGRATIONS_DIR, apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 _PRE_WINDOW = 15
 _ACCEPTED_AT = "2026-05-01T12:00:00Z"
@@ -155,8 +156,8 @@ def test_0018_lands_in_the_window_and_reapply_is_a_noop(
     """PB-6: 0018 applies with 0016/0017 and re-running changes nothing."""
     assert _versions(pre_window) == list(range(1, _PRE_WINDOW + 1))
 
-    assert apply_migrations(pre_window) == list(range(16, 31))
-    assert _versions(pre_window) == list(range(1, 31))
+    assert apply_migrations(pre_window) == list(range(16, LATEST_MIGRATION_VERSION + 1))
+    assert _versions(pre_window) == list(range(1, LATEST_MIGRATION_VERSION + 1))
     assert apply_migrations(pre_window) == []
 
 
@@ -201,12 +202,14 @@ def test_ah_announcement_snapshots_the_primary_sender(
     assert row["audience_ah_person_id"] == 3
 
 
-def test_free_text_audience_column_is_replaced(pre_window: sqlite3.Connection) -> None:
+def test_free_text_audience_column_is_replaced(
+    pre_window: sqlite3.Connection, tmp_path: Path
+) -> None:
     """PB-6: the old free-text column is gone; the new audience columns exist."""
     proposal_id = _chain(pre_window, message_id=1, sender_person_id=2)
     _old_announcement(pre_window, proposal_id, audience_scope="AH_VOLUNTEERS")
 
-    apply_migrations(pre_window)
+    apply_migrations(pre_window, directory=_staged_directory(tmp_path, 18))
 
     columns = _columns(pre_window, "announcement")
     assert "audience_scope" not in columns
@@ -277,13 +280,15 @@ def test_a_failed_rebuild_keeps_version_15_and_the_old_shape(
 # --- forward constraints ----------------------------------------------------
 
 
-def test_new_rows_require_a_resolvable_audience(pre_window: sqlite3.Connection) -> None:
+def test_new_rows_require_a_resolvable_audience(
+    pre_window: sqlite3.Connection, tmp_path: Path
+) -> None:
     """FR-REV-10/PB-6: the rebuilt table only accepts complete audiences."""
     first = _chain(pre_window, message_id=1, sender_person_id=2)
     second = _chain(pre_window, message_id=2, sender_person_id=2)
     third = _chain(pre_window, message_id=3, sender_person_id=2)
     fourth = _chain(pre_window, message_id=4, sender_person_id=2)
-    apply_migrations(pre_window)
+    apply_migrations(pre_window, directory=_staged_directory(tmp_path, 18))
 
     with pytest.raises(sqlite3.IntegrityError, match="CHECK constraint failed"):
         _new_announcement(pre_window, first, audience_type="EVERYONE")

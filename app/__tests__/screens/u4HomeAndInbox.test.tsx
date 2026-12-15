@@ -3,7 +3,12 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { ApiError } from '../../src/api/errors';
 import { NotificationItem } from '../../src/api/contract';
 import { NotificationsApi } from '../../src/notifications/notificationsApi';
-import { getRoleHomeConfig, ROLE_LABELS } from '../../src/roles/roleConfig';
+import {
+  canNavigateLegacyWorkScreens,
+  getRoleHomeConfig,
+  normalizeRole,
+  ROLE_LABELS,
+} from '../../src/roles/roleConfig';
 import { HomeScreen } from '../../src/screens/HomeScreen';
 import { NotificationInboxScreen } from '../../src/screens/NotificationInboxScreen';
 import { ScreenState } from '../../src/screens/ScreenState';
@@ -24,16 +29,19 @@ function makeNotification(
 }
 
 describe('U4 role mapping and HomeScreen', () => {
-  it('uses one role mapping for all four roles', () => {
+  it('uses one role mapping for all six roles without changing existing roles', () => {
     expect(Object.keys(ROLE_LABELS).sort()).toEqual([
       'admin',
       'ah',
+      'fc',
+      'fco',
       'head',
       'volunteer',
     ]);
     expect(getRoleHomeConfig('Volunteer').actions).toEqual([
       'myTasks',
       'openTasks',
+      'announcements',
       'notifications',
       'settings',
     ]);
@@ -42,17 +50,61 @@ describe('U4 role mapping and HomeScreen', () => {
       'createTask',
       'approvals',
       'team',
+      'announcements',
       'notifications',
       'settings',
     ]);
     expect(getRoleHomeConfig('Head').actions).toEqual([
       'verticalOverview',
+      'createTask',
       'approvals',
       'team',
+      'announcements',
+      'assignedFestivalTasks',
       'notifications',
       'settings',
     ]);
-    expect(getRoleHomeConfig('Admin').actions).toEqual(['notifications', 'settings']);
+    expect(getRoleHomeConfig('Admin').actions).toEqual([
+      'announcements',
+      'notifications',
+      'settings',
+    ]);
+    expect(getRoleHomeConfig('FC').roleKey).toBe('fc');
+    expect(getRoleHomeConfig('FCO').roleKey).toBe('fco');
+    expect(getRoleHomeConfig(' FCO ').label).toBe('FCO');
+    expect(normalizeRole(' fc ')).toBe('fc');
+    expect(normalizeRole('unknown')).toBeNull();
+    expect(canNavigateLegacyWorkScreens('FC')).toBe(false);
+    expect(canNavigateLegacyWorkScreens('FCO')).toBe(false);
+    expect(canNavigateLegacyWorkScreens('Volunteer')).toBe(true);
+    expect(canNavigateLegacyWorkScreens('Admin')).toBe(true);
+    expect(canNavigateLegacyWorkScreens('unknown')).toBe(false);
+  });
+
+  it('adds only S5b/S5c festival and FCO actions to the roles authorized for them', () => {
+    expect(getRoleHomeConfig('FC').actions).toEqual([
+      'festivalOverview', 'festivalHeads', 'announcements', 'festivalTasks',
+      'notifications', 'settings',
+    ]);
+    expect(getRoleHomeConfig('FCO').actions).toEqual([
+      'festivalOverview', 'festivalHeads', 'ahContacts', 'coordination',
+      'approvals', 'escalations', 'announcements', 'assignedFestivalTasks',
+      'notifications', 'settings',
+    ]);
+    expect(getRoleHomeConfig('Head').actions).toContain('assignedFestivalTasks');
+    expect(getRoleHomeConfig('Head').actions).toContain('announcements');
+    expect(getRoleHomeConfig('Volunteer').actions).toContain('announcements');
+    expect(getRoleHomeConfig('AH').actions).toContain('announcements');
+    expect(getRoleHomeConfig('Admin').actions).toContain('announcements');
+    expect(getRoleHomeConfig('FCO').actions).toContain('approvals');
+    expect(getRoleHomeConfig('FCO').actions).not.toContain('createdTasks');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('myTasks');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('ahContacts');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('coordination');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('approvals');
+    expect(getRoleHomeConfig('FC').actions).not.toContain('escalations');
+    expect(getRoleHomeConfig('FCO').actions).not.toContain('festivalTasks');
+    expect(getRoleHomeConfig('Head').actions).not.toContain('festivalTasks');
   });
 
   it('renders Volunteer home actions and unread count on Notifications button', async () => {

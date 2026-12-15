@@ -46,8 +46,8 @@ ROSTER_COLUMNS = (
     "active",
 )
 
-#: The four roster roles (0016's CHECK makes any other value unreachable).
-VALID_ROLES = ("Admin", "Head", "AH", "Volunteer")
+#: Roster roles accepted by migration 0031's person CHECK.
+VALID_ROLES = ("Admin", "Head", "AH", "Volunteer", "FC", "FCO")
 
 #: The marker that makes a Discord id obviously fake (seed-fake only).
 FAKE_DISCORD_PREFIX = "fake-"
@@ -278,6 +278,8 @@ def _parse_row(
     role = _ROLE_BY_CASEFOLD.get(raw_role.casefold())
     if raw_role and role is None:
         issues.append(RosterIssue(line, "BAD_ROLE"))
+    if role in {"FC", "FCO"} and manager:
+        issues.append(RosterIssue(line, "ROLE_CANNOT_HAVE_MANAGER"))
 
     if raw_active in ("0", "1"):
         active = raw_active == "1"

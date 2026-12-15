@@ -1094,6 +1094,8 @@ def test_request_serialization_is_canonical(conn: sqlite3.Connection) -> None:
         ("Head", True),
         ("Volunteer", False),
         ("Admin", False),
+        ("FC", False),
+        ("FCO", False),
     ],
 )
 def test_role_eligibility_vocabulary(

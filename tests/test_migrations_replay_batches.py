@@ -15,6 +15,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 
 @pytest.fixture()
@@ -58,7 +59,7 @@ def _batch(
 
 
 def test_migration_0021_applies_and_reapplies(conn: sqlite3.Connection) -> None:
-    assert _versions(conn) == list(range(1, 31))
+    assert _versions(conn) == list(range(1, LATEST_MIGRATION_VERSION + 1))
     assert apply_migrations(conn) == []
 
 

@@ -888,6 +888,30 @@ def load_api_settings(config: Config) -> ApiSettings:
     )
 
 
+#: S2b explicit in-app nudge cooldown. Default four hours, per FCO + item +
+#: recipient; configuration keeps the window out of the call site.
+DEFAULT_FCO_NUDGE_COOLDOWN_SECONDS = 4 * 60 * 60
+FCO_NUDGE_COOLDOWN_KEY = "FCO_NUDGE_COOLDOWN_SECONDS"
+
+
+@dataclass(frozen=True)
+class FcoSettings:
+    """Validated FCO coordination policy (S2b)."""
+
+    nudge_cooldown_seconds: int = DEFAULT_FCO_NUDGE_COOLDOWN_SECONDS
+
+
+def load_fco_settings(config: Config) -> FcoSettings:
+    """Build :class:`FcoSettings`; a non-positive cooldown is rejected."""
+    return FcoSettings(
+        nudge_cooldown_seconds=_positive_int(
+            config,
+            FCO_NUDGE_COOLDOWN_KEY,
+            DEFAULT_FCO_NUDGE_COOLDOWN_SECONDS,
+        )
+    )
+
+
 #: W3 owner decision A2: idempotency keys on mutating routes. The replay window
 #: is policy, so it is configuration and validated here, never hard-coded.
 DEFAULT_API_IDEMPOTENCY_KEY_HOURS = 24

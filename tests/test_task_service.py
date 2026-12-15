@@ -557,6 +557,28 @@ def test_visible_tasks_summary_carries_the_read_fields(
 # =========================================================================
 
 
+@pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
+def test_fc_fco_are_denied_vertical_task_reads_and_assignments(
+    conn: sqlite3.Connection, role: str, person_id: int
+) -> None:
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, role, f"ph-{role}", role, f"R-{role}"),
+    )
+    task_id = _make_task(conn)
+
+    with pytest.raises(TaskAuthorizationError) as read_error:
+        visible_tasks(conn, viewer_person_id=person_id)
+    assert read_error.value.reason == REASON_NOT_TASK_VIEWER
+
+    with pytest.raises(TaskStateError, match="ASSIGNEE_ROLE_NOT_ALLOWED"):
+        reassign_task(conn, task_id, AH, 1, add=(person_id,))
+    assert conn.execute(
+        "SELECT COUNT(*) FROM task_assignee WHERE task_id = ?", (task_id,)
+    ).fetchone()[0] == 0
+
+
 def test_task_progress_rolls_up_accepted_and_completed(
     conn: sqlite3.Connection,
 ) -> None:
@@ -789,6 +811,24 @@ def test_claim_requires_an_open_task(conn: sqlite3.Connection) -> None:
         claim_open_task(conn, task_id, VOLUNTEER)
 
     assert excinfo.value.code == "NOT_OPEN"
+
+
+@pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
+def test_fc_and_fco_cannot_claim_open_tasks(
+    conn: sqlite3.Connection, role: str, person_id: int
+) -> None:
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, role, f"ph-{role}", role, f"R-{role}"),
+    )
+    task_id = _make_task(conn, assignment_mode="OPEN", people_needed=2)
+
+    with pytest.raises(TaskAuthorizationError) as excinfo:
+        claim_open_task(conn, task_id, person_id)
+
+    assert excinfo.value.reason == "NOT_VOLUNTEER"
+    assert _assignee_rows(conn, task_id) == []
 
 
 # =========================================================================

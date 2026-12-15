@@ -15,6 +15,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 _PERSON_ROLL = "R-VOL"
 _PERSON_DISCORD = "100000000000000004"
@@ -89,10 +90,10 @@ def _insert(
 
 
 def test_0025_applies_once_and_reapplies_as_a_no_op(conn: sqlite3.Connection) -> None:
-    assert _versions(conn) == list(range(1, 31))
+    assert _versions(conn) == list(range(1, LATEST_MIGRATION_VERSION + 1))
     assert "idempotency_key" in _table_names(conn)
     assert apply_migrations(conn) == []
-    assert _versions(conn) == list(range(1, 31))
+    assert _versions(conn) == list(range(1, LATEST_MIGRATION_VERSION + 1))
 
 
 def test_the_table_has_exactly_the_planned_columns(conn: sqlite3.Connection) -> None:

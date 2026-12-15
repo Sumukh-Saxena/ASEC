@@ -85,6 +85,22 @@ def _role(role: str) -> str:
     return role.strip().casefold()
 
 
+def festival_contact_fields(actor_role: str, target_role: str) -> frozenset[str]:
+    """The narrow contact exception for FC/FCO festival read models.
+
+    FC/FCO may see active Head contact details in the Heads directory. Only an
+    FCO may see AH contact details, and the caller must additionally use the
+    single-vertical AH lookup route. This does not affect ``visible_fields``.
+    """
+    actor = _role(actor_role)
+    target = _role(target_role)
+    if actor in {"fc", "fco"} and target == "head":
+        return ALL_FIELDS
+    if actor == "fco" and target == "ah":
+        return ALL_FIELDS
+    return BASE_FIELDS
+
+
 def can_view_person(
     connection: sqlite3.Connection,
     actor: AuthenticatedPerson,

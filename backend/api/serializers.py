@@ -17,17 +17,28 @@ from __future__ import annotations
 
 from backend.approvals import ApprovalView, DecisionResult
 from backend.auth import AuthenticatedPerson, Session
+from backend.coordination import (
+    CoordinationTracking,
+    DecidedRequestView,
+    NudgeResult,
+    OutstandingTaskView,
+    PendingRequestView,
+)
 from backend.dashboards import (
     AdminDashboard,
     AHDashboard,
     AssigneeView,
     BacklogSummary,
+    FestivalHeadsDirectory,
+    FestivalOverview,
     HeadDashboard,
     ReviewQueueItem,
     TaskProgressView,
     VisiblePerson,
     VolunteerDashboard,
 )
+from backend.festival_announcements import FestivalAnnouncementView
+from backend.festival_tasks import FestivalTaskView
 from backend.notification_delivery import NotificationView
 from backend.review import (
     AcceptResult,
@@ -42,7 +53,7 @@ from backend.review import (
 )
 from backend.system_control import SystemState
 from backend.tasks import MyAssignment, TaskSummary
-from backend.team import TeamView
+from backend.team import PersonTasks, TeamView
 from backend.visibility import PersonRecord
 
 
@@ -438,6 +449,186 @@ def dashboard_head_payload(view: HeadDashboard) -> dict[str, object]:
     }
 
 
+def festival_overview_payload(view: FestivalOverview) -> dict[str, object]:
+    """The aggregate festival glance; no task details or volunteer identities."""
+    return {
+        "verticals": [
+            {
+                "vertical_id": vertical.vertical_id,
+                "name": vertical.name,
+                "heads": [
+                    {"person_id": person_id, "name": name}
+                    for person_id, name in vertical.heads
+                ],
+                "task_progress": dict(vertical.task_progress),
+            }
+            for vertical in view.verticals
+        ]
+    }
+
+
+def festival_heads_directory_payload(
+    view: FestivalHeadsDirectory,
+) -> dict[str, object]:
+    """The organization-wide active Heads directory, including phone."""
+    return {
+        "heads": [
+            {
+                "person_id": head.person_id,
+                "name": head.name,
+                "phone": head.phone,
+                "verticals": [
+                    {"vertical_id": vertical_id, "name": name}
+                    for vertical_id, name in head.verticals
+                ],
+            }
+            for head in view.heads
+        ]
+    }
+
+
+def ah_contacts_payload(
+    vertical_id: int, contacts: tuple[dict[str, object], ...]
+) -> dict[str, object]:
+    """Explicit FCO-only single-vertical AH contact allow-list."""
+    return {
+        "vertical_id": vertical_id,
+        "ah_contacts": [
+            {
+                "person_id": contact["person_id"],
+                "name": contact["name"],
+                "phone": contact["phone"],
+            }
+            for contact in contacts
+        ],
+    }
+
+
+def _pending_request_payload(item: PendingRequestView) -> dict[str, object]:
+    """One pending cross-vertical request; the description/note only (NFR-SEC-03)."""
+    return {
+        "request_id": item.request_id,
+        "task_id": item.task_id,
+        "requester_person_id": item.requester_person_id,
+        "requester_name": item.requester_name,
+        "request_message": item.request_message,
+        "source_vertical_id": item.source_vertical_id,
+        "source_vertical_name": item.source_vertical_name,
+        "responsible_vertical_id": item.responsible_vertical_id,
+        "responsible_vertical_name": item.responsible_vertical_name,
+        "task_description": item.task_description,
+        "created_at": item.created_at,
+        "elapsed_seconds": item.elapsed_seconds,
+    }
+
+
+def _decided_request_payload(item: DecidedRequestView) -> dict[str, object]:
+    """One decided cross-vertical request with its decision actor."""
+    return {
+        "request_id": item.request_id,
+        "task_id": item.task_id,
+        "decision": item.decision,
+        "decision_message": item.decision_message,
+        "decider_person_id": item.decider_person_id,
+        "decider_name": item.decider_name,
+        "decider_role": item.decider_role,
+        "decided_at": item.decided_at,
+    }
+
+
+def _outstanding_task_payload(item: OutstandingTaskView) -> dict[str, object]:
+    """Aggregate progress only: never a volunteer name or contact (S2b)."""
+    return {
+        "task_id": item.task_id,
+        "description": item.description,
+        "source_vertical_id": item.source_vertical_id,
+        "source_vertical_name": item.source_vertical_name,
+        "responsible_vertical_id": item.responsible_vertical_id,
+        "responsible_vertical_name": item.responsible_vertical_name,
+        "approval_state": item.approval_state,
+        "assignment_mode": item.assignment_mode,
+        "people_needed": item.people_needed,
+        "people_needed_unlimited": item.people_needed_unlimited,
+        "accepted_count": item.accepted_count,
+        "completed_count": item.completed_count,
+        "created_at": item.created_at,
+        "elapsed_seconds": item.elapsed_seconds,
+    }
+
+
+def coordination_tracking_payload(
+    view: CoordinationTracking,
+) -> dict[str, object]:
+    """The FCO tracking read model; outstanding means undecided/incomplete."""
+    return {
+        "pending_requests": [
+            _pending_request_payload(item) for item in view.pending_requests
+        ],
+        "decided_requests": [
+            _decided_request_payload(item) for item in view.decided_requests
+        ],
+        "outstanding_tasks": [
+            _outstanding_task_payload(item) for item in view.outstanding_tasks
+        ],
+    }
+
+
+def nudge_payload(result: NudgeResult) -> dict[str, object]:
+    """The observed nudge outcome; skipped recipients are still cooling down."""
+    return {
+        "item_type": result.item_type,
+        "item_id": result.item_id,
+        "nudged_person_ids": list(result.nudged_person_ids),
+        "skipped_person_ids": list(result.skipped_person_ids),
+        "notified": result.notified,
+    }
+
+
+def festival_task_payload(task: FestivalTaskView) -> dict[str, object]:
+    """One festival task with assigner/assignee identity and cancellation facts."""
+    return {
+        "id": task.id,
+        "assigner": {
+            "person_id": task.assigner_person_id,
+            "name": task.assigner_name,
+            "role": task.assigner_role,
+        },
+        "assignee": {
+            "person_id": task.assignee_person_id,
+            "name": task.assignee_name,
+            "role": task.assignee_role,
+        },
+        "description": task.description,
+        "status": task.status,
+        "cancellation_reason": task.cancellation_reason,
+        "cancelled_by_person_id": task.cancelled_by_person_id,
+        "cancelled_at": task.cancelled_at,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+    }
+
+
+def festival_announcement_payload(
+    announcement: FestivalAnnouncementView,
+) -> dict[str, object]:
+    """Direct festival announcement allow-list for feed and sent views."""
+    return {
+        "id": announcement.id,
+        "sender_person_id": announcement.sender_person_id,
+        "sender_name": announcement.sender_name,
+        "content": announcement.content,
+        "published_at": announcement.published_at,
+        "vertical_ids": list(announcement.vertical_ids),
+    }
+
+
+def festival_task_list_payload(
+    tasks: tuple[FestivalTaskView, ...],
+) -> dict[str, object]:
+    """The caller-scoped festival-task list; no cross-owner rows."""
+    return {"festival_tasks": [festival_task_payload(task) for task in tasks]}
+
+
 def team_payload(view: TeamView) -> dict[str, object]:
     """FR-UI-03/04: the read-only hierarchy level. Name and role only."""
     return {
@@ -449,6 +640,24 @@ def team_payload(view: TeamView) -> dict[str, object]:
             }
             for member in view.members
         ]
+    }
+
+
+def person_tasks_payload(view: PersonTasks) -> dict[str, object]:
+    """CR3: one subordinate's current tasks, explicit allow-list only."""
+    return {
+        "person_id": view.person_id,
+        "tasks": [
+            {
+                "id": task.task_id,
+                "description": task.description,
+                "status": task.status,
+                "vertical": {"id": task.vertical_id, "name": task.vertical_name},
+                "task_state": task.task_state,
+                "assignment_status": task.assignment_status,
+            }
+            for task in view.tasks
+        ],
     }
 
 

@@ -8,6 +8,8 @@ the task columns the approver is allowed to see.
 Read-form authorization (plan §4.2, O8-1/O8-2):
 
 * an active Admin may read any request;
+* an active FCO may list, read and decide any PENDING cross-vertical request
+  (S2a additive authority; decided requests are outside this surface);
 * anyone else needs an ``approval_recipient`` row for *this* request, a current
   ``AH``/``Head`` role, and, for a Head, current membership of the responsible
   vertical. The recipient snapshot records who was asked; current roster state
@@ -199,6 +201,17 @@ def _denial_reason(
     role = _role(actor)
     if role == "admin":
         return None
+    if role == "fco":
+        # An approval_request row exists only for an AH-raised cross-vertical
+        # task (review._materialize_task); the request identity is the gate, not
+        # a live roster role of the requester. Pending is the S2a boundary;
+        # decided requests belong to the S2b tracking read model.
+        if (
+            str(row["task_type"]) == "CROSS_VERTICAL"
+            and str(row["approval_state"]) == "PENDING"
+        ):
+            return None
+        return REASON_APPROVAL_ROLE_NOT_PERMITTED
     if role not in ("ah", "head"):
         return REASON_APPROVAL_ROLE_NOT_PERMITTED
     request_id = int(row["request_id"])
@@ -359,6 +372,7 @@ def _stage_decision_notifications(
     task_id: int,
     decision: str,
     now: str,
+    actor_role: str,
 ) -> int:
     """Stage the decision row and, on approval, the live-task rows (plan §4.4)."""
     requester_id = int(row["requested_by"])
@@ -372,6 +386,24 @@ def _stage_decision_notifications(
             created_at=now,
         )
     )
+    if actor_role.strip().casefold() == "fco":
+        target_rows = connection.execute(
+            "SELECT person_id FROM approval_recipient"
+            " WHERE request_id = ? ORDER BY person_id",
+            (request_id,),
+        ).fetchall()
+        for target in target_rows:
+            person_id = int(target["person_id"])
+            staged += int(
+                stage_notification(
+                    connection,
+                    event_type=EVENT_CROSS_VERTICAL_DECISION,
+                    recipient_person_id=person_id,
+                    dedupe_key=cross_vertical_decision_key(request_id, person_id),
+                    approval_request_id=request_id,
+                    created_at=now,
+                )
+            )
     if decision != DECISION_APPROVED:
         return staged
 
@@ -498,6 +530,7 @@ def decide_request(
                 task_id=task_id,
                 decision=decision,
                 now=now,
+                actor_role=str(actor["role"]),
             )
             return DecisionResult(
                 request_id=request_id,
