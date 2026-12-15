@@ -1043,7 +1043,7 @@ def _configured_otp_sender(config: Config) -> OtpSender | None:
     return DiscordDmOtpSender(
         config=config,
         transport=UrllibTransport(),
-        max_wait_seconds=load_auth_settings(config).otp_ttl_seconds,
+        max_wait_seconds=min(load_auth_settings(config).otp_ttl_seconds, 8),
     )
 
 
