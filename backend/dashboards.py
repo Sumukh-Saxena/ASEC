@@ -141,6 +141,7 @@ class AdminDashboard:
 
     messages_total: int
     messages_last_24h: int
+    messages_unknown_sender_last_24h: int
     buckets_by_state: tuple[tuple[str, int], ...]
     relevance_relevant: int
     relevance_irrelevant: int
@@ -159,6 +160,7 @@ class AdminDashboard:
     notifications_no_endpoint: int
     backlog_unprocessed_buckets: int
     backlog_oldest_age_seconds: int | None
+    otp_failures_last_24h: int
     processing_paused: bool
     delivery_paused: bool
 
@@ -632,6 +634,20 @@ def admin_dashboard(
         " WHERE julianday(received_at) >= julianday(?) - 1.0",
         (now,),
     )
+    messages_unknown_sender_last_24h = _count(
+        connection,
+        "SELECT COUNT(*) AS n FROM source_message"
+        " WHERE flag_unknown_sender = 1"
+        " AND julianday(received_at) >= julianday(?) - 1.0",
+        (now,),
+    )
+    otp_failures_last_24h = _count(
+        connection,
+        "SELECT COUNT(*) AS n FROM auth_attempt"
+        " WHERE kind = 'OTP_DELIVERY' AND succeeded = 0"
+        " AND julianday(attempted_at) >= julianday(?) - 1.0",
+        (now,),
+    )
 
     bucket_counts = dict.fromkeys(_BUCKET_STATES, 0)
     for row in connection.execute(
@@ -705,6 +721,7 @@ def admin_dashboard(
     return AdminDashboard(
         messages_total=messages_total,
         messages_last_24h=messages_last_24h,
+        messages_unknown_sender_last_24h=messages_unknown_sender_last_24h,
         buckets_by_state=tuple(
             (state, bucket_counts[state]) for state in _BUCKET_STATES
         ),
@@ -729,6 +746,7 @@ def admin_dashboard(
         notifications_no_endpoint=notifications_no_endpoint,
         backlog_unprocessed_buckets=backlog.unprocessed_buckets,
         backlog_oldest_age_seconds=backlog.oldest_age_seconds,
+        otp_failures_last_24h=otp_failures_last_24h,
         processing_paused=switches.processing_paused,
         delivery_paused=switches.delivery_paused,
     )

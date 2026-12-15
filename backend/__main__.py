@@ -18,17 +18,18 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import sys
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from backend import __version__
 from backend.ai.factory import build_ai_adapters, log_ai_status
-from backend.alerts import LogAlertSender
+from backend.alerts import AlertMemo, LogAlertSender
 from backend.backup import BackupError, backup_database, restore_database
 from backend.config import (
     API_ALLOW_NON_LOOPBACK_KEY,
@@ -36,7 +37,9 @@ from backend.config import (
     Config,
     ConfigError,
     load_ai_settings,
+    load_alert_settings,
     load_api_settings,
+    load_auth_settings,
     load_config,
     load_discord_settings,
     load_idempotency_settings,
@@ -51,9 +54,12 @@ from backend.delivery_lock import DeliveryAlreadyRunning, delivery_lock
 from backend.discord_adapter import (
     DiscordAdapterError,
     DiscordRestSource,
+    PollResult,
+    PostTransport,
     Transport,
-    check_live_readiness,
+    UrllibTransport,
     check_live_start,
+    open_dm_channel,
 )
 from backend.export import ExportError, export_database
 from backend.fcm_sender import (
@@ -106,6 +112,7 @@ PRODUCTION_DB_PATH_KEY = "ASEC_DB_PATH"
 _USAGE = (
     "usage: python -m backend discord-smoke --channel-id <id>"
     " [--db <scratch path>]"
+    " [--dm-self <discord id> --i-own-this-account]"
 )
 
 _LIVE_USAGE = (
@@ -283,13 +290,15 @@ def _run_openapi(args: Sequence[str], *, path: Path | None = None) -> int:
     return 0
 
 
-def _parse_smoke_args(args: Sequence[str]) -> tuple[str, str] | None:
+def _parse_smoke_args(args: Sequence[str]) -> tuple[str, str, str | None] | None:
     channel_id: str | None = None
     database = ":memory:"
+    dm_self: str | None = None
+    owns_account = False
     index = 0
     while index < len(args):
         option = args[index]
-        if option in ("--channel-id", "--db"):
+        if option in ("--channel-id", "--db", "--dm-self"):
             if index + 1 >= len(args):
                 return None
             value = args[index + 1].strip()
@@ -297,14 +306,26 @@ def _parse_smoke_args(args: Sequence[str]) -> tuple[str, str] | None:
                 return None
             if option == "--channel-id":
                 channel_id = value
-            else:
+            elif option == "--db":
                 database = value
+            else:
+                if not value.isascii() or not value.isdigit():
+                    return None
+                dm_self = value
             index += 2
+            continue
+        if option == "--i-own-this-account":
+            owns_account = True
+            index += 1
             continue
         return None
     if channel_id is None:
         return None
-    return channel_id, database
+    if dm_self is None and owns_account:
+        return None
+    if dm_self is not None and not owns_account:
+        return None
+    return channel_id, database, dm_self
 
 
 def _is_production_path(config: Config, database: str) -> bool:
@@ -316,6 +337,38 @@ def _is_production_path(config: Config, database: str) -> bool:
     return Path(database).resolve() == Path(production.strip()).resolve()
 
 
+def _sanitised_smoke_error(error: BaseException) -> str:
+    """A short failure reason that never echoes an id, a token or a body."""
+    text = str(error)
+    match = re.search(r"status (\d{3})", text)
+    if match is not None:
+        return f"HTTP {match.group(1)}"
+    if "transport failure" in text:
+        return "transport failure"
+    if "rate limit" in text:
+        return "rate limited"
+    if "invalid JSON" in text:
+        return "invalid JSON"
+    if "malformed" in text or "non-list" in text:
+        return "malformed payload"
+    if isinstance(error, sqlite3.Error):
+        return "database error"
+    return "failed"
+
+
+def _print_smoke_checks(
+    checks: Sequence[tuple[str, str, str | None]],
+) -> None:
+    """Print one pass/fail row per check plus a summary; no identifiers."""
+    passed = sum(1 for _, status, _ in checks if status == "PASS")
+    failed = sum(1 for _, status, _ in checks if status == "FAIL")
+    skipped = sum(1 for _, status, _ in checks if status == "SKIP")
+    print(f"discord-smoke: {passed} passed, {failed} failed, {skipped} skipped")
+    for name, status, detail in checks:
+        suffix = "" if detail is None else f"  {detail}"
+        print(f"  {name:<18}{status:<6}{suffix}")
+
+
 def _run_discord_smoke(
     args: Sequence[str], *, config: Config, transport: Transport | None
 ) -> int:
@@ -323,7 +376,7 @@ def _run_discord_smoke(
     if parsed is None:
         print(_USAGE, file=sys.stderr)
         return 2
-    channel_id, database = parsed
+    channel_id, database, dm_self = parsed
     if _is_production_path(config, database):
         print(
             "refusing to run discord-smoke against the production database path"
@@ -341,37 +394,126 @@ def _run_discord_smoke(
         return 2
 
     source = DiscordRestSource(token=token, transport=transport, settings=settings)
-    connection = connect(database, busy_timeout_ms=sqlite_settings.busy_timeout_ms)
-    try:
-        apply_migrations(connection)
-        result = source.poll_latest_page(
-            channel_id=channel_id, sender=LogAlertSender()
-        )
-        check_live_readiness(result.latest_page, channel_id=channel_id)
-        stored = 0
-        duplicates = 0
-        for event in result.messages:
-            outcome = ingest_message(connection, event)
-            if outcome.created:
-                stored += 1
-            else:
-                duplicates += 1
-    except (DiscordAdapterError, sqlite3.Error) as error:
-        print(f"discord-smoke failed: {error}", file=sys.stderr)
-        return 2
-    finally:
-        connection.close()
+    checks: list[tuple[str, str, str | None]] = []
 
-    print(
-        f"fetched={result.fetched} stored={stored} duplicates={duplicates}"
-        f" empty_content={result.empty_content}"
-        f" with_mentions={result.with_mentions}"
-        f" with_reply={result.with_reply}"
-        f" skipped_system={result.skipped_system}"
-        f" skipped_bot={result.skipped_bot}"
-        f" skipped_sticker={result.skipped_sticker}"
-    )
-    return 0
+    def record(name: str, status: str, detail: str | None = None) -> None:
+        checks.append((name, status, detail))
+
+    # 1. Token validity: GET /users/@me. A rejected token stops the run so a
+    #    broken credential does not spend the retry budget on every check.
+    try:
+        source.fetch_bot_user_id()
+        record("token", "PASS", "accepted")
+    except DiscordAdapterError as error:
+        record("token", "FAIL", _sanitised_smoke_error(error))
+        for name, detail in (
+            ("guild-membership", "not run"),
+            ("channel-read", "not run"),
+            ("message-content", "not run"),
+            ("ingest", "not run"),
+        ):
+            record(name, "SKIP", detail)
+        if dm_self is not None:
+            record("dm-self", "SKIP", "not run")
+        _print_smoke_checks(checks)
+        return 2
+
+    # 2. Guild membership: GET /users/@me/guilds. Without a guild the bot can
+    #    see no mapped channel, so an empty list is a real failure.
+    try:
+        guild_ids = source.fetch_guild_ids()
+    except DiscordAdapterError as error:
+        record("guild-membership", "FAIL", _sanitised_smoke_error(error))
+    else:
+        if guild_ids:
+            record("guild-membership", "PASS", f"{len(guild_ids)} guild(s)")
+        else:
+            record("guild-membership", "FAIL", "the bot is in no guild")
+
+    # 3. Channel read: one recent page proves View Channel + Read Message
+    #    History for this channel. A 403 is the usual "no access" answer. No
+    #    alert sender is passed: the smoke reports the counts itself and must
+    #    not log a channel id.
+    result: PollResult | None = None
+    try:
+        result = source.poll_latest_page(channel_id=channel_id)
+    except DiscordAdapterError as error:
+        record("channel-read", "FAIL", _sanitised_smoke_error(error))
+    else:
+        record("channel-read", "PASS", f"fetched={result.fetched}")
+
+    # 4. Message Content intent: a page whose every message is empty is the
+    #    documented signature of the intent being disabled (owner 2). An empty
+    #    channel cannot judge it, so that is a SKIP, never a pass.
+    inspected = 0 if result is None else len(result.messages)
+    if result is None:
+        record("message-content", "SKIP", "no page was read")
+    elif inspected == 0:
+        record("message-content", "SKIP", "no non-system messages to inspect")
+    elif result.empty_content >= inspected:
+        record(
+            "message-content",
+            "FAIL",
+            "every message had empty content; the Message Content intent is"
+            " probably disabled",
+        )
+    else:
+        record(
+            "message-content",
+            "PASS",
+            f"{inspected - result.empty_content}/{inspected}"
+            " message(s) carried content",
+        )
+
+    # 5. Ingest the page into the scratch database, exactly as the live path
+    #    would, and report only counts.
+    if result is None:
+        record("ingest", "SKIP", "nothing to store")
+    else:
+        connection = connect(
+            database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
+        )
+        try:
+            apply_migrations(connection)
+            stored = 0
+            duplicates = 0
+            for event in result.messages:
+                outcome = ingest_message(connection, event)
+                if outcome.created:
+                    stored += 1
+                else:
+                    duplicates += 1
+        except sqlite3.Error as error:
+            record("ingest", "FAIL", _sanitised_smoke_error(error))
+        else:
+            record("ingest", "PASS", f"stored={stored} duplicates={duplicates}")
+        finally:
+            connection.close()
+
+    # 6. Optional DM probe: opening the DM (not sending a message) is the step
+    #    that fails when the account's DMs are closed. It needs the explicit
+    #    "--i-own-this-account" acknowledgement so no one probes a third party.
+    if dm_self is not None:
+        poster = cast(
+            PostTransport,
+            transport
+            if transport is not None and hasattr(transport, "post")
+            else UrllibTransport(),
+        )
+        try:
+            open_dm_channel(
+                token=token,
+                transport=poster,
+                discord_id=dm_self,
+                timeout=settings.timeout_seconds,
+            )
+        except DiscordAdapterError as error:
+            record("dm-self", "FAIL", _sanitised_smoke_error(error))
+        else:
+            record("dm-self", "PASS", "the bot can open a DM with this account")
+
+    _print_smoke_checks(checks)
+    return 0 if all(status != "FAIL" for _, status, _ in checks) else 2
 
 
 def _parse_live_args(
@@ -484,6 +626,7 @@ def _run_live(
         token = config.require(DISCORD_BOT_TOKEN_KEY)
         discord_settings = load_discord_settings(config)
         worker_settings = load_worker_settings(config)
+        alert_settings = load_alert_settings(config)
         sqlite_settings = load_sqlite_settings(config)
         idempotency_settings = load_idempotency_settings(config)
         ai = build_ai_adapters(load_ai_settings(config))
@@ -522,6 +665,7 @@ def _run_live(
         from backend.heartbeat import write_heartbeat
 
         cleanup_throttle = CleanupThrottle()
+        alert_memo = AlertMemo()
 
         def run_cycle() -> LiveTickResult:
             result = run_live_tick(
@@ -538,6 +682,8 @@ def _run_live(
                 consecutive_failures=failures,
                 classifier=ai.classifier,
                 generator=ai.generator,
+                alert_settings=alert_settings,
+                alert_memo=alert_memo,
             )
             # Housekeeping only: bounded and throttled, and it never surfaces
             # an error into the tick (see backend.api.idempotency.cleanup_due).
@@ -894,7 +1040,11 @@ def _configured_otp_sender(config: Config) -> OtpSender | None:
     from backend.discord_adapter import UrllibTransport
     from backend.notification_delivery import DiscordDmOtpSender
 
-    return DiscordDmOtpSender(config=config, transport=UrllibTransport())
+    return DiscordDmOtpSender(
+        config=config,
+        transport=UrllibTransport(),
+        max_wait_seconds=load_auth_settings(config).otp_ttl_seconds,
+    )
 
 
 def _console_otp_sender(
