@@ -1229,6 +1229,65 @@
         "summary": "Admin Evaluation Export"
       }
     },
+    "/admin/otp-deliveries": {
+      "get": {
+        "description": "Sanitised OTP DM outcomes, newest first (D2; never the code).",
+        "operationId": "admin_otp_deliveries_admin_otp_deliveries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Admin Otp Deliveries Admin Otp Deliveries Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Otp Deliveries"
+      }
+    },
     "/admin/system": {
       "get": {
         "description": "The two operator switches (Admin only; owner decision B).",

@@ -383,13 +383,19 @@ def revoke_session(
 
 
 def _deliver(sender: OtpSender, discord_id: str, code: str) -> str:
-    """Send the DM outside every transaction; never raise, never echo values."""
+    """Send the DM outside every transaction; never raise, never echo values.
+
+    The sender's sanitised outcome class (D1) is recorded verbatim; a sender
+    that only reports success returns ``None`` and is recorded as ``SENT``.
+    """
     try:
-        sender.send(discord_id=discord_id, code=code)
+        outcome = sender.send(discord_id=discord_id, code=code)
     except OtpSenderNotConfigured:
         return REASON_SENDER_UNCONFIGURED
     except Exception:  # noqa: BLE001 - a failed DM must not fail sign-in
         return REASON_SENDER_FAILED
+    if isinstance(outcome, str) and outcome.strip() != "":
+        return outcome
     return REASON_SENT
 
 

@@ -35,7 +35,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Protocol
 
-from backend.alerts import POLL_FAILURE_RULE, Alert, AlertSender
+from backend.alerts import (
+    POLL_FAILURE_RULE,
+    Alert,
+    AlertMemo,
+    AlertSender,
+    run_alert_pass,
+)
 from backend.bucketing import (
     AssignmentResult,
     BucketParams,
@@ -52,6 +58,7 @@ from backend.clock import (
 from backend.config import (
     DEFAULT_POLL_ALERT_AFTER_FAILURES,
     DEFAULT_POLL_SAFETY_MARGIN_SECONDS,
+    AlertSettings,
     PartSettings,
 )
 from backend.db.connection import transaction
@@ -274,6 +281,8 @@ def run_live_tick(
     parts: PartSettings | None = None,
     consecutive_failures: dict[int, int] | None = None,
     delivery_tick: Callable[[], object] | None = None,
+    alert_settings: AlertSettings | None = None,
+    alert_memo: AlertMemo | None = None,
 ) -> LiveTickResult:
     """Poll every mapped group, ingest its page, then run the bounded tick.
 
@@ -284,6 +293,12 @@ def run_live_tick(
     so the tick leaves its clock unchanged and closes nothing; the remaining
     groups continue. Repeated consecutive failures raise a
     :data:`backend.alerts.POLL_FAILURE_RULE` alert through ``alert_sender``.
+
+    When ``alert_settings`` is supplied, the health pass
+    (:func:`backend.alerts.run_alert_pass`) runs after the pipeline tick and
+    before delivery, through the same ``alert_sender``. A health failure is
+    logged and never fails the tick. ``alert_memo`` suppresses a repeat of an
+    already-reported condition across ticks.
 
     REPLAY groups are skipped entirely: live polling must not mix live data
     into a replay clock (PB-1 mode lock). ``consecutive_failures`` is an
@@ -394,6 +409,17 @@ def run_live_tick(
         poll_safety_margin_seconds=poll_safety_margin_seconds,
         processing_paused=processing_paused,
     )
+    if alert_settings is not None and alert_sender is not None:
+        try:
+            run_alert_pass(
+                connection,
+                alert_settings,
+                now=tick_now,
+                sender=alert_sender,
+                memo=alert_memo,
+            )
+        except Exception as error:  # noqa: BLE001 - health must not fail a tick
+            logger.error("alert pass failed: %s", type(error).__name__)
     if delivery_tick is not None and not delivery_paused:
         try:
             delivery_tick()

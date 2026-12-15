@@ -45,10 +45,9 @@ import re
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone, tzinfo
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.clock import advance_group_clock, read_group_clock
 from backend.db.connection import transaction
@@ -58,21 +57,9 @@ from backend.ingest import (
     ReactionEvent,
     ingest_message,
 )
+from backend.timezones import DEFAULT_TIME_ZONE, resolve_time_zone
 
-DEFAULT_REPLAY_TIME_ZONE = "Asia/Kolkata"
-
-#: Fixed offsets for zones the system tz database may not carry. Windows has no
-#: tz database unless the optional ``tzdata`` package is installed, and the
-#: project has no runtime dependencies; both zones listed here have no DST, so a
-#: fixed offset is exactly equivalent to the named zone. Any other zone name
-#: still resolves through :mod:`zoneinfo` when that database is available and is
-#: refused as unknown when it is not.
-_FIXED_OFFSET_ZONES: dict[str, timedelta] = {
-    "UTC": timedelta(0),
-    "Etc/UTC": timedelta(0),
-    "Asia/Kolkata": timedelta(hours=5, minutes=30),
-    "Asia/Calcutta": timedelta(hours=5, minutes=30),
-}
+DEFAULT_REPLAY_TIME_ZONE = DEFAULT_TIME_ZONE
 
 #: A timestamp with an explicit seconds field is exact enough for FR-ING-08.
 _SECONDS = re.compile(r"[T ]\d{2}:\d{2}:\d{2}")
@@ -274,13 +261,10 @@ def _resolve_zone(time_zone: str | None) -> tzinfo:
     if time_zone is None or str(time_zone).strip() == "":
         raise ReplayError("replay time zone must be non-blank")
     name = str(time_zone).strip()
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError):
-        offset = _FIXED_OFFSET_ZONES.get(name)
-        if offset is not None:
-            return timezone(offset, name)
-        raise ReplayError(f"unknown replay time zone {name!r}") from None
+    resolved = resolve_time_zone(name)
+    if resolved is None:
+        raise ReplayError(f"unknown replay time zone {name!r}")
+    return resolved
 
 
 def _parse_timestamp(

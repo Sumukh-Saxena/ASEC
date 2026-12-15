@@ -2110,6 +2110,23 @@ def admin_attempts(
     return {"attempts": list(rows), "limit": page_limit, "offset": offset}
 
 
+@router.get("/admin/otp-deliveries")
+def admin_otp_deliveries(
+    request: Request,
+    person: PersonDep,
+    limit: int | None = Query(default=None),
+    offset: int = Query(default=0),
+) -> dict[str, object]:
+    """Sanitised OTP DM outcomes, newest first (D2; never the code)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "ADMIN_OTP_DELIVERIES")
+        page_limit = _admin_page(request, limit, offset)
+        rows = read_models.otp_deliveries_page(
+            state.connection, limit=page_limit, offset=offset
+        )
+    return {"deliveries": list(rows), "limit": page_limit, "offset": offset}
+
+
 @router.get("/admin/config")
 def admin_config(
     request: Request,

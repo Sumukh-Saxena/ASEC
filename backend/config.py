@@ -172,6 +172,107 @@ def load_worker_settings(config: Config) -> WorkerSettings:
     )
 
 
+#: Health window and alert thresholds (plan §4.6.4/§4.6.5). Every value is
+#: configuration (A10), never a call-site constant. Defaults are operator
+#: starting points for a festival day, not SRS values.
+DEFAULT_ALERT_HEALTH_WINDOW_MINUTES = 15
+DEFAULT_ALERT_OLDEST_BUCKET_SECONDS = 900
+DEFAULT_ALERT_UNKNOWN_SENDER_COUNT = 10
+DEFAULT_ALERT_UNMAPPED_COUNT = 10
+DEFAULT_ALERT_SILENT_GROUP_MINUTES = 30
+DEFAULT_ALERT_DELIVERY_FAILURE_COUNT = 10
+DEFAULT_ALERT_EVENT_HOURS_START = "08:00"
+DEFAULT_ALERT_EVENT_HOURS_END = "23:00"
+
+ALERT_HEALTH_WINDOW_KEY = "ALERT_HEALTH_WINDOW_MINUTES"
+ALERT_OLDEST_BUCKET_KEY = "ALERT_OLDEST_BUCKET_SECONDS"
+ALERT_UNKNOWN_SENDER_KEY = "ALERT_UNKNOWN_SENDER_COUNT"
+ALERT_UNMAPPED_KEY = "ALERT_UNMAPPED_COUNT"
+ALERT_SILENT_GROUP_KEY = "ALERT_SILENT_GROUP_MINUTES"
+ALERT_DELIVERY_FAILURE_KEY = "ALERT_DELIVERY_FAILURE_COUNT"
+ALERT_EVENT_HOURS_START_KEY = "ALERT_EVENT_HOURS_START"
+ALERT_EVENT_HOURS_END_KEY = "ALERT_EVENT_HOURS_END"
+ALERT_TIME_ZONE_KEY = "ALERT_TIME_ZONE"
+
+
+@dataclass(frozen=True)
+class AlertSettings:
+    """Validated health-window and alert thresholds (plan §4.6.4/§4.6.5).
+
+    Event hours are stored as minutes after local midnight in
+    ``event_time_zone`` so a comparison never parses text. A window whose start
+    is after its end spans midnight (for example 20:00-02:00). An unknown zone
+    is refused at load time; it is never silently treated as UTC.
+    """
+
+    health_window_minutes: int = DEFAULT_ALERT_HEALTH_WINDOW_MINUTES
+    oldest_bucket_alert_seconds: int = DEFAULT_ALERT_OLDEST_BUCKET_SECONDS
+    unknown_sender_alert_count: int = DEFAULT_ALERT_UNKNOWN_SENDER_COUNT
+    unmapped_alert_count: int = DEFAULT_ALERT_UNMAPPED_COUNT
+    silent_group_alert_minutes: int = DEFAULT_ALERT_SILENT_GROUP_MINUTES
+    delivery_failure_alert_count: int = DEFAULT_ALERT_DELIVERY_FAILURE_COUNT
+    event_hours_start_minutes: int = 8 * 60
+    event_hours_end_minutes: int = 23 * 60
+    event_time_zone: str = "Asia/Kolkata"
+
+
+def load_alert_settings(config: Config) -> AlertSettings:
+    """Build :class:`AlertSettings`; invalid values are rejected, never clamped."""
+    from backend.timezones import resolve_time_zone
+
+    defaults = AlertSettings()
+    time_zone = config.get(ALERT_TIME_ZONE_KEY)
+    zone_name = (
+        defaults.event_time_zone
+        if time_zone is None or time_zone.strip() == ""
+        else time_zone.strip()
+    )
+    if resolve_time_zone(zone_name) is None:
+        raise ConfigError(f"{ALERT_TIME_ZONE_KEY} is not a known time zone")
+    return AlertSettings(
+        health_window_minutes=_positive_int(
+            config, ALERT_HEALTH_WINDOW_KEY, defaults.health_window_minutes
+        ),
+        oldest_bucket_alert_seconds=_positive_int(
+            config, ALERT_OLDEST_BUCKET_KEY, defaults.oldest_bucket_alert_seconds
+        ),
+        unknown_sender_alert_count=_positive_int(
+            config, ALERT_UNKNOWN_SENDER_KEY, defaults.unknown_sender_alert_count
+        ),
+        unmapped_alert_count=_positive_int(
+            config, ALERT_UNMAPPED_KEY, defaults.unmapped_alert_count
+        ),
+        silent_group_alert_minutes=_positive_int(
+            config, ALERT_SILENT_GROUP_KEY, defaults.silent_group_alert_minutes
+        ),
+        delivery_failure_alert_count=_positive_int(
+            config, ALERT_DELIVERY_FAILURE_KEY, defaults.delivery_failure_alert_count
+        ),
+        event_hours_start_minutes=_clock_minutes(
+            config, ALERT_EVENT_HOURS_START_KEY, defaults.event_hours_start_minutes
+        ),
+        event_hours_end_minutes=_clock_minutes(
+            config, ALERT_EVENT_HOURS_END_KEY, defaults.event_hours_end_minutes
+        ),
+        event_time_zone=zone_name,
+    )
+
+
+def _clock_minutes(config: Config, name: str, default: int) -> int:
+    """Parse ``HH:MM`` (24-hour) into minutes after local midnight."""
+    raw = config.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    text = raw.strip()
+    parts = text.split(":")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        raise ConfigError(f"{name} must be HH:MM (24-hour), got {raw!r}")
+    hours, minutes = int(parts[0]), int(parts[1])
+    if hours > 23 or minutes > 59:
+        raise ConfigError(f"{name} must be HH:MM (24-hour), got {raw!r}")
+    return hours * 60 + minutes
+
+
 def _non_negative_float(config: Config, name: str, default: float) -> float:
     raw = config.get(name)
     if raw is None or raw.strip() == "":

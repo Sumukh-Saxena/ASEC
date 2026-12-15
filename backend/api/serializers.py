@@ -691,6 +691,7 @@ def dashboard_admin_payload(view: AdminDashboard) -> dict[str, object]:
         "messages": {
             "total": view.messages_total,
             "last_24h": view.messages_last_24h,
+            "unknown_sender_last_24h": view.messages_unknown_sender_last_24h,
         },
         "buckets": dict(view.buckets_by_state),
         "relevance": {
@@ -726,6 +727,9 @@ def dashboard_admin_payload(view: AdminDashboard) -> dict[str, object]:
         "backlog": {
             "unprocessed_buckets": view.backlog_unprocessed_buckets,
             "oldest_age_seconds": view.backlog_oldest_age_seconds,
+        },
+        "otp": {
+            "failed_last_24h": view.otp_failures_last_24h,
         },
         "system": {
             "processing_paused": view.processing_paused,

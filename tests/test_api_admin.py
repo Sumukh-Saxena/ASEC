@@ -7,6 +7,7 @@ and no roster personal data. ``/admin/config`` is the redacted public view.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,8 @@ pytest.importorskip("fastapi")
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH_ROLL,
+    HEAD_ROLL,
+    NOW,
     VOLUNTEER_ROLL,
     ApiHarness,
     api_config,
@@ -47,6 +50,7 @@ def _headers(harness: ApiHarness, roll: str) -> dict[str, str]:
         "/admin/attempts",
         "/admin/config",
         "/admin/evaluation/export",
+        "/admin/otp-deliveries",
     ],
 )
 def test_a_non_admin_is_a_recorded_403(harness: ApiHarness, path: str) -> None:
@@ -115,7 +119,9 @@ def test_an_admin_reads_the_processing_attempts(harness: ApiHarness) -> None:
 
 
 def test_config_is_redacted_and_never_leaks_a_value(tmp_path: Path) -> None:
-    built = build_harness(tmp_path, config=api_config({"DISCORD_BOT_TOKEN": SECRET_VALUE}))
+    built = build_harness(
+        tmp_path, config=api_config({"DISCORD_BOT_TOKEN": SECRET_VALUE})
+    )
     seed_world(built.database)
 
     response = built.call(
@@ -191,3 +197,90 @@ def test_identity_headers_never_grant_admin(harness: ApiHarness) -> None:
         },
     )
     assert response.status == 403
+
+
+def _insert_otp_delivery(
+    harness: ApiHarness,
+    roll_number: str,
+    outcome: str,
+    *,
+    attempted_at: str = NOW,
+) -> None:
+    """Write one private OTP delivery attempt the way auth does (hash only)."""
+    roll_hash = hashlib.sha256(roll_number.encode("utf-8")).hexdigest()
+    connection = harness.app.state.connection_factory()
+    try:
+        with connection:
+            connection.execute(
+                "INSERT INTO auth_attempt (roll_number_hash, kind, attempted_at,"
+                " succeeded, reason) VALUES (?, 'OTP_DELIVERY', ?, ?, ?)",
+                (roll_hash, attempted_at, 1 if outcome == "SENT" else 0, outcome),
+            )
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("roll", [HEAD_ROLL, AH_ROLL, VOLUNTEER_ROLL])
+def test_every_other_role_is_refused_the_otp_outcomes(
+    harness: ApiHarness, roll: str
+) -> None:
+    response = harness.call(
+        "GET", "/admin/otp-deliveries", headers=_headers(harness, roll)
+    )
+
+    assert response.status == 403
+    assert response.json()["error"]["code"] == "FORBIDDEN"
+
+
+def test_an_admin_reads_sanitised_otp_outcomes_newest_first(
+    harness: ApiHarness,
+) -> None:
+    headers = _headers(harness, ADMIN_ROLL)
+    _insert_otp_delivery(harness, AH_ROLL, "DM_CLOSED")
+    _insert_otp_delivery(harness, VOLUNTEER_ROLL, "SENT")
+    _insert_otp_delivery(harness, "R-NOT-ON-ROSTER", "USER_NOT_FOUND")
+
+    response = harness.call("GET", "/admin/otp-deliveries", headers=headers)
+
+    assert response.status == 200
+    deliveries = response.json()["deliveries"]
+    assert [row["outcome"] for row in deliveries[:3]] == [
+        "USER_NOT_FOUND",
+        "SENT",
+        "DM_CLOSED",
+    ]
+    assert deliveries[0]["person_id"] is None
+    assert deliveries[0]["roll_number"] is None
+    assert deliveries[1]["roll_number"] == VOLUNTEER_ROLL
+    assert deliveries[2]["person_id"] == 3
+    assert set(deliveries[0]) == {
+        "id",
+        "person_id",
+        "roll_number",
+        "outcome",
+        "attempted_at",
+    }
+    assert "code" not in response.body.decode("utf-8")
+
+
+def test_the_admin_dashboard_counts_failed_otp_sends_in_the_last_24h(
+    harness: ApiHarness,
+) -> None:
+    _insert_otp_delivery(harness, AH_ROLL, "DM_CLOSED")
+    _insert_otp_delivery(harness, AH_ROLL, "RATE_LIMITED")
+    _insert_otp_delivery(
+        harness, AH_ROLL, "SENT", attempted_at="2026-11-13T09:00:00+00:00"
+    )
+    _insert_otp_delivery(
+        harness, AH_ROLL, "TRANSPORT_ERROR", attempted_at="2026-11-01T09:00:00+00:00"
+    )
+
+    response = harness.call(
+        "GET", "/dashboard/admin", headers=_headers(harness, ADMIN_ROLL)
+    )
+
+    assert response.status == 200
+    body = response.json()
+    assert body["otp"] == {"failed_last_24h": 2}
+    assert body["messages"]["unknown_sender_last_24h"] >= 0
+

@@ -1,4 +1,4 @@
-"""OTP sender interface and Discord DM sender (W5, FR-ROS-03, O11-1 (d)).
+﻿"""OTP sender interface and Discord DM sender (W5, FR-ROS-03, O11-1 (d)).
 
 The OTP is delivered as a Discord DM from the ASEC bot to the roster Discord
 ID. The code is a secret: it may appear in the DM request body, but never in a
@@ -96,7 +96,7 @@ def test_discord_dm_opens_a_dm_channel_and_sends_one_message() -> None:
 
     result = sender.send(discord_id=FAKE_DISCORD_ID, code=FAKE_CODE)
 
-    assert result is None
+    assert result == "SENT"
     assert sender.outcomes == ("SENT",)
     assert len(transport.requests) == 2
 
@@ -121,8 +121,8 @@ def test_failed_dm_returns_the_same_shape_and_a_sanitised_outcome() -> None:
 
     result = sender.send(discord_id=FAKE_DISCORD_ID, code=FAKE_CODE)
 
-    assert result is None
-    assert sender.outcomes == ("HTTP 403",)
+    assert result == "DM_CLOSED"
+    assert sender.outcomes == ("DM_CLOSED",)
     assert len(transport.requests) == 1
     assert FAKE_CODE not in sender.outcomes[0]
     assert FAKE_BOT_TOKEN not in sender.outcomes[0]
@@ -133,7 +133,7 @@ def test_transport_failure_never_raises_or_leaks_the_token_or_code() -> None:
 
     result = sender.send(discord_id=FAKE_DISCORD_ID, code=FAKE_CODE)
 
-    assert result is None
+    assert result == "TRANSPORT_ERROR"
     assert sender.outcomes == ("TRANSPORT_ERROR",)
     assert FAKE_CODE not in sender.outcomes[0]
     assert FAKE_BOT_TOKEN not in sender.outcomes[0]
@@ -144,7 +144,7 @@ def test_malformed_channel_response_does_not_send_the_message() -> None:
 
     result = sender.send(discord_id=FAKE_DISCORD_ID, code=FAKE_CODE)
 
-    assert result is None
+    assert result == "MALFORMED_RESPONSE"
     assert sender.outcomes == ("MALFORMED_RESPONSE",)
     assert len(transport.requests) == 1
 
@@ -154,7 +154,7 @@ def test_non_numeric_channel_id_is_rejected_before_the_message_post() -> None:
 
     result = sender.send(discord_id=FAKE_DISCORD_ID, code=FAKE_CODE)
 
-    assert result is None
+    assert result == "MALFORMED_RESPONSE"
     assert sender.outcomes == ("MALFORMED_RESPONSE",)
     assert len(transport.requests) == 1
 
@@ -217,3 +217,5 @@ def test_discord_dm_rejects_blank_identity_without_echoing_it() -> None:
 
     assert transport.requests == []
     assert sender.outcomes == ()
+
+

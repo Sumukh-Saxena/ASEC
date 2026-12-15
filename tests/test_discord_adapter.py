@@ -896,7 +896,23 @@ def _run_smoke(
     )
 
 
-def test_smoke_command_ingests_one_page_and_prints_only_counts(
+def _identity_http() -> HttpResponse:
+    import json
+
+    return _http(body=json.dumps({"id": "999000111222333444"}).encode("utf-8"))
+
+
+def _guilds_http(*guild_ids: str) -> HttpResponse:
+    import json
+
+    if not guild_ids:
+        guild_ids = ("111000222333444555",)
+    return _http(
+        body=json.dumps([{"id": guild_id} for guild_id in guild_ids]).encode("utf-8")
+    )
+
+
+def test_smoke_command_ingests_one_page_and_prints_only_a_pass_fail_table(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     duplicate = MessageEvent(
@@ -908,6 +924,8 @@ def test_smoke_command_ingests_one_page_and_prints_only_counts(
     db = _smoke_db(tmp_path, preloaded=(duplicate,))
     transport = FakeTransport(
         [
+            _identity_http(),
+            _guilds_http(),
             _http(
                 body=_json(
                     [
@@ -916,7 +934,7 @@ def test_smoke_command_ingests_one_page_and_prints_only_counts(
                         _payload("52", content="", user_id="user-52"),
                     ]
                 )
-            )
+            ),
         ]
     )
 
@@ -926,16 +944,26 @@ def test_smoke_command_ingests_one_page_and_prints_only_counts(
 
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out.strip() == (
-        "fetched=3 stored=2 duplicates=1"
-        " empty_content=1 with_mentions=1 with_reply=0"
-        " skipped_system=0 skipped_bot=0 skipped_sticker=0"
-    )
-    assert "fresh" not in captured.out
-    assert "user-50" not in captured.out
-    assert "user-52" not in captured.out
-    assert FAKE_TOKEN not in captured.out
-    assert FAKE_TOKEN not in captured.err
+    assert "discord-smoke: 5 passed, 0 failed, 0 skipped" in captured.out
+    assert "token" in captured.out
+    assert "accepted" in captured.out
+    assert "guild-membership" in captured.out
+    assert "1 guild(s)" in captured.out
+    assert "channel-read" in captured.out
+    assert "fetched=3" in captured.out
+    assert "2/3 message(s) carried content" in captured.out
+    assert "stored=2 duplicates=1" in captured.out
+    for forbidden in (
+        "fresh",
+        "user-50",
+        "user-52",
+        "chan-1",
+        "999000111222333444",
+        "111000222333444555",
+        FAKE_TOKEN,
+    ):
+        assert forbidden not in captured.out
+        assert forbidden not in captured.err
 
 
 def test_smoke_command_fetches_one_recent_page_without_using_the_cursor(
@@ -949,40 +977,10 @@ def test_smoke_command_fetches_one_recent_page_without_using_the_cursor(
     )
     db = _smoke_db(tmp_path, preloaded=(cursor_row,))
     transport = FakeTransport(
-        [_http(body=_json([_payload("50"), _payload("51")]))]
-    )
-
-    code = _run_smoke(
-        ["--channel-id", "chan-1", "--db", str(db)], transport=transport
-    )
-
-    captured = capsys.readouterr()
-    assert code == 0
-    assert len(transport.requests) == 1
-    assert "after=" not in transport.requests[0]["url"]
-    assert captured.out.strip() == (
-        "fetched=2 stored=2 duplicates=0"
-        " empty_content=0 with_mentions=0 with_reply=0"
-        " skipped_system=0 skipped_bot=0 skipped_sticker=0"
-    )
-
-
-def test_smoke_command_reports_skipped_system_bot_and_sticker(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    db = _smoke_db(tmp_path)
-    transport = FakeTransport(
         [
-            _http(
-                body=_json(
-                    [
-                        _payload("80", content="", message_type=7),
-                        _payload("81", content="bot post", bot=True),
-                        _payload("82", content="", stickers=("s-1",)),
-                        _payload("83", content="human post"),
-                    ]
-                )
-            )
+            _identity_http(),
+            _guilds_http(),
+            _http(body=_json([_payload("50"), _payload("51")])),
         ]
     )
 
@@ -992,22 +990,55 @@ def test_smoke_command_reports_skipped_system_bot_and_sticker(
 
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out.strip() == (
-        "fetched=4 stored=1 duplicates=0"
-        " empty_content=0 with_mentions=0 with_reply=0"
-        " skipped_system=1 skipped_bot=1 skipped_sticker=1"
+    assert len(transport.requests) == 3
+    message_request = transport.requests[2]
+    assert message_request["url"].endswith("/channels/chan-1/messages?limit=100")
+    assert "after=" not in message_request["url"]
+    assert "stored=2 duplicates=0" in captured.out
+
+
+def test_smoke_command_reports_skipped_system_bot_and_sticker(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = _smoke_db(tmp_path)
+    transport = FakeTransport(
+        [
+            _identity_http(),
+            _guilds_http(),
+            _http(
+                body=_json(
+                    [
+                        _payload("80", content="", message_type=7),
+                        _payload("81", content="bot post", bot=True),
+                        _payload("82", content="", stickers=("s-1",)),
+                        _payload("83", content="human post"),
+                    ]
+                )
+            ),
+        ]
     )
+
+    code = _run_smoke(
+        ["--channel-id", "chan-1", "--db", str(db)], transport=transport
+    )
+
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "stored=1 duplicates=0" in captured.out
+    assert "1/1 message(s) carried content" in captured.out
 
 
 def test_smoke_command_defaults_to_an_in_memory_scratch_database(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    transport = FakeTransport([_http(body=_json([_payload("60")]))])
+    transport = FakeTransport(
+        [_identity_http(), _guilds_http(), _http(body=_json([_payload("60")]))]
+    )
 
     code = _run_smoke(["--channel-id", "chan-1"], transport=transport)
 
     assert code == 0
-    assert "fetched=1 stored=1 duplicates=0" in capsys.readouterr().out
+    assert "stored=1 duplicates=0" in capsys.readouterr().out
 
 
 def test_smoke_command_refuses_the_production_database_path(

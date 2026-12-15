@@ -352,7 +352,11 @@ def test_admin_dashboard_is_a_festival_glance_without_internal_ledgers(
         "GET", "/dashboard/admin", headers=_headers(harness, ADMIN_ROLL)
     ).json()
 
-    assert body["messages"] == {"total": 7, "last_24h": 1}
+    assert body["messages"] == {
+        "total": 7,
+        "last_24h": 1,
+        "unknown_sender_last_24h": 0,
+    }
     assert body["buckets"] == {
         "OPEN": 1,
         "CLOSED": 1,
@@ -408,6 +412,7 @@ def test_admin_dashboard_is_a_festival_glance_without_internal_ledgers(
         "unprocessed_buckets": 4,
         "oldest_age_seconds": 120,
     }
+    assert body["otp"] == {"failed_last_24h": 0}
     assert body["system"] == {
         "processing_paused": False,
         "delivery_paused": False,

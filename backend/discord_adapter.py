@@ -256,6 +256,53 @@ class DiscordRestSource:
             " remain untouched."
         )
 
+    def fetch_bot_user_id(self) -> str:
+        """GET ``/users/@me``: proves the bot token is accepted (D4).
+
+        The id is returned to the caller only; the smoke command never prints
+        it. A rejected token raises a sanitised :class:`DiscordAdapterError`.
+        """
+        payload = self._request_json(
+            f"{self._base_url}/users/@me", context="the bot identity"
+        )
+        if not isinstance(payload, Mapping):
+            raise DiscordAdapterError(
+                "Discord returned a malformed bot identity"
+            )
+        user_id = _text(payload.get("id"))
+        if user_id is None or not user_id.isdigit():
+            raise DiscordAdapterError(
+                "Discord returned a malformed bot identity"
+            )
+        return user_id
+
+    def fetch_guild_ids(self) -> tuple[str, ...]:
+        """GET ``/users/@me/guilds``: the guilds the bot has joined (D4).
+
+        An empty tuple means the bot is in no guild, so it cannot see any
+        mapped channel. Guild ids are used only to count memberships here.
+        """
+        payload = self._request_json(
+            f"{self._base_url}/users/@me/guilds", context="the bot guild list"
+        )
+        if not isinstance(payload, list):
+            raise DiscordAdapterError(
+                "Discord returned a malformed bot guild list"
+            )
+        guild_ids: list[str] = []
+        for item in payload:
+            if not isinstance(item, Mapping):
+                raise DiscordAdapterError(
+                    "Discord returned a malformed bot guild list"
+                )
+            guild_id = _text(item.get("id"))
+            if guild_id is None or not guild_id.isdigit():
+                raise DiscordAdapterError(
+                    "Discord returned a malformed bot guild list"
+                )
+            guild_ids.append(guild_id)
+        return tuple(guild_ids)
+
     def poll(
         self,
         *,
@@ -374,7 +421,7 @@ class DiscordRestSource:
         if after is not None:
             query = f"{query}&after={after}"
         url = f"{self._base_url}/channels/{channel_id}/messages?{query}"
-        payload = self._request_json(url, channel_id=channel_id)
+        payload = self._request_json(url, context=f"channel {channel_id}")
         if not isinstance(payload, list):
             raise DiscordAdapterError(
                 f"Discord returned a non-list message payload for channel {channel_id}"
@@ -423,7 +470,13 @@ class DiscordRestSource:
             last_message_id=newest_raw,
         )
 
-    def _request_json(self, url: str, *, channel_id: str) -> object:
+    def _request_json(self, url: str, *, context: str) -> object:
+        """GET one JSON resource; ``context`` is a sanitised, id-free label.
+
+        For a channel call the label is ``channel <id>`` (the existing operator
+        message). Identity endpoints pass a fixed phrase such as ``the bot
+        identity``, so a failure there never echoes a Discord identifier.
+        """
         headers = {
             "Authorization": f"Bot {self._token}",
             "User-Agent": "ASEC/0.1 (Discord REST polling)",
@@ -440,7 +493,7 @@ class DiscordRestSource:
             except OSError:
                 if last_attempt:
                     raise DiscordAdapterError(
-                        f"Discord transport failure for channel {channel_id}"
+                        f"Discord transport failure for {context}"
                     ) from None
                 self._sleep(delay)
                 delay = min(delay * 2, self._settings.backoff_max_seconds)
@@ -448,7 +501,7 @@ class DiscordRestSource:
             if response.status == 429:
                 if last_attempt:
                     raise DiscordAdapterError(
-                        f"Discord rate limit not cleared for channel {channel_id}"
+                        f"Discord rate limit not cleared for {context}"
                         " (status 429)"
                     )
                 self._sleep(
@@ -462,7 +515,7 @@ class DiscordRestSource:
                 if last_attempt:
                     raise DiscordAdapterError(
                         f"Discord request failed with status {response.status}"
-                        f" for channel {channel_id}"
+                        f" for {context}"
                     )
                 self._sleep(delay)
                 delay = min(delay * 2, self._settings.backoff_max_seconds)
@@ -470,16 +523,16 @@ class DiscordRestSource:
             if not 200 <= response.status < 300:
                 raise DiscordAdapterError(
                     f"Discord request failed with status {response.status}"
-                    f" for channel {channel_id}"
+                    f" for {context}"
                 )
             try:
                 return json.loads(response.body.decode("utf-8") or "null")
             except (UnicodeDecodeError, json.JSONDecodeError):
                 raise DiscordAdapterError(
-                    f"Discord returned invalid JSON for channel {channel_id}"
+                    f"Discord returned invalid JSON for {context}"
                 ) from None
         raise DiscordAdapterError(
-            f"Discord request could not be completed for channel {channel_id}"
+            f"Discord request could not be completed for {context}"
         )
 
 
@@ -540,6 +593,66 @@ def check_live_readiness(
 def check_live_start(source: DiscordSource, *, channel_id: str) -> None:
     """Fetch the latest page and apply :func:`check_live_readiness`."""
     check_live_readiness(source.fetch_latest_page(channel_id=channel_id), channel_id=channel_id)
+
+
+def open_dm_channel(
+    *,
+    token: str,
+    transport: PostTransport,
+    discord_id: str,
+    base_url: str = DEFAULT_BASE_URL,
+    timeout: float = 10.0,
+) -> str:
+    """Open (or reuse) the bot's DM channel with ``discord_id`` (D4 probe).
+
+    This is the step that fails when the account's DMs are closed or the bot
+    shares no guild with it, so the smoke command can prove DM reachability
+    without sending an unsolicited message. The returned channel id is used
+    only to confirm the DM exists and is never printed. Every failure raises a
+    sanitised :class:`DiscordAdapterError`: status only, never the token, the
+    Discord id or a provider body.
+    """
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Content-Type": "application/json",
+        "User-Agent": "ASEC/0.1 (DM probe)",
+    }
+    try:
+        response = transport.post(
+            url=f"{base_url.rstrip('/')}/users/@me/channels",
+            headers=headers,
+            body=json.dumps({"recipient_id": discord_id}).encode("utf-8"),
+            timeout=timeout,
+        )
+    except OSError:
+        raise DiscordAdapterError(
+            "Discord transport failure during the DM probe"
+        ) from None
+    if response.status == 401:
+        raise DiscordAdapterError("Discord rejected the bot token (status 401)")
+    if response.status == 403:
+        raise DiscordAdapterError(
+            "the bot cannot open a DM with this account (status 403: DMs closed"
+            " or no shared guild)"
+        )
+    if response.status == 404:
+        raise DiscordAdapterError("the DM account was not found (status 404)")
+    if not 200 <= response.status < 300:
+        raise DiscordAdapterError(
+            f"Discord DM probe failed with status {response.status}"
+        )
+    try:
+        payload = json.loads(response.body.decode("utf-8") or "null")
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise DiscordAdapterError(
+            "Discord returned invalid JSON for the DM probe"
+        ) from None
+    channel_id = payload.get("id") if isinstance(payload, Mapping) else None
+    if not isinstance(channel_id, str) or not channel_id.isdigit():
+        raise DiscordAdapterError(
+            "Discord returned a malformed DM channel for the probe"
+        )
+    return channel_id
 
 
 def _skip_reason(

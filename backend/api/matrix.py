@@ -455,6 +455,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "ADMIN_SYSTEM",
         "ADMIN_SYSTEM_PAUSE",
         "ADMIN_SYSTEM_RESUME",
+        "ADMIN_OTP_DELIVERIES",
     }
 )
 
@@ -790,6 +791,12 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "ADMIN_SYSTEM_RESUME", "an Admin resumes processing or delivery (owner D2)",
         SUBJECT_ADMIN, ADMIN_ROLES,
     ),
+    _role_operation(
+        "ADMIN_OTP_DELIVERIES",
+        "an Admin reads sanitised OTP delivery outcomes (never the code)",
+        SUBJECT_ADMIN,
+        ADMIN_ROLES,
+    ),
 )
 
 OPERATIONS: Mapping[str, Operation] = {
@@ -860,6 +867,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("DELETE", "/push-endpoints/{endpoint_id}"): "PUSH_ENDPOINT_DEACTIVATE",
     ("GET", "/admin/denials"): "ADMIN_DENIALS",
     ("GET", "/admin/attempts"): "ADMIN_ATTEMPTS",
+    ("GET", "/admin/otp-deliveries"): "ADMIN_OTP_DELIVERIES",
     ("GET", "/admin/config"): "ADMIN_CONFIG",
     ("GET", "/admin/evaluation/export"): "ADMIN_EVALUATION_EXPORT",
     ("GET", "/admin/system"): "ADMIN_SYSTEM",

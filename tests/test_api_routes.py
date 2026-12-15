@@ -132,6 +132,7 @@ def test_route_table_is_exactly_the_classified_routes(
         "/admin/config": ("get",),
         "/admin/evaluation/export": ("get",),
         "/admin/backlog": ("get",),
+        "/admin/otp-deliveries": ("get",),
         "/admin/system": ("get",),
         "/admin/system/pause": ("post",),
         "/admin/system/resume": ("post",),

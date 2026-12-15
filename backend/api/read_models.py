@@ -13,6 +13,7 @@ data, before returning the selected vertical's active AH contacts.
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from typing import Any
 
@@ -87,6 +88,61 @@ def attempts_page(
         }
         for row in rows
     )
+
+
+def _roll_number_index(
+    connection: sqlite3.Connection,
+) -> dict[str, tuple[int, str]]:
+    """Map SHA-256(roll number) to ``(person_id, roll_number)``.
+
+    ``auth_attempt`` stores only the hash (the roster lookup key), so the
+    Admin read joins in Python. The hash is the same unsalted SHA-256 the auth
+    service writes; no code, token or attempt reason beyond the outcome class
+    is returned.
+    """
+    index: dict[str, tuple[int, str]] = {}
+    for row in connection.execute(
+        "SELECT id, roll_number FROM person WHERE roll_number IS NOT NULL"
+    ).fetchall():
+        roll_number = str(row["roll_number"])
+        index[hashlib.sha256(roll_number.encode("utf-8")).hexdigest()] = (
+            int(row["id"]),
+            roll_number,
+        )
+    return index
+
+
+def otp_deliveries_page(
+    connection: sqlite3.Connection, *, limit: int, offset: int = 0
+) -> tuple[dict[str, Any], ...]:
+    """Newest OTP delivery outcomes, newest first, never the code.
+
+    ``outcome`` is the sanitised class recorded by :func:`backend.auth._deliver`
+    (SENT, DM_CLOSED, USER_NOT_FOUND, RATE_LIMITED, BOT_AUTH_FAILED,
+    TRANSPORT_ERROR or HTTP_<n>). A row whose roster person is no longer
+    present keeps ``None`` for both identity fields.
+    """
+    rows = connection.execute(
+        "SELECT id, roll_number_hash, attempted_at, reason FROM auth_attempt"
+        " WHERE kind = 'OTP_DELIVERY'"
+        " ORDER BY id DESC LIMIT ? OFFSET ?",
+        (limit, offset),
+    ).fetchall()
+    index = _roll_number_index(connection)
+    deliveries: list[dict[str, Any]] = []
+    for row in rows:
+        person = index.get(str(row["roll_number_hash"]))
+        deliveries.append(
+            {
+                "id": int(row["id"]),
+                "person_id": None if person is None else person[0],
+                "roll_number": None if person is None else person[1],
+                "outcome": None if row["reason"] is None else str(row["reason"]),
+                "attempted_at": str(row["attempted_at"]),
+            }
+        )
+    return tuple(deliveries)
+
 
 
 def fco_ah_contacts(

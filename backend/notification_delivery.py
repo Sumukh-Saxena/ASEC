@@ -16,7 +16,8 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -31,7 +32,7 @@ from backend.coordination import (
     NUDGE_REASON_PREFIX,
 )
 from backend.db.connection import transaction
-from backend.discord_adapter import DEFAULT_BASE_URL, PostTransport
+from backend.discord_adapter import DEFAULT_BASE_URL, HttpResponse, PostTransport
 from backend.notification_events import (
     EVENT_ANNOUNCEMENT,
     EVENT_ASSIGNEE_ACCEPTED,
@@ -146,13 +147,37 @@ class PushDeliveryError(Exception):
 
 
 class OtpSender(Protocol):
-    """The Phase 12 boundary: a code goes to the roster Discord id only."""
+    """The Phase 12 boundary: a code goes to the roster Discord id only.
 
-    def send(self, *, discord_id: str, code: str) -> None: ...
+    ``send`` returns a sanitised outcome class (for example ``SENT`` or
+    ``DM_CLOSED``) or ``None`` for a sender that only reports success. The
+    class is recorded in the private ``auth_attempt`` ledger; it never carries
+    the code, the token, a Discord id or a provider body.
+    """
+
+    def send(self, *, discord_id: str, code: str) -> str | None: ...
 
 
 class OtpSenderNotConfigured(NotificationError):
     """No OTP sender is configured for a production sign-in path."""
+
+#: Discord JSON error codes meaning the recipient cannot be DM'd:
+#: 50007 "Cannot send messages to this user", 50278 "no mutual guilds".
+_DISCORD_DM_BLOCKED_CODES = frozenset({50007, 50278})
+#: Sanitised Discord DM delivery outcomes (D1). ``HTTP_<n>`` is also possible
+#: for any other non-2xx answer; the set is closed for the named classes.
+OTP_OUTCOME_SENT = "SENT"
+OTP_OUTCOME_DM_CLOSED = "DM_CLOSED"
+OTP_OUTCOME_USER_NOT_FOUND = "USER_NOT_FOUND"
+OTP_OUTCOME_RATE_LIMITED = "RATE_LIMITED"
+OTP_OUTCOME_BOT_AUTH_FAILED = "BOT_AUTH_FAILED"
+OTP_OUTCOME_TRANSPORT_ERROR = "TRANSPORT_ERROR"
+OTP_OUTCOME_MALFORMED = "MALFORMED_RESPONSE"
+
+#: Discord's JSON error code for "Cannot send messages to this user" (DMs off).
+
+#: At most two rate-limit retries per request (D1).
+_MAX_RATE_LIMIT_RETRIES = 2
 
 
 class RecordingOtpSender:
@@ -161,8 +186,9 @@ class RecordingOtpSender:
     def __init__(self) -> None:
         self._sent: list[tuple[str, str]] = []
 
-    def send(self, *, discord_id: str, code: str) -> None:
+    def send(self, *, discord_id: str, code: str) -> str | None:
         self._sent.append((discord_id, code))
+        return OTP_OUTCOME_SENT
 
     @property
     def sent(self) -> tuple[tuple[str, str], ...]:
@@ -180,12 +206,12 @@ class DevelopmentOtpSender(RecordingOtpSender):
         super().__init__()
         self._production = production
 
-    def send(self, *, discord_id: str, code: str) -> None:
+    def send(self, *, discord_id: str, code: str) -> str | None:
         if self._production:
             raise OtpSenderNotConfigured(
                 "development OTP sender is disabled in production"
             )
-        super().send(discord_id=discord_id, code=code)
+        return super().send(discord_id=discord_id, code=code)
 
     def __repr__(self) -> str:
         return (
@@ -220,7 +246,7 @@ class ConsoleOtpSender:
         self._roll_numbers = roll_numbers
         self._sent: list[tuple[str, str]] = []
 
-    def send(self, *, discord_id: str, code: str) -> None:
+    def send(self, *, discord_id: str, code: str) -> str | None:
         roll_number = self._roll_numbers.get(discord_id)
         if roll_number is None:
             raise OtpSenderNotConfigured(
@@ -228,6 +254,7 @@ class ConsoleOtpSender:
             )
         self._sent.append((roll_number, code))
         print(f"{roll_number} -> {code}")
+        return OTP_OUTCOME_SENT
 
     @property
     def sent(self) -> tuple[tuple[str, str], ...]:
@@ -251,10 +278,12 @@ class DiscordDmOtpSender:
     """Open a DM with the roster Discord id and send one OTP message (O11-1).
 
     The bot token is read only through :meth:`Config.require`. A failed DM is
-    recorded as a sanitised outcome and returns ``None`` exactly like a
-    delivered one, so the sign-in response cannot reveal whether it arrived.
-    The OTP code is in the request body only; it never enters a log line, an
-    outcome, an exception or a ``repr``.
+    recorded as a sanitised outcome class and returned exactly like a delivered
+    one, so the sign-in response cannot reveal whether it arrived. A 429 is
+    honoured with ``Retry-After`` and at most two retries; the total wait never
+    exceeds ``max_wait_seconds`` (the OTP's remaining validity at the call
+    site). The OTP code is in the request body only; it never enters a log
+    line, an outcome, an exception or a ``repr``.
     """
 
     def __init__(
@@ -264,11 +293,15 @@ class DiscordDmOtpSender:
         transport: PostTransport,
         base_url: str = DEFAULT_BASE_URL,
         timeout: float = 10.0,
+        max_wait_seconds: float = 300.0,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
         self._token = config.require(DISCORD_BOT_TOKEN_KEY)
         self._transport = transport
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+        self._max_wait_seconds = max(max_wait_seconds, 0.0)
+        self._sleep = time.sleep if sleep is None else sleep
         self._outcomes: list[str] = []
 
     @property
@@ -279,14 +312,15 @@ class DiscordDmOtpSender:
         # The token is deliberately absent: the sender is safe to log.
         return f"DiscordDmOtpSender(base_url={self._base_url!r})"
 
-    def send(self, *, discord_id: str, code: str) -> None:
+    def send(self, *, discord_id: str, code: str) -> str:
         if discord_id.strip() == "" or code.strip() == "":
             raise ValueError("discord_id and code must not be blank")
         outcome = self._deliver(discord_id=discord_id, code=code)
         self._outcomes.append(outcome)
-        if outcome != "SENT":
+        if outcome != OTP_OUTCOME_SENT:
             # Sanitised: no code, token, Discord id or provider body.
             logger.warning("OTP DM delivery failed: %s", outcome)
+        return outcome
 
     def _deliver(self, *, discord_id: str, code: str) -> str:
         headers = {
@@ -294,17 +328,18 @@ class DiscordDmOtpSender:
             "Content-Type": "application/json",
             "User-Agent": "ASEC/0.1 (OTP DM)",
         }
-        try:
-            channel_response = self._transport.post(
-                url=f"{self._base_url}/users/@me/channels",
-                headers=headers,
-                body=json.dumps({"recipient_id": discord_id}).encode("utf-8"),
-                timeout=self._timeout,
-            )
-        except Exception:  # noqa: BLE001 - a failed DM must not raise
-            return "TRANSPORT_ERROR"
-        if not 200 <= channel_response.status < 300:
-            return f"HTTP {channel_response.status}"
+        channel_response, failure = self._post(
+            url=f"{self._base_url}/users/@me/channels",
+            headers=headers,
+            body=json.dumps({"recipient_id": discord_id}).encode("utf-8"),
+        )
+        if failure is not None:
+            return failure
+        if channel_response is None:
+            return OTP_OUTCOME_TRANSPORT_ERROR
+        status = _classify_status(channel_response)
+        if status is not None:
+            return status
         channel = _json_object(channel_response.body)
         channel_id = None if channel is None else channel.get("id")
         if (
@@ -312,25 +347,94 @@ class DiscordDmOtpSender:
             or not channel_id.isascii()
             or not channel_id.isdigit()
         ):
-            return "MALFORMED_RESPONSE"
-        try:
-            message_response = self._transport.post(
-                url=f"{self._base_url}/channels/{channel_id}/messages",
-                headers=headers,
-                body=json.dumps(
-                    {"content": f"Your ASEC sign-in code is {code}"}
-                ).encode("utf-8"),
-                timeout=self._timeout,
-            )
-        except Exception:  # noqa: BLE001 - a failed DM must not raise
-            return "TRANSPORT_ERROR"
-        if not 200 <= message_response.status < 300:
-            return f"HTTP {message_response.status}"
+            return OTP_OUTCOME_MALFORMED
+        message_response, failure = self._post(
+            url=f"{self._base_url}/channels/{channel_id}/messages",
+            headers=headers,
+            body=json.dumps(
+                {"content": f"Your ASEC sign-in code is {code}"}
+            ).encode("utf-8"),
+        )
+        if failure is not None:
+            return failure
+        if message_response is None:
+            return OTP_OUTCOME_TRANSPORT_ERROR
+        status = _classify_status(message_response)
+        if status is not None:
+            return status
         message = _json_object(message_response.body)
         message_id = None if message is None else message.get("id")
         if not isinstance(message_id, str) or message_id.strip() == "":
-            return "MALFORMED_RESPONSE"
-        return "SENT"
+            return OTP_OUTCOME_MALFORMED
+        return OTP_OUTCOME_SENT
+
+    def _post(
+        self, *, url: str, headers: dict[str, str], body: bytes
+    ) -> tuple[HttpResponse | None, str | None]:
+        """POST once, retrying a 429 inside the sender's wait budget.
+
+        Returns ``(response, None)`` for a non-429 answer (including a failure
+        status) and ``(None, outcome)`` when the transport failed or the rate
+        limit did not clear within the two bounded retries.
+        """
+        waited = 0.0
+        retries = 0
+        while True:
+            try:
+                response = self._transport.post(
+                    url=url, headers=headers, body=body, timeout=self._timeout
+                )
+            except Exception:  # noqa: BLE001 - a failed DM must not raise
+                return None, OTP_OUTCOME_TRANSPORT_ERROR
+            if response.status != 429:
+                return response, None
+            if retries >= _MAX_RATE_LIMIT_RETRIES:
+                return None, OTP_OUTCOME_RATE_LIMITED
+            wait = _retry_after_seconds(response)
+            if wait <= 0 or waited + wait > self._max_wait_seconds:
+                return None, OTP_OUTCOME_RATE_LIMITED
+            self._sleep(wait)
+            waited += wait
+            retries += 1
+
+
+def _classify_status(response: HttpResponse) -> str | None:
+    """Map a non-2xx Discord answer to its sanitised outcome class (D1)."""
+    if 200 <= response.status < 300:
+        return None
+    payload = _json_object(response.body)
+    provider_code = None if payload is None else payload.get("code")
+    if response.status == 401:
+        return OTP_OUTCOME_BOT_AUTH_FAILED
+    if response.status == 403:
+        if isinstance(provider_code, int) and provider_code in _DISCORD_DM_BLOCKED_CODES:
+            return OTP_OUTCOME_DM_CLOSED
+        return OTP_OUTCOME_BOT_AUTH_FAILED
+    if response.status == 404:
+        return OTP_OUTCOME_USER_NOT_FOUND
+    if response.status == 429:
+        return OTP_OUTCOME_RATE_LIMITED
+    return f"HTTP_{response.status}"
+
+
+def _retry_after_seconds(response: HttpResponse) -> float:
+    """Read ``Retry-After`` from the header, then the JSON body, else 0."""
+    header = None
+    for key, value in response.headers.items():
+        if key.lower() == "retry-after":
+            header = value
+            break
+    if header is not None:
+        try:
+            return max(float(header), 0.0)
+        except ValueError:
+            pass
+    payload = _json_object(response.body)
+    if payload is not None:
+        retry_after = payload.get("retry_after")
+        if isinstance(retry_after, (int, float)) and not isinstance(retry_after, bool):
+            return max(float(retry_after), 0.0)
+    return 0.0
 
 
 def require_otp_sender(otp_sender: OtpSender | None) -> OtpSender:
