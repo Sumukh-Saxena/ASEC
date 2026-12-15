@@ -243,3 +243,15 @@ def test_request_otp_returns_the_same_202_for_known_unknown_and_inactive(
     assert {response.status for response in responses} == {202}
     assert {response.body for response in responses} == {b'{"status":"accepted"}'}
     assert FAKE_CODE not in "".join(response.body.decode() for response in responses)
+
+def test_no_mutual_guilds_after_open_is_classified_as_dm_closed() -> None:
+    with DiscordLoopback(
+        lambda request: _channel_ok()
+        if request.path == CHANNEL_PATH
+        else json_response(403, {"code": 50278, "message": "no mutual guilds"})
+    ) as fake:
+        sender = _sender(fake)
+        outcome = sender.send(discord_id=FAKE_DISCORD_ID, code=FAKE_CODE)
+
+        assert outcome == "DM_CLOSED"
+        assert sender.outcomes == ("DM_CLOSED",)

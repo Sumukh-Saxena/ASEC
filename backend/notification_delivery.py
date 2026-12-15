@@ -161,7 +161,9 @@ class OtpSender(Protocol):
 class OtpSenderNotConfigured(NotificationError):
     """No OTP sender is configured for a production sign-in path."""
 
-
+#: Discord JSON error codes meaning the recipient cannot be DM'd:
+#: 50007 "Cannot send messages to this user", 50278 "no mutual guilds".
+_DISCORD_DM_BLOCKED_CODES = frozenset({50007, 50278})
 #: Sanitised Discord DM delivery outcomes (D1). ``HTTP_<n>`` is also possible
 #: for any other non-2xx answer; the set is closed for the named classes.
 OTP_OUTCOME_SENT = "SENT"
@@ -173,7 +175,6 @@ OTP_OUTCOME_TRANSPORT_ERROR = "TRANSPORT_ERROR"
 OTP_OUTCOME_MALFORMED = "MALFORMED_RESPONSE"
 
 #: Discord's JSON error code for "Cannot send messages to this user" (DMs off).
-_DISCORD_DM_CLOSED_CODE = 50007
 
 #: At most two rate-limit retries per request (D1).
 _MAX_RATE_LIMIT_RETRIES = 2
@@ -406,7 +407,7 @@ def _classify_status(response: HttpResponse) -> str | None:
     if response.status == 401:
         return OTP_OUTCOME_BOT_AUTH_FAILED
     if response.status == 403:
-        if provider_code == _DISCORD_DM_CLOSED_CODE:
+        if isinstance(provider_code, int) and provider_code in _DISCORD_DM_BLOCKED_CODES:
             return OTP_OUTCOME_DM_CLOSED
         return OTP_OUTCOME_BOT_AUTH_FAILED
     if response.status == 404:
