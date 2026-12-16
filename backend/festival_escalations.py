@@ -58,6 +58,16 @@ class Actor:
     vertical_id: int | None
 
 
+@dataclass(frozen=True)
+class EscalationSummary:
+    """Status-only escalation metadata attached to task/approval reads."""
+
+    id: int
+    status: str
+    raised_at: str
+    updated_at: str
+
+
 def _actor(connection: sqlite3.Connection, person_id: int) -> Actor:
     row = connection.execute(
         "SELECT p.id, p.name, p.role, p.active,"
@@ -128,15 +138,23 @@ def _request_task(
     if row is None:
         raise FestivalEscalationNotFoundError("approval request not found")
     decided = connection.execute(
-        "SELECT 1 FROM approval_decision WHERE request_id = ?", (request_id,)
+        "SELECT decision FROM approval_decision WHERE request_id = ?", (request_id,)
     ).fetchone()
+    approval_state = str(row["approval_state"])
+    pending = approval_state == "PENDING" and decided is None
+    denied = (
+        approval_state == "DENIED"
+        and decided is not None
+        and str(decided["decision"]) == "DENIED"
+    )
     if (
         str(row["task_type"]) != "CROSS_VERTICAL"
-        or str(row["approval_state"]) != "PENDING"
         or str(row["cancellation"]) != "ACTIVE"
-        or decided is not None
+        or not (pending or denied)
     ):
-        raise FestivalEscalationIneligibleError("request is not pending cross-vertical work")
+        raise FestivalEscalationIneligibleError(
+            "request is not pending or denied cross-vertical work"
+        )
     return row, int(row["requested_by"])
 
 
@@ -193,6 +211,156 @@ def _append_action(
     )
 
 
+def record_approval_decision_action(
+    connection: sqlite3.Connection,
+    *,
+    escalation_id: int,
+    status: str,
+    details: str | None,
+    actor_person_id: int,
+    actor_role: str,
+    actor_vertical_id: int | None,
+    acted_at: str,
+) -> int:
+    """Append an ``APPROVAL_DECISION`` action inside the caller's transaction.
+
+    The escalation status is recorded unchanged in both status columns: the
+    override resolves the underlying approval request without advancing the
+    coordination lifecycle.
+    """
+    cursor = connection.execute(
+        "INSERT INTO task_escalation_action"
+        " (escalation_id, action_type, old_status, new_status, details,"
+        " actor_person_id, actor_role, actor_vertical_id, acted_at)"
+        " VALUES (?, 'APPROVAL_DECISION', ?, ?, ?, ?, ?, ?, ?)",
+        (
+            escalation_id, status, status, details,
+            actor_person_id, actor_role, actor_vertical_id, acted_at,
+        ),
+    )
+    action_id = cursor.lastrowid
+    if action_id is None:
+        raise FestivalEscalationError(
+            "approval decision action insert returned no id"
+        )
+    return int(action_id)
+
+
+def _insert_escalation(
+    connection: sqlite3.Connection,
+    *,
+    task_id: int,
+    approval_request_id: int | None,
+    reason: str | None,
+    actor: Actor,
+    now: str,
+) -> tuple[int, int]:
+    """Insert the escalation row, its RAISED action and FCO receipts.
+
+    Runs inside the caller's transaction so the task decline path can cancel,
+    notify and escalate atomically.
+    """
+    cursor = connection.execute(
+        "INSERT INTO task_escalation"
+        " (task_id, approval_request_id, reason, raised_by_person_id,"
+        " status, raised_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (
+            task_id,
+            approval_request_id,
+            reason,
+            actor.person_id,
+            INITIAL_STATUS,
+            now,
+            now,
+        ),
+    )
+    escalation_id = cursor.lastrowid
+    if escalation_id is None:
+        raise FestivalEscalationError("escalation insert returned no id")
+    escalation_id = int(escalation_id)
+    _append_action(
+        connection,
+        escalation_id=escalation_id,
+        action_type="RAISED",
+        old_status=None,
+        new_status=INITIAL_STATUS,
+        details=reason,
+        actor=actor,
+        acted_at=now,
+    )
+    fcos = connection.execute(
+        "SELECT id FROM person WHERE active = 1"
+        " AND lower(trim(role)) = 'fco' ORDER BY id"
+    ).fetchall()
+    notified = 0
+    for fco in fcos:
+        recipient_id = int(fco["id"])
+        if stage_notification(
+            connection,
+            event_type=EVENT_FCO_ESCALATION_RECEIVED,
+            recipient_person_id=recipient_id,
+            dedupe_key=fco_escalation_received_key(escalation_id, recipient_id),
+            created_at=now,
+            task_id=task_id,
+        ):
+            notified += 1
+    return escalation_id, notified
+
+
+def raise_declined_task_escalation(
+    connection: sqlite3.Connection,
+    *,
+    task_id: int,
+    actor_person_id: int,
+    reason: str,
+    now: str,
+) -> int:
+    """Auto-raise (or append to) an escalation for a declined task.
+
+    Called from inside the decline transaction on ``connection``. A new
+    escalation records the declining Head as raiser and notifies active FCOs;
+    an existing escalation keeps its reason and status and receives a
+    ``COORDINATION_NOTE`` with the decline reason.
+    """
+    actor = _actor(connection, actor_person_id)
+    cleaned_reason = reason.strip()
+    if not cleaned_reason or len(cleaned_reason) > 1000:
+        raise InvalidFestivalEscalationError(
+            "reason must be nonblank and at most 1000 characters"
+        )
+    existing = connection.execute(
+        "SELECT id, status FROM task_escalation WHERE task_id = ?", (task_id,)
+    ).fetchone()
+    if existing is not None:
+        escalation_id = int(existing["id"])
+        status = str(existing["status"])
+        _append_action(
+            connection,
+            escalation_id=escalation_id,
+            action_type="COORDINATION_NOTE",
+            old_status=status,
+            new_status=status,
+            details=cleaned_reason,
+            actor=actor,
+            acted_at=now,
+        )
+        connection.execute(
+            "UPDATE task_escalation SET updated_at = ? WHERE id = ?",
+            (now, escalation_id),
+        )
+        return escalation_id
+    escalation_id, _notified = _insert_escalation(
+        connection,
+        task_id=task_id,
+        approval_request_id=None,
+        reason=cleaned_reason,
+        actor=actor,
+        now=now,
+    )
+    return escalation_id
+
+
 def raise_escalation(
     connection: sqlite3.Connection,
     *,
@@ -237,43 +405,14 @@ def raise_escalation(
         ).fetchone()
         if existing is not None:
             raise FestivalEscalationConflictError("task already has an escalation")
-        cursor = connection.execute(
-            "INSERT INTO task_escalation"
-            " (task_id, approval_request_id, reason, raised_by_person_id,"
-            " status, raised_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (task_id, request_id, cleaned_reason, actor.person_id, INITIAL_STATUS, now, now),
-        )
-        escalation_id = cursor.lastrowid
-        if escalation_id is None:
-            raise FestivalEscalationError("escalation insert returned no id")
-        escalation_id = int(escalation_id)
-        _append_action(
+        escalation_id, notified = _insert_escalation(
             connection,
-            escalation_id=escalation_id,
-            action_type="RAISED",
-            old_status=None,
-            new_status=INITIAL_STATUS,
-            details=cleaned_reason,
+            task_id=task_id,
+            approval_request_id=request_id,
+            reason=cleaned_reason,
             actor=actor,
-            acted_at=now,
+            now=now,
         )
-        fcos = connection.execute(
-            "SELECT id FROM person WHERE active = 1"
-            " AND lower(trim(role)) = 'fco' ORDER BY id"
-        ).fetchall()
-        notified = 0
-        for fco in fcos:
-            recipient_id = int(fco["id"])
-            if stage_notification(
-                connection,
-                event_type=EVENT_FCO_ESCALATION_RECEIVED,
-                recipient_person_id=recipient_id,
-                dedupe_key=fco_escalation_received_key(escalation_id, recipient_id),
-                created_at=now,
-                task_id=task_id,
-            ):
-                notified += 1
         return {
             "id": escalation_id,
             "task_id": task_id,

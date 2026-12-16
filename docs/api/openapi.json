@@ -83,6 +83,33 @@
         "title": "AgreementBody",
         "type": "object"
       },
+      "ApprovalOverrideBody": {
+        "additionalProperties": false,
+        "description": "``POST /approvals/{id}/override``: FCO reopens a DENIED request.",
+        "properties": {
+          "decision": {
+            "default": "APPROVED",
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Decision",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "title": "ApprovalOverrideBody",
+        "type": "object"
+      },
       "AssigneeBody": {
         "additionalProperties": false,
         "description": "One reviewer-supplied assignee in ``POST /proposals/{id}/edits``.",
@@ -347,6 +374,23 @@
           "decision"
         ],
         "title": "DecisionBody",
+        "type": "object"
+      },
+      "DeclineBody": {
+        "additionalProperties": false,
+        "description": "``POST /tasks/{id}/decline``: receiving Head declines a Head task.",
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "DeclineBody",
         "type": "object"
       },
       "ErrorResponse": {
@@ -1484,6 +1528,54 @@
           }
         },
         "summary": "Decide Approval"
+      }
+    },
+    "/approvals/{request_id}/override": {
+      "post": {
+        "description": "FCO-only audited reopen-and-override of a denied request.",
+        "operationId": "override_approval_approvals__request_id__override_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalOverrideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Override Approval"
       }
     },
     "/auth/logout": {
@@ -3058,6 +3150,54 @@
           }
         },
         "summary": "Claim Task"
+      }
+    },
+    "/tasks/{task_id}/decline": {
+      "post": {
+        "description": "Receiving Head declines a Head-created cross-vertical task.",
+        "operationId": "decline_task_tasks__task_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeclineBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decline Task"
       }
     },
     "/tasks/{task_id}/reassign": {

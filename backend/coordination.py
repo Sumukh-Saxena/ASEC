@@ -31,6 +31,7 @@ from backend.authorization import (
     AuthorizationError,
     require_active_actor,
 )
+from backend.config import DEFAULT_FCO_PENDING_STALE_SECONDS
 from backend.db.connection import transaction
 from backend.notification_events import (
     EVENT_FCO_COORDINATION_NUDGE,
@@ -94,6 +95,8 @@ class PendingRequestView:
     task_description: str
     created_at: str
     elapsed_seconds: int
+    #: True when the request has waited longer than the configured threshold.
+    stale: bool
 
 
 @dataclass(frozen=True)
@@ -186,7 +189,9 @@ def _require_fco(
 
 
 def _pending_requests(
-    connection: sqlite3.Connection, now: str
+    connection: sqlite3.Connection,
+    now: str,
+    stale_after_seconds: int,
 ) -> tuple[PendingRequestView, ...]:
     rows = connection.execute(
         "SELECT r.id AS request_id, r.task_id, r.requested_by,"
@@ -205,23 +210,28 @@ def _pending_requests(
         "   WHERE d.request_id = r.id)"
         " ORDER BY r.created_at, r.id"
     ).fetchall()
-    return tuple(
-        PendingRequestView(
-            request_id=int(row["request_id"]),
-            task_id=int(row["task_id"]),
-            requester_person_id=int(row["requested_by"]),
-            requester_name=str(row["requester_name"]),
-            request_message=row["request_message"],
-            source_vertical_id=int(row["source_vertical_id"]),
-            source_vertical_name=str(row["source_vertical_name"]),
-            responsible_vertical_id=int(row["responsible_vertical_id"]),
-            responsible_vertical_name=str(row["responsible_vertical_name"]),
-            task_description=str(row["description"]),
-            created_at=str(row["created_at"]),
-            elapsed_seconds=_elapsed_seconds(now, str(row["created_at"])),
+    views: list[PendingRequestView] = []
+    for row in rows:
+        elapsed = _elapsed_seconds(now, str(row["created_at"]))
+        views.append(
+            PendingRequestView(
+                request_id=int(row["request_id"]),
+                task_id=int(row["task_id"]),
+                requester_person_id=int(row["requested_by"]),
+                requester_name=str(row["requester_name"]),
+                request_message=row["request_message"],
+                source_vertical_id=int(row["source_vertical_id"]),
+                source_vertical_name=str(row["source_vertical_name"]),
+                responsible_vertical_id=int(row["responsible_vertical_id"]),
+                responsible_vertical_name=str(row["responsible_vertical_name"]),
+                task_description=str(row["description"]),
+                created_at=str(row["created_at"]),
+                elapsed_seconds=elapsed,
+                # Strictly older than the threshold: exactly at it is not stale.
+                stale=elapsed > stale_after_seconds,
+            )
         )
-        for row in rows
-    )
+    return tuple(views)
 
 
 def _decided_requests(
@@ -355,6 +365,7 @@ def get_tracking(
     *,
     actor_person_id: int,
     now: str,
+    stale_after_seconds: int = DEFAULT_FCO_PENDING_STALE_SECONDS,
 ) -> CoordinationTracking:
     """Return the FCO-only pending/decided/outstanding read model."""
     _require_fco(
@@ -364,7 +375,9 @@ def get_tracking(
         subject_id=None,
     )
     return CoordinationTracking(
-        pending_requests=_pending_requests(connection, now),
+        pending_requests=_pending_requests(
+            connection, now, stale_after_seconds
+        ),
         decided_requests=_decided_requests(connection),
         outstanding_tasks=_outstanding_tasks(connection, now),
     )

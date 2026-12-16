@@ -103,11 +103,73 @@ def _live_task(harness: ApiHarness, **overrides: object) -> int:
 def _raise(
     harness: ApiHarness, roll: str, *, item_type: str, item_id: int,
     reason: str | None = "Need clarification on handoff",
+    headers: dict[str, str] | None = None,
 ):
     return harness.call(
-        "POST", "/coordination/escalations", headers=_headers(harness, roll),
+        "POST", "/coordination/escalations",
+        headers=headers or _headers(harness, roll),
         json_body={"item_type": item_type, "item_id": item_id, "reason": reason},
     )
+
+
+def _denied_request(
+    harness: ApiHarness, *, headers: dict[str, str] | None = None
+) -> tuple[int, int]:
+    task_id, request_id = _pending_request(harness)
+    response = harness.call(
+        "POST",
+        f"/approvals/{request_id}/decision",
+        headers=headers or _headers(harness, TARGET_AH_ROLL),
+        json_body={"decision": "DENIED", "message": "Not this week"},
+    )
+    assert response.status == 200, response.body
+    return task_id, request_id
+
+
+def test_task_and_approval_reads_expose_escalation_summary(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    target_head_headers = _headers(harness, TARGET_HEAD_ROLL)
+    _, request_id = _pending_request(harness)
+    before_request = harness.call(
+        "GET", f"/approvals/{request_id}", headers=target_head_headers
+    )
+    assert before_request.status == 200, before_request.body
+    assert before_request.json()["approval"]["escalation"] is None
+
+    task_id = _live_task(harness)
+    before_task = harness.call(
+        "GET", f"/tasks/{task_id}", headers=target_head_headers
+    )
+    assert before_task.status == 200, before_task.body
+    assert before_task.json()["task"]["escalation"] is None
+    raised_task = _raise(
+        harness, TARGET_HEAD_ROLL, item_type="TASK", item_id=task_id
+    )
+    assert raised_task.status == 201, raised_task.body
+    task_summary = raised_task.json()["escalation"]
+    after_task = harness.call(
+        "GET", f"/tasks/{task_id}", headers=target_head_headers
+    )
+    assert after_task.status == 200, after_task.body
+    task_escalation = after_task.json()["task"]["escalation"]
+    assert task_escalation["id"] == task_summary["id"]
+    assert task_escalation["status"] == "ESCALATED_TO_FCO"
+    assert set(task_escalation) == {"id", "status", "raised_at", "updated_at"}
+
+    raised = _raise(
+        harness, TARGET_AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id
+    )
+    assert raised.status == 201, raised.body
+    escalation_id = raised.json()["escalation"]["id"]
+
+    after_request = harness.call(
+        "GET", f"/approvals/{request_id}", headers=target_head_headers
+    )
+    assert after_request.status == 200, after_request.body
+    summary = after_request.json()["approval"]["escalation"]
+    assert summary["id"] == escalation_id
+    assert summary["status"] == "ESCALATED_TO_FCO"
+    assert set(summary) == {"id", "status", "raised_at", "updated_at"}
 
 
 def test_involved_people_can_escalate_pending_request_without_mutating_it(
@@ -404,6 +466,375 @@ def test_fco_decides_escalated_request_through_existing_approval_service(
     assert (decision_row["decided_by"], decision_row["decision"]) == (
         FCO_ID, "APPROVED",
     )
+    assert query(
+        harness.database, "SELECT approval_state FROM task WHERE id = ?", (task_id,),
+    )[0]["approval_state"] == "APPROVED"
+
+
+def test_denied_request_can_be_escalated_but_approved_cannot(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    target_ah_headers = _headers(harness, TARGET_AH_ROLL)
+    task_id, request_id = _denied_request(harness, headers=target_ah_headers)
+    raised = _raise(
+        harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id
+    )
+    assert raised.status == 201, raised.body
+    escalation = raised.json()["escalation"]
+    assert escalation["task_id"] == task_id
+    assert escalation["approval_request_id"] == request_id
+    assert query(
+        harness.database, "SELECT approval_state FROM task WHERE id = ?", (task_id,),
+    )[0]["approval_state"] == "DENIED"
+
+    _approved_task_id, approved_request_id = _pending_request(harness)
+    approved = harness.call(
+        "POST",
+        f"/approvals/{approved_request_id}/decision",
+        headers=target_ah_headers,
+        json_body={"decision": "APPROVED"},
+    )
+    assert approved.status == 200, approved.body
+    rejected = _raise(
+        harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=approved_request_id
+    )
+    assert rejected.status == 409
+    assert count(harness.database, "task_escalation") == 1
+
+
+def test_denied_state_without_decision_cannot_be_escalated(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    task_id = make_task(
+        harness.database, creator_id=3, source_vertical_id=1,
+        responsible_vertical_id=2, approval_state="DENIED",
+    )
+    request_id = make_approval(
+        harness.database, task_id, requested_by=3,
+        recipients=(TARGET_HEAD_ID, TARGET_AH_ID),
+    )
+    response = _raise(
+        harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id
+    )
+    assert response.status == 409
+    assert count(harness.database, "task_escalation") == 0
+
+
+def test_fco_override_reopens_denied_request_and_records_escalation_action(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    target_ah_headers = _headers(harness, TARGET_AH_ROLL)
+    ah_headers = _headers(harness, AH_ROLL)
+    fco_headers = _headers(harness, FCO_ROLL)
+    task_id, request_id = _denied_request(harness, headers=target_ah_headers)
+    raised = _raise(
+        harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id,
+        headers=ah_headers,
+    )
+    assert raised.status == 201, raised.body
+    escalation_id = raised.json()["escalation"]["id"]
+    version_before = query(
+        harness.database, "SELECT version FROM task WHERE id = ?", (task_id,),
+    )[0]["version"]
+
+    override = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=fco_headers,
+        json_body={"message": "Approved after review"},
+    )
+    assert override.status == 200, override.body
+    payload = override.json()
+    assert payload["request_id"] == request_id
+    assert payload["task_id"] == task_id
+    assert payload["decision"] == "APPROVED"
+    assert payload["message"] == "Approved after review"
+    assert payload["decided_by"] == FCO_ID
+    assert payload["changed"] is True
+    assert payload["notified"] == 3
+
+    stored = query(
+        harness.database,
+        "SELECT decided_by, decision, decision_message FROM approval_decision"
+        " WHERE request_id = ?",
+        (request_id,),
+    )
+    assert len(stored) == 1
+    assert (
+        stored[0]["decided_by"],
+        stored[0]["decision"],
+        stored[0]["decision_message"],
+    ) == (FCO_ID, "APPROVED", "Approved after review")
+    task = query(
+        harness.database,
+        "SELECT approval_state, version FROM task WHERE id = ?",
+        (task_id,),
+    )[0]
+    assert task["approval_state"] == "APPROVED"
+    assert task["version"] == version_before
+
+    history = query(
+        harness.database,
+        "SELECT field_name, old_value, new_value, actor_person_id, actor_role,"
+        " actor_vertical_id, reason FROM task_history WHERE task_id = ? ORDER BY id",
+        (task_id,),
+    )
+    assert len(history) == 2
+    assert (
+        history[1]["field_name"],
+        history[1]["old_value"],
+        history[1]["new_value"],
+        history[1]["actor_person_id"],
+        history[1]["actor_role"],
+        history[1]["actor_vertical_id"],
+        history[1]["reason"],
+    ) == (
+        "approval_state", "DENIED", "APPROVED", FCO_ID, "FCO", None,
+        "Approved after review",
+    )
+
+    decision_notices = query(
+        harness.database,
+        "SELECT recipient_person_id, dedupe_key FROM notification"
+        " WHERE event_type = 'CROSS_VERTICAL_DECISION'"
+        " AND approval_request_id = ? ORDER BY id",
+        (request_id,),
+    )
+    assert len(decision_notices) == 4
+    assert decision_notices[0]["dedupe_key"] == (
+        f"CROSS_VERTICAL_DECISION:{request_id}:3"
+    )
+    override_notices = decision_notices[1:]
+    assert {row["recipient_person_id"] for row in override_notices} == {3, 8, 9}
+    assert {row["dedupe_key"] for row in override_notices} == {
+        f"CROSS_VERTICAL_DECISION:override:{request_id}:3",
+        f"CROSS_VERTICAL_DECISION:override:{request_id}:8",
+        f"CROSS_VERTICAL_DECISION:override:{request_id}:9",
+    }
+    feed = harness.call("GET", "/notifications", headers=ah_headers)
+    assert feed.status == 200, feed.body
+    notices = [
+        item for item in feed.json()["notifications"]
+        if item["event_type"] == "CROSS_VERTICAL_DECISION"
+    ]
+    assert len(notices) == 2
+    assert "approved by FCO Festival Coordinator" in notices[-1]["body"]
+    assert "Approved after review" in notices[-1]["body"]
+    assert notices[-1]["deep_link"] == f"/tasks/{task_id}"
+
+    detail = harness.call(
+        "GET", f"/coordination/escalations/{escalation_id}", headers=fco_headers
+    )
+    assert detail.status == 200, detail.body
+    escalation = detail.json()["escalation"]
+    assert escalation["status"] == "ESCALATED_TO_FCO"
+    assert [item["action_type"] for item in escalation["history"]] == [
+        "RAISED", "APPROVAL_DECISION",
+    ]
+    action = escalation["history"][1]
+    assert action["details"] == "Approved after review"
+    assert action["old_status"] == action["new_status"] == "ESCALATED_TO_FCO"
+    assert (
+        action["actor_person_id"], action["actor_role"], action["actor_name"],
+    ) == (FCO_ID, "FCO", "Festival Coordinator")
+    assert any(
+        item["field_name"] == "approval_state"
+        and item["old_value"] == "DENIED"
+        and item["new_value"] == "APPROVED"
+        and item["actor_role"] == "FCO"
+        for item in escalation["task_history"]
+    )
+
+    second = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=fco_headers,
+        json_body={"message": "Again"},
+    )
+    assert second.status == 409
+    assert second.json()["error"]["code"] == "CONFLICT"
+
+
+@pytest.mark.parametrize(
+    "roll",
+    [
+        ADMIN_ROLL, HEAD_ROLL, AH_ROLL, TARGET_HEAD_ROLL, TARGET_AH_ROLL,
+        VOLUNTEER_ROLL, OTHER_AH_ROLL, FC_ROLL,
+    ],
+)
+def test_non_fco_cannot_override_denied_request(tmp_path: Path, roll: str) -> None:
+    harness = _harness(tmp_path)
+    if roll == TARGET_AH_ROLL:
+        headers = _headers(harness, roll)
+        task_id, request_id = _denied_request(harness, headers=headers)
+    else:
+        task_id, request_id = _denied_request(harness)
+        headers = _headers(harness, roll)
+
+    response = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=headers,
+        json_body={"message": "Let me in"},
+    )
+    assert response.status == 403
+    assert response.json()["error"]["code"] == "FORBIDDEN"
+    denials = query(
+        harness.database,
+        "SELECT operation, subject_type, subject_id, reason FROM"
+        " authorization_denial WHERE operation = 'APPROVAL_OVERRIDE'",
+    )
+    assert len(denials) == 1
+    assert (
+        denials[0]["subject_type"],
+        denials[0]["subject_id"],
+        denials[0]["reason"],
+    ) == ("APPROVAL_REQUEST", request_id, "NOT_ROLE")
+    stored = query(
+        harness.database,
+        "SELECT decided_by, decision FROM approval_decision WHERE request_id = ?",
+        (request_id,),
+    )
+    assert len(stored) == 1
+    assert (stored[0]["decided_by"], stored[0]["decision"]) == (
+        TARGET_AH_ID, "DENIED",
+    )
+    assert query(
+        harness.database, "SELECT approval_state FROM task WHERE id = ?", (task_id,),
+    )[0]["approval_state"] == "DENIED"
+    assert query(
+        harness.database,
+        "SELECT COUNT(*) AS n FROM task_history WHERE task_id = ?"
+        " AND old_value = 'DENIED'",
+        (task_id,),
+    )[0]["n"] == 0
+
+
+def test_override_rejects_non_denied_states_invalid_input_and_missing_request(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    fco_headers = _headers(harness, FCO_ROLL)
+    target_ah_headers = _headers(harness, TARGET_AH_ROLL)
+
+    _pending_task_id, pending_request_id = _pending_request(harness)
+    pending = harness.call(
+        "POST", f"/approvals/{pending_request_id}/override",
+        headers=fco_headers, json_body={},
+    )
+    assert pending.status == 409
+    assert pending.json()["error"]["code"] == "CONFLICT"
+    missing = harness.call(
+        "POST", "/approvals/9999/override", headers=fco_headers, json_body={},
+    )
+    assert missing.status == 404
+    assert missing.json()["error"]["code"] == "NOT_FOUND"
+
+    approved = harness.call(
+        "POST", f"/approvals/{pending_request_id}/decision",
+        headers=target_ah_headers, json_body={"decision": "APPROVED"},
+    )
+    assert approved.status == 200, approved.body
+    after_approval = harness.call(
+        "POST", f"/approvals/{pending_request_id}/override",
+        headers=fco_headers, json_body={},
+    )
+    assert after_approval.status == 409
+
+    task_id, request_id = _pending_request(harness)
+    denied = harness.call(
+        "POST", f"/approvals/{request_id}/decision",
+        headers=target_ah_headers,
+        json_body={"decision": "DENIED", "message": "No"},
+    )
+    assert denied.status == 200, denied.body
+    for body in (
+        {"decision": "DENIED"},
+        {"message": "   "},
+        {"role": "Admin"},
+    ):
+        response = harness.call(
+            "POST", f"/approvals/{request_id}/override",
+            headers=fco_headers, json_body=body,
+        )
+        assert response.status == 422, body
+        assert response.json()["error"]["code"] == "INVALID_REQUEST"
+    stored = query(
+        harness.database,
+        "SELECT decided_by, decision FROM approval_decision WHERE request_id = ?",
+        (request_id,),
+    )
+    assert (stored[0]["decided_by"], stored[0]["decision"]) == (
+        TARGET_AH_ID, "DENIED",
+    )
+
+    accepted = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=fco_headers,
+        json_body={},
+    )
+    assert accepted.status == 200, accepted.body
+    payload = accepted.json()
+    assert payload["decision"] == "APPROVED"
+    assert payload["message"] is None
+    assert payload["changed"] is True
+    assert payload["decided_by"] == FCO_ID
+    assert payload["notified"] == 3
+    history = query(
+        harness.database,
+        "SELECT old_value, new_value, actor_role, reason FROM task_history"
+        " WHERE task_id = ? ORDER BY id",
+        (task_id,),
+    )
+    assert len(history) == 2
+    assert (
+        history[1]["old_value"],
+        history[1]["new_value"],
+        history[1]["actor_role"],
+        history[1]["reason"],
+    ) == ("DENIED", "APPROVED", "FCO", "FCO_OVERRIDE")
+    assert count(harness.database, "task_escalation_action") == 0
+
+    again = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=fco_headers,
+        json_body={},
+    )
+    assert again.status == 409
+
+
+def test_fco_override_is_idempotent_for_a_replayed_key(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    fco_headers = _headers(harness, FCO_ROLL)
+    ah_headers = _headers(harness, AH_ROLL)
+    target_ah_headers = _headers(harness, TARGET_AH_ROLL)
+    task_id, request_id = _denied_request(harness, headers=target_ah_headers)
+    raised = _raise(
+        harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id,
+        headers=ah_headers,
+    )
+    assert raised.status == 201, raised.body
+    key_headers = {**fco_headers, "idempotency-key": "override-key-0123456789"}
+
+    first = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=key_headers,
+        json_body={"message": "Reopened"},
+    )
+    second = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=key_headers,
+        json_body={"message": "Reopened"},
+    )
+    assert first.status == 200, first.body
+    assert second.status == 200, second.body
+    assert second.body == first.body
+    assert count(harness.database, "approval_decision") == 1
+    assert count(harness.database, "task_history") == 2
+    assert query(
+        harness.database,
+        "SELECT COUNT(*) AS n FROM task_escalation_action"
+        " WHERE action_type = 'APPROVAL_DECISION' AND escalation_id = ?",
+        (raised.json()["escalation"]["id"],),
+    )[0]["n"] == 1
+    assert count(harness.database, "idempotency_key") == 1
+    notices = query(
+        harness.database,
+        "SELECT dedupe_key FROM notification"
+        " WHERE event_type = 'CROSS_VERTICAL_DECISION'"
+        " AND approval_request_id = ?",
+        (request_id,),
+    )
+    assert len(notices) == 4
     assert query(
         harness.database, "SELECT approval_state FROM task WHERE id = ?", (task_id,),
     )[0]["approval_state"] == "APPROVED"

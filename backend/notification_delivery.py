@@ -49,6 +49,7 @@ from backend.notification_events import (
     EVENT_PROPOSAL_READY,
     EVENT_TASK_ASSIGNED,
     EVENT_TASK_CANCELLED,
+    EVENT_TASK_DECLINED,
     EVENT_TASK_EDITED,
     EVENT_TASK_REASSIGNED,
     EVENT_WORK_COMPLETED,
@@ -680,6 +681,14 @@ def _render_event(
             "Task cancelled",
             f"Task cancelled: {_task_description(task)}",
             f"/tasks/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_TASK_DECLINED:
+        task = _task_row(connection, int(row["task_id"]))
+        return (
+            "Task declined",
+            f"Task declined: {_task_description(task)}",
+            None,
         )
 
     if event_type == EVENT_OPEN_TASK_AVAILABLE:

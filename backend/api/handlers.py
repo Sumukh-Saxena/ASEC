@@ -237,6 +237,14 @@ class CancelBody(BaseModel):
     reason: str = Field(min_length=1, max_length=200)
 
 
+class DeclineBody(BaseModel):
+    """``POST /tasks/{id}/decline``: receiving Head declines a Head task."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=1000)
+
+
 class AssigneeBody(BaseModel):
     """One reviewer-supplied assignee in ``POST /proposals/{id}/edits``."""
 
@@ -287,6 +295,15 @@ class DecisionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: str = Field(min_length=1, max_length=16)
+    message: str | None = Field(default=None, max_length=1000)
+
+
+class ApprovalOverrideBody(BaseModel):
+    """``POST /approvals/{id}/override``: FCO reopens a DENIED request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: str = Field(default="APPROVED", min_length=1, max_length=16)
     message: str | None = Field(default=None, max_length=1000)
 
 
@@ -563,6 +580,7 @@ def _api_error(error: Exception) -> ApiError:
             review.TerminalStateError,
             review.NoChangesError,
             review.AcceptanceBlockedError,
+            approvals.ApprovalConflictError,
             coordination.CoordinationIneligibleError,
             coordination.CoordinationCooldownError,
             festival_tasks.FestivalTaskStateError,
@@ -1037,6 +1055,9 @@ def coordination_tracking(
             state.connection,
             actor_person_id=person.person_id,
             now=state.now,
+            stale_after_seconds=(
+                request.app.state.fco_settings.pending_stale_seconds
+            ),
         )
     return coordination_tracking_payload(view)
 
@@ -1626,6 +1647,30 @@ def cancel_task(
         return _run_mutation(request, state, person, "TASK_CANCEL", work)
 
 
+@router.post("/tasks/{task_id}/decline")
+def decline_task(
+    task_id: int,
+    body: DeclineBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Receiving Head declines a Head-created cross-vertical task."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TASK_DECLINE", task_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            escalation_id = task_service.decline_head_task(
+                state.connection, task_id, person.person_id, body.reason
+            )
+            return 200, {
+                "task_id": task_id,
+                "declined": True,
+                "escalation_id": escalation_id,
+            }
+
+        return _run_mutation(request, state, person, "TASK_DECLINE", work)
+
+
 # ---------------------------------------------------------------------------
 # Proposal review (FR-REV-*)
 # ---------------------------------------------------------------------------
@@ -1828,6 +1873,30 @@ def decide_approval(
             return 200, decision_payload(result)
 
         return _run_mutation(request, state, person, "APPROVAL_DECIDE", work)
+
+
+@router.post("/approvals/{request_id}/override")
+def override_approval(
+    request_id: int,
+    body: ApprovalOverrideBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FCO-only audited reopen-and-override of a denied request."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "APPROVAL_OVERRIDE", request_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = approvals.override_denied_request(
+                state.connection,
+                request_id,
+                actor_person_id=person.person_id,
+                decision=body.decision,
+                message=body.message,
+            )
+            return 200, decision_payload(result)
+
+        return _run_mutation(request, state, person, "APPROVAL_OVERRIDE", work)
 
 
 # ---------------------------------------------------------------------------

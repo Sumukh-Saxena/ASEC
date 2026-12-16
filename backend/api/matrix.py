@@ -215,7 +215,12 @@ FR_AUT_OPERATIONS: tuple[MatrixOperation, ...] = (
             Cell(CellKind.SCOPE, "Tasks they created"),
             Cell(CellKind.NO, "—"),
         ),
-        route_operations=("TASK_EDIT", "TASK_REASSIGN", "TASK_CANCEL"),
+        route_operations=(
+            "TASK_EDIT",
+            "TASK_REASSIGN",
+            "TASK_CANCEL",
+            "TASK_DECLINE",
+        ),
     ),
     MatrixOperation(
         name="CLAIM_TASK",
@@ -444,6 +449,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "COORDINATION_ESCALATION_READ",
         "COORDINATION_ESCALATION_STATUS",
         "COORDINATION_ESCALATION_ACTION",
+        "APPROVAL_OVERRIDE",
         "TEAM_READ",
         "TEAM_MEMBERS_READ",
         "TEAM_PERSON_TASKS_READ",
@@ -672,6 +678,14 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         SUBJECT_TASK, matrix_operations=("MANAGE_TASK",),
     ),
     _role_operation(
+        "TASK_DECLINE",
+        "the Head of the responsible vertical declines a Head-created"
+        " cross-vertical task before acceptance",
+        SUBJECT_TASK,
+        frozenset({"Head"}),
+        matrix_operations=("MANAGE_TASK",),
+    ),
+    _role_operation(
         "PROPOSAL_VIEW", "the reviewer or an Admin; the service re-checks",
         SUBJECT_PROPOSAL, matrix_operations=("REVIEW_OWN_PROPOSAL",),
     ),
@@ -711,6 +725,12 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         SUBJECT_APPROVAL_REQUEST,
         FCO_CROSS_VERTICAL_APPROVAL_ROLES,
         matrix_operations=("DECIDE_CROSS_VERTICAL",),
+    ),
+    _role_operation(
+        "APPROVAL_OVERRIDE",
+        "an FCO reopens and overrides one denied cross-vertical approval request",
+        SUBJECT_APPROVAL_REQUEST,
+        frozenset({"FCO"}),
     ),
     _role_operation(
         "DASHBOARD_VOLUNTEER",
@@ -849,6 +869,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("PATCH", "/tasks/{task_id}"): "TASK_EDIT",
     ("POST", "/tasks/{task_id}/reassign"): "TASK_REASSIGN",
     ("POST", "/tasks/{task_id}/cancel"): "TASK_CANCEL",
+    ("POST", "/tasks/{task_id}/decline"): "TASK_DECLINE",
     ("GET", "/proposals/{proposal_id}"): "PROPOSAL_VIEW",
     ("POST", "/proposals/{proposal_id}/edits"): "PROPOSAL_EDIT",
     ("POST", "/proposals/{proposal_id}/accept"): "PROPOSAL_ACCEPT",
@@ -856,6 +877,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/approvals"): "APPROVAL_LIST",
     ("GET", "/approvals/{request_id}"): "APPROVAL_READ",
     ("POST", "/approvals/{request_id}/decision"): "APPROVAL_DECIDE",
+    ("POST", "/approvals/{request_id}/override"): "APPROVAL_OVERRIDE",
     ("GET", "/dashboard/volunteer"): "DASHBOARD_VOLUNTEER",
     ("GET", "/dashboard/ah"): "DASHBOARD_AH",
     ("GET", "/dashboard/head"): "DASHBOARD_HEAD",

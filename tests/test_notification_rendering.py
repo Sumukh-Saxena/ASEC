@@ -225,6 +225,21 @@ def test_cancelled_task_says_cancelled(conn: sqlite3.Connection) -> None:
     assert "cancelled" in body.lower()
 
 
+def test_declined_task_says_declined_without_a_deep_link(
+    conn: sqlite3.Connection,
+) -> None:
+    _seed_task_one(conn)
+    conn.execute("UPDATE task SET cancellation = 'CANCELLED' WHERE id = 1")
+    notification_id = _task_notification(conn, event_type="TASK_DECLINED")
+
+    view = render_notification(conn, notification_id)
+
+    assert view.title == "Task declined"
+    assert "declined" in view.body.lower()
+    assert "clip the wires" in view.body
+    assert view.deep_link is None
+
+
 def test_open_place_is_not_rendered_as_an_assignment(
     conn: sqlite3.Connection,
 ) -> None:

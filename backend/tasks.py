@@ -36,10 +36,15 @@ from backend.authorization import (
     require_active_actor,
 )
 from backend.db.connection import transaction
+from backend.festival_escalations import (
+    EscalationSummary,
+    raise_declined_task_escalation,
+)
 from backend.notification_events import (
     EVENT_ASSIGNEE_ACCEPTED,
     EVENT_ASSIGNEE_DENIED,
     EVENT_TASK_CANCELLED,
+    EVENT_TASK_DECLINED,
     EVENT_TASK_EDITED,
     EVENT_TASK_REASSIGNED,
     EVENT_WORK_COMPLETED,
@@ -53,6 +58,7 @@ REASON_NOT_TASK_OWNER = "NOT_TASK_OWNER"
 REASON_NOT_ASSIGNEE = "NOT_ASSIGNEE"
 REASON_NOT_VOLUNTEER = "NOT_VOLUNTEER"
 REASON_NOT_IN_VERTICAL = "NOT_IN_VERTICAL"
+REASON_NOT_RESPONSIBLE_HEAD = "NOT_RESPONSIBLE_HEAD"
 
 OPERATION_TASK_VIEW = "TASK_VIEW"
 OPERATION_TASK_PROGRESS = "TASK_PROGRESS"
@@ -62,6 +68,7 @@ OPERATION_TASK_STATUS = "TASK_STATUS"
 OPERATION_TASK_EDIT = "TASK_EDIT"
 OPERATION_TASK_REASSIGN = "TASK_REASSIGN"
 OPERATION_TASK_CANCEL = "TASK_CANCEL"
+OPERATION_TASK_DECLINE = "TASK_DECLINE"
 
 SUBJECT_TYPE_TASK = "TASK"
 
@@ -173,6 +180,7 @@ class TaskSummary:
     source_vertical_id: int
     responsible_vertical_id: int
     creator_id: int
+    creator_role: str
     description: str
     assignment_mode: str
     people_needed: int | None
@@ -184,6 +192,7 @@ class TaskSummary:
     proposal_id: int | None
     origin: str
     my_assignment: MyAssignment | None = None
+    escalation: EscalationSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -308,13 +317,24 @@ def _visibility_clauses(
 _SUMMARY_SELECT = (
     "SELECT t.id, t.proposal_id, t.origin, t.task_type, t.source_vertical_id,"
     " t.responsible_vertical_id,"
-    " t.creator_id, t.description, t.assignment_mode, t.people_needed,"
+    " t.creator_id,"
+    " COALESCE("
+    "  (SELECT trim(h.actor_role) FROM task_history AS h"
+    "   WHERE h.task_id = t.id AND h.field_name = 'TASK_CREATED'"
+    "   ORDER BY h.id LIMIT 1),"
+    "  creator.role"
+    " ) AS creator_role,"
+    " t.description, t.assignment_mode, t.people_needed,"
     " t.people_needed_unlimited, t.cancellation, t.version,"
     " (SELECT COUNT(*) FROM task_assignee AS a WHERE a.task_id = t.id"
     " AND a.agreement = 'ACCEPTED' AND a.cancelled = 0) AS accepted_count,"
     " (SELECT COUNT(*) FROM task_assignee AS a WHERE a.task_id = t.id"
-    " AND a.work_status = 'COMPLETED' AND a.cancelled = 0) AS completed_count"
+    " AND a.work_status = 'COMPLETED' AND a.cancelled = 0) AS completed_count,"
+    " e.id AS escalation_id, e.status AS escalation_status,"
+    " e.raised_at AS escalation_raised_at, e.updated_at AS escalation_updated_at"
     " FROM task AS t"
+    " LEFT JOIN person AS creator ON creator.id = t.creator_id"
+    " LEFT JOIN task_escalation AS e ON e.task_id = t.id"
 )
 
 
@@ -378,6 +398,7 @@ def _summary(
         source_vertical_id=int(row["source_vertical_id"]),
         responsible_vertical_id=int(row["responsible_vertical_id"]),
         creator_id=int(row["creator_id"]),
+        creator_role=str(row["creator_role"]),
         description=str(row["description"]),
         assignment_mode=str(row["assignment_mode"]),
         people_needed=(
@@ -393,6 +414,16 @@ def _summary(
         ),
         origin=str(row["origin"]),
         my_assignment=my_assignment,
+        escalation=(
+            None
+            if row["escalation_id"] is None
+            else EscalationSummary(
+                id=int(row["escalation_id"]),
+                status=str(row["escalation_status"]),
+                raised_at=str(row["escalation_raised_at"]),
+                updated_at=str(row["escalation_updated_at"]),
+            )
+        ),
     )
 
 
@@ -1357,6 +1388,57 @@ def reassign_task(
         raise
 
 
+def _cancel_live_task(
+    connection: sqlite3.Connection,
+    *,
+    task_id: int,
+    task: sqlite3.Row,
+    actor: sqlite3.Row,
+    reason: str,
+    now: str,
+) -> None:
+    """Cancel one live task and its unfinished assignments in-place.
+
+    Shared by ``cancel_task`` and ``decline_head_task``; the caller owns the
+    transaction and has already authorized the action.
+    """
+    rows = connection.execute(
+        "SELECT id, person_id FROM task_assignee WHERE task_id = ?"
+        " AND cancelled = 0 AND work_status IN ('NOT_STARTED',"
+        " 'IN_PROGRESS') ORDER BY id",
+        (task_id,),
+    ).fetchall()
+    connection.execute(
+        "UPDATE task SET cancellation = 'CANCELLED',"
+        " version = version + 1 WHERE id = ?",
+        (task_id,),
+    )
+    for row in rows:
+        connection.execute(
+            "UPDATE task_assignee SET cancelled = 1 WHERE id = ?",
+            (int(row["id"]),),
+        )
+    _record_history(
+        connection,
+        task_id=task_id,
+        field_name="cancellation",
+        old_value="ACTIVE",
+        new_value="CANCELLED",
+        actor=actor,
+        task=task,
+        reason=reason,
+        changed_at=now,
+    )
+    for row in rows:
+        _notify(
+            connection,
+            event_type=EVENT_TASK_CANCELLED,
+            task_id=task_id,
+            recipient_person_id=int(row["person_id"]),
+            created_at=now,
+        )
+
+
 def cancel_task(
     connection: sqlite3.Connection,
     task_id: int,
@@ -1379,48 +1461,117 @@ def cancel_task(
             if task is None:
                 raise TaskNotFoundError(f"task {task_id} not found")
             _require_task_owner(connection, task, actor, actor_person_id)
-
-            now = _now()
-            rows = connection.execute(
-                "SELECT id, person_id FROM task_assignee WHERE task_id = ?"
-                " AND cancelled = 0 AND work_status IN ('NOT_STARTED',"
-                " 'IN_PROGRESS') ORDER BY id",
-                (task_id,),
-            ).fetchall()
-            connection.execute(
-                "UPDATE task SET cancellation = 'CANCELLED',"
-                " version = version + 1 WHERE id = ?",
-                (task_id,),
-            )
-            for row in rows:
-                connection.execute(
-                    "UPDATE task_assignee SET cancelled = 1 WHERE id = ?",
-                    (int(row["id"]),),
-                )
-            _record_history(
+            _cancel_live_task(
                 connection,
                 task_id=task_id,
-                field_name="cancellation",
-                old_value="ACTIVE",
-                new_value="CANCELLED",
-                actor=actor,
                 task=task,
+                actor=actor,
                 reason=cleaned_reason,
-                changed_at=now,
+                now=_now(),
             )
-            for row in rows:
-                _notify(
-                    connection,
-                    event_type=EVENT_TASK_CANCELLED,
-                    task_id=task_id,
-                    recipient_person_id=int(row["person_id"]),
-                    created_at=now,
-                )
     except TaskAuthorizationError as error:
         _deny_and_raise(
             connection,
             actor_person_id,
             operation=OPERATION_TASK_CANCEL,
+            subject_id=task_id,
+            reason=error.reason,
+        )
+
+
+def decline_head_task(
+    connection: sqlite3.Connection,
+    task_id: int,
+    actor_person_id: int,
+    reason: str,
+) -> int:
+    """Receiving Head declines a Head-created cross-vertical live task.
+
+    Cancels the task with the same semantics as ``cancel_task``, notifies the
+    creator, and auto-raises (or appends to) an FCO escalation atomically.
+    Returns the escalation id.
+    """
+    cleaned_reason = reason.strip()
+    if not cleaned_reason:
+        raise TaskStateError("REASON_REQUIRED")
+    if len(cleaned_reason) > 1000:
+        raise TaskStateError("REASON_TOO_LONG")
+    actor = _require_actor(
+        connection,
+        actor_person_id,
+        operation=OPERATION_TASK_DECLINE,
+        subject_id=task_id,
+    )
+    try:
+        with transaction(connection):
+            task = _live_task_row(connection, task_id)
+            if task is None:
+                raise TaskNotFoundError(f"task {task_id} not found")
+            if (
+                _role(actor) != "head"
+                or not _is_member(
+                    connection,
+                    actor_person_id,
+                    int(task["responsible_vertical_id"]),
+                )
+            ):
+                raise TaskAuthorizationError(REASON_NOT_RESPONSIBLE_HEAD)
+
+            creator_history = connection.execute(
+                "SELECT 1 FROM task_history WHERE task_id = ?"
+                " AND field_name = 'TASK_CREATED'"
+                " AND lower(trim(actor_role)) = 'head' LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            request_row = connection.execute(
+                "SELECT 1 FROM approval_request WHERE task_id = ? LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if (
+                str(task["task_type"]) != "CROSS_VERTICAL"
+                or int(task["source_vertical_id"])
+                == int(task["responsible_vertical_id"])
+                or str(task["approval_state"]) != "NOT_REQUIRED"
+                or request_row is not None
+                or creator_history is None
+            ):
+                raise TaskStateError("NOT_DECLINABLE")
+            accepted = connection.execute(
+                "SELECT 1 FROM task_assignee WHERE task_id = ?"
+                " AND agreement = 'ACCEPTED' AND cancelled = 0 LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if accepted is not None:
+                raise TaskStateError("ALREADY_ACCEPTED")
+
+            now = _now()
+            _cancel_live_task(
+                connection,
+                task_id=task_id,
+                task=task,
+                actor=actor,
+                reason=cleaned_reason,
+                now=now,
+            )
+            _notify(
+                connection,
+                event_type=EVENT_TASK_DECLINED,
+                task_id=task_id,
+                recipient_person_id=int(task["creator_id"]),
+                created_at=now,
+            )
+            return raise_declined_task_escalation(
+                connection,
+                task_id=task_id,
+                actor_person_id=actor_person_id,
+                reason=cleaned_reason,
+                now=now,
+            )
+    except TaskAuthorizationError as error:
+        _deny_and_raise(
+            connection,
+            actor_person_id,
+            operation=OPERATION_TASK_DECLINE,
             subject_id=task_id,
             reason=error.reason,
         )

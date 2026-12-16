@@ -893,22 +893,34 @@ def load_api_settings(config: Config) -> ApiSettings:
 DEFAULT_FCO_NUDGE_COOLDOWN_SECONDS = 4 * 60 * 60
 FCO_NUDGE_COOLDOWN_KEY = "FCO_NUDGE_COOLDOWN_SECONDS"
 
+#: FCO tracking stale marker: a pending cross-vertical approval request older
+#: than this is flagged ``stale`` in the read model. Default 12 hours. The
+#: value is policy, so it is configuration rather than a call-site constant.
+DEFAULT_FCO_PENDING_STALE_SECONDS = 12 * 60 * 60
+FCO_PENDING_STALE_KEY = "FCO_PENDING_STALE_SECONDS"
+
 
 @dataclass(frozen=True)
 class FcoSettings:
     """Validated FCO coordination policy (S2b)."""
 
     nudge_cooldown_seconds: int = DEFAULT_FCO_NUDGE_COOLDOWN_SECONDS
+    pending_stale_seconds: int = DEFAULT_FCO_PENDING_STALE_SECONDS
 
 
 def load_fco_settings(config: Config) -> FcoSettings:
-    """Build :class:`FcoSettings`; a non-positive cooldown is rejected."""
+    """Build :class:`FcoSettings`; non-positive windows are rejected."""
     return FcoSettings(
         nudge_cooldown_seconds=_positive_int(
             config,
             FCO_NUDGE_COOLDOWN_KEY,
             DEFAULT_FCO_NUDGE_COOLDOWN_SECONDS,
-        )
+        ),
+        pending_stale_seconds=_positive_int(
+            config,
+            FCO_PENDING_STALE_KEY,
+            DEFAULT_FCO_PENDING_STALE_SECONDS,
+        ),
     )
 
 

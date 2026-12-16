@@ -26,6 +26,7 @@ from backend.notification_events import (
     EVENT_ASSIGNEE_DENIED,
     EVENT_TASK_ASSIGNED,
     EVENT_TASK_CANCELLED,
+    EVENT_TASK_DECLINED,
     EVENT_TASK_EDITED,
     EVENT_TASK_REASSIGNED,
     EVENT_WORK_COMPLETED,
@@ -220,6 +221,12 @@ def test_task_lifecycle_event_labels_are_the_planned_six() -> None:
     assert EVENT_TASK_EDITED == "TASK_EDITED"
     assert EVENT_TASK_REASSIGNED == "TASK_REASSIGNED"
     assert EVENT_TASK_CANCELLED == "TASK_CANCELLED"
+
+
+def test_task_declined_event_label_is_outside_the_lifecycle_set() -> None:
+    """Head decline is a separate event, not a seventh lifecycle label."""
+    assert EVENT_TASK_DECLINED == "TASK_DECLINED"
+    assert EVENT_TASK_DECLINED not in TASK_LIFECYCLE_EVENTS
 
 
 def test_each_task_lifecycle_event_stages_against_a_task(

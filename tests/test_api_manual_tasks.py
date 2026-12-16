@@ -111,6 +111,7 @@ def test_an_ah_creates_an_internal_explicit_task(harness: ApiHarness) -> None:
     assert task["origin"] == "MANUAL"
     assert task["proposal_id"] is None
     assert task["creator_id"] == 3
+    assert task["creator_role"] == "AH"
     assert task["description"] == "Arrange the generator"
     assert task["source_vertical_id"] == 1
     assert task["responsible_vertical_id"] == 1

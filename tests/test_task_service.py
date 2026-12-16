@@ -18,11 +18,14 @@ from pathlib import Path
 
 import pytest
 
+from backend import festival_escalations
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
 from backend.tasks import (
+    OPERATION_TASK_DECLINE,
     REASON_NOT_ADMIN,
     REASON_NOT_ASSIGNEE,
+    REASON_NOT_RESPONSIBLE_HEAD,
     REASON_NOT_TASK_VIEWER,
     InvalidAgreementError,
     StaleTaskVersionError,
@@ -37,6 +40,7 @@ from backend.tasks import (
     _live_task_row,
     cancel_task,
     claim_open_task,
+    decline_head_task,
     edit_task,
     get_task_summary,
     reassign_task,
@@ -64,6 +68,7 @@ VOL_B = 13
 VOL_C = 14
 VOL_D = 15
 VOL_E = 16
+FCO = 21
 
 _GENERATED_AT = "2026-11-01T09:59:00+00:00"
 _TASK_AT = "2026-11-01T09:59:30+00:00"
@@ -99,6 +104,37 @@ def _person(
     connection.execute(
         "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, ?)",
         (person_id, vertical_id),
+    )
+
+
+def _global_person(
+    connection: sqlite3.Connection,
+    person_id: int,
+    name: str,
+    role: str,
+) -> None:
+    """Insert an org-wide FC/FCO person with no vertical membership."""
+    connection.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, name, f"+919833330{person_id:03d}", role, f"ROLL-3{person_id:02d}"),
+    )
+
+
+def _created_history(
+    connection: sqlite3.Connection,
+    task_id: int,
+    *,
+    actor_id: int = HEAD,
+    actor_role: str = "Head",
+    actor_vertical_id: int = 1,
+) -> None:
+    connection.execute(
+        "INSERT INTO task_history (task_id, field_name, old_value, new_value,"
+        " changed_at, actor_person_id, actor_role, actor_vertical_id, reason)"
+        " VALUES (?, 'TASK_CREATED', NULL, 'ACTIVE', ?, ?, ?, ?,"
+        " 'MANUAL_CREATED')",
+        (task_id, _TASK_AT, actor_id, actor_role, actor_vertical_id),
     )
 
 
@@ -542,6 +578,7 @@ def test_visible_tasks_summary_carries_the_read_fields(
     assert summary.source_vertical_id == 1
     assert summary.responsible_vertical_id == 1
     assert summary.creator_id == AH
+    assert summary.creator_role == "AH"
     assert summary.description == "Arrange the generator"
     assert summary.assignment_mode == "OPEN"
     assert summary.people_needed == 2
@@ -550,6 +587,22 @@ def test_visible_tasks_summary_carries_the_read_fields(
     assert summary.version == 1
     assert summary.accepted_count == 2
     assert summary.completed_count == 1
+
+
+def test_summary_creator_role_uses_the_creation_history_role(
+    conn: sqlite3.Connection,
+) -> None:
+    """The read model reports the role at creation, not the current roster role."""
+    task_id = _make_task(
+        conn, creator_id=AH, source_vertical_id=1, responsible_vertical_id=1
+    )
+    _created_history(
+        conn, task_id, actor_id=AH, actor_role="Head", actor_vertical_id=1
+    )
+
+    (summary,) = visible_tasks(conn, viewer_person_id=ADMIN)
+    assert summary.creator_id == AH
+    assert summary.creator_role == "Head"
 
 
 # =========================================================================
@@ -1422,6 +1475,400 @@ def test_admin_may_cancel_any_live_task(conn: sqlite3.Connection) -> None:
 
 
 # =========================================================================
+# Hybrid cross-vertical model — receiving Head declines a Head-created task
+# =========================================================================
+
+
+def _declinable_task(
+    conn: sqlite3.Connection,
+    *,
+    creator_id: int = HEAD,
+    actor_role: str = "Head",
+    actor_vertical_id: int = 1,
+) -> int:
+    task_id = _make_task(
+        conn,
+        creator_id=creator_id,
+        source_vertical_id=1,
+        responsible_vertical_id=2,
+    )
+    _created_history(
+        conn,
+        task_id,
+        actor_id=creator_id,
+        actor_role=actor_role,
+        actor_vertical_id=actor_vertical_id,
+    )
+    return task_id
+
+
+def test_decline_cancels_task_notifies_creator_and_auto_raises_escalation(
+    conn: sqlite3.Connection,
+) -> None:
+    """Receiving Head declines before acceptance; cancellation + escalation."""
+    _global_person(conn, FCO, "Farah", "FCO")
+    task_id = _declinable_task(conn)
+    _assign(conn, task_id, AH_V2, agreement="AWAITING")
+    _assign(conn, task_id, VOL_V2, agreement="ACCEPTED", cancelled=1)
+
+    escalation_id = decline_head_task(
+        conn, task_id, HEAD_V2, "  not our vertical  "
+    )
+
+    assert isinstance(escalation_id, int) and escalation_id > 0
+    task = conn.execute(
+        "SELECT cancellation, version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+    assert (str(task["cancellation"]), int(task["version"])) == ("CANCELLED", 2)
+    rows = _assignee_rows(conn, task_id)
+    assert [(int(r["person_id"]), int(r["cancelled"])) for r in rows] == [
+        (AH_V2, 1),
+        (VOL_V2, 1),
+    ]
+
+    history = _history(conn, task_id)
+    assert [str(row["field_name"]) for row in history] == [
+        "TASK_CREATED",
+        "cancellation",
+    ]
+    cancellation = history[-1]
+    assert (
+        str(cancellation["old_value"]),
+        str(cancellation["new_value"]),
+        int(cancellation["actor_person_id"]),
+        str(cancellation["actor_role"]),
+        int(cancellation["actor_vertical_id"]),
+        str(cancellation["reason"]),
+    ) == ("ACTIVE", "CANCELLED", HEAD_V2, "Head", 2, "not our vertical")
+
+    notices = {
+        (str(row["event_type"]), int(row["recipient_person_id"])): str(
+            row["dedupe_key"]
+        )
+        for row in _notifications(conn)
+    }
+    assert notices[("TASK_DECLINED", HEAD)] == f"TASK_DECLINED:{task_id}:{HEAD}"
+    assert notices[("TASK_CANCELLED", AH_V2)] == (
+        f"TASK_CANCELLED:{task_id}:{AH_V2}"
+    )
+    assert ("TASK_CANCELLED", VOL_V2) not in notices
+    assert notices[("FCO_ESCALATION_RECEIVED", FCO)] == (
+        f"FCO_ESCALATION_RECEIVED:{escalation_id}:{FCO}"
+    )
+
+    escalation = conn.execute(
+        "SELECT task_id, approval_request_id, reason, raised_by_person_id,"
+        " status FROM task_escalation WHERE id = ?",
+        (escalation_id,),
+    ).fetchone()
+    assert (
+        int(escalation["task_id"]),
+        escalation["approval_request_id"],
+        str(escalation["reason"]),
+        int(escalation["raised_by_person_id"]),
+        str(escalation["status"]),
+    ) == (task_id, None, "not our vertical", HEAD_V2, "ESCALATED_TO_FCO")
+    actions = conn.execute(
+        "SELECT action_type, old_status, new_status, details, actor_person_id,"
+        " actor_role, actor_vertical_id FROM task_escalation_action"
+        " WHERE escalation_id = ? ORDER BY id",
+        (escalation_id,),
+    ).fetchall()
+    assert len(actions) == 1
+    action = actions[0]
+    assert (
+        str(action["action_type"]),
+        action["old_status"],
+        str(action["new_status"]),
+        str(action["details"]),
+        int(action["actor_person_id"]),
+        str(action["actor_role"]),
+        int(action["actor_vertical_id"]),
+    ) == (
+        "RAISED",
+        None,
+        "ESCALATED_TO_FCO",
+        "not our vertical",
+        HEAD_V2,
+        "Head",
+        2,
+    )
+
+
+def test_decline_refuses_after_assignee_accepts_work(
+    conn: sqlite3.Connection,
+) -> None:
+    """Once an assignee accepted, the receiving Head can no longer decline."""
+    task_id = _declinable_task(conn)
+    _assign(conn, task_id, VOL_V2, agreement="ACCEPTED", work_status="IN_PROGRESS")
+
+    with pytest.raises(TaskStateError) as excinfo:
+        decline_head_task(conn, task_id, HEAD_V2, "too late")
+
+    assert excinfo.value.code == "ALREADY_ACCEPTED"
+    task = conn.execute(
+        "SELECT cancellation, version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+    assert (str(task["cancellation"]), int(task["version"])) == ("ACTIVE", 1)
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
+    assert [
+        str(row["field_name"]) for row in _history(conn, task_id)
+    ] == ["TASK_CREATED"]
+    assert all(
+        str(row["event_type"]) != "TASK_DECLINED" for row in _notifications(conn)
+    )
+
+    cancelled_task = _declinable_task(conn)
+    _assign(conn, cancelled_task, VOL_V2, agreement="ACCEPTED", cancelled=1)
+    assert isinstance(
+        decline_head_task(conn, cancelled_task, HEAD_V2, "allowed"), int
+    )
+
+
+@pytest.mark.parametrize("actor", [HEAD, AH_V2, ADMIN, VOL_V2])
+def test_decline_is_only_for_the_responsible_vertical_head(
+    conn: sqlite3.Connection, actor: int
+) -> None:
+    """A non-Head or a Head outside the responsible vertical is recorded 403."""
+    task_id = _declinable_task(conn)
+
+    with pytest.raises(TaskAuthorizationError) as excinfo:
+        decline_head_task(conn, task_id, actor, "not mine")
+
+    assert excinfo.value.reason == REASON_NOT_RESPONSIBLE_HEAD
+    (denial,) = _denials(conn)
+    assert (
+        int(denial["actor_person_id"]),
+        str(denial["operation"]),
+        str(denial["subject_type"]),
+        int(denial["subject_id"]),
+        str(denial["reason"]),
+    ) == (actor, OPERATION_TASK_DECLINE, "TASK", task_id, REASON_NOT_RESPONSIBLE_HEAD)
+    task = conn.execute(
+        "SELECT cancellation, version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+    assert (str(task["cancellation"]), int(task["version"])) == ("ACTIVE", 1)
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
+
+
+def test_decline_refuses_non_declinable_task_shapes(
+    conn: sqlite3.Connection,
+) -> None:
+    """Only Head-created, unapproved cross-vertical live tasks are declinable."""
+    internal = _make_task(conn, creator_id=HEAD_V2, source_vertical_id=2)
+    _created_history(
+        conn, internal, actor_id=HEAD_V2, actor_role="Head", actor_vertical_id=2
+    )
+
+    ah_created = _declinable_task(
+        conn, creator_id=AH, actor_role="AH", actor_vertical_id=1
+    )
+    no_history = _make_task(
+        conn, creator_id=HEAD, source_vertical_id=1, responsible_vertical_id=2
+    )
+    with_request = _declinable_task(conn)
+    conn.execute(
+        "INSERT INTO approval_request (task_id, requested_by, created_at)"
+        " VALUES (?, ?, ?)",
+        (with_request, HEAD, _TASK_AT),
+    )
+
+    for task_id in (internal, ah_created, no_history, with_request):
+        with pytest.raises(TaskStateError) as excinfo:
+            decline_head_task(conn, task_id, HEAD_V2, "decline")
+        assert excinfo.value.code == "NOT_DECLINABLE"
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
+
+
+def test_decline_hidden_or_cancelled_tasks_behave_as_not_found(
+    conn: sqlite3.Connection,
+) -> None:
+    """PENDING, DENIED and CANCELLED ids are 404 before any authority check."""
+    hidden_ids = [
+        _declinable_task(conn) for _ in range(3)
+    ]
+    conn.execute(
+        "UPDATE task SET approval_state = 'PENDING' WHERE id = ?", (hidden_ids[0],)
+    )
+    conn.execute(
+        "UPDATE task SET approval_state = 'DENIED' WHERE id = ?", (hidden_ids[1],)
+    )
+    conn.execute(
+        "UPDATE task SET cancellation = 'CANCELLED' WHERE id = ?", (hidden_ids[2],)
+    )
+
+    for task_id in hidden_ids:
+        with pytest.raises(TaskNotFoundError):
+            decline_head_task(conn, task_id, HEAD_V2, "hidden")
+    assert _denials(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
+
+
+def test_decline_reason_is_required_trimmed_and_bounded(
+    conn: sqlite3.Connection,
+) -> None:
+    task_id = _declinable_task(conn)
+
+    with pytest.raises(TaskStateError) as blank:
+        decline_head_task(conn, task_id, HEAD_V2, "   ")
+    assert blank.value.code == "REASON_REQUIRED"
+    with pytest.raises(TaskStateError) as too_long:
+        decline_head_task(conn, task_id, HEAD_V2, "a" * 1001)
+    assert too_long.value.code == "REASON_TOO_LONG"
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
+
+    assert isinstance(
+        decline_head_task(conn, task_id, HEAD_V2, " " + "a" * 1000 + " "), int
+    )
+    history = _history(conn, task_id)
+    assert str(history[-1]["reason"]) == "a" * 1000
+    assert str(
+        conn.execute("SELECT reason FROM task_escalation").fetchone()["reason"]
+    ) == "a" * 1000
+
+
+def test_decline_reuses_existing_escalation_with_a_coordination_note(
+    conn: sqlite3.Connection,
+) -> None:
+    """An existing escalation keeps its reason and status and records the decline."""
+    _global_person(conn, FCO, "Farah", "FCO")
+    task_id = _declinable_task(conn)
+    raised, notified = festival_escalations.raise_escalation(
+        conn,
+        actor_person_id=HEAD,
+        item_type="TASK",
+        item_id=task_id,
+        reason="Original escalation reason",
+        now="2026-11-02T09:00:00+00:00",
+    )
+    escalation_id = int(raised["id"])
+    assert notified == 1
+    festival_escalations.advance_escalation(
+        conn,
+        escalation_id,
+        actor_person_id=FCO,
+        new_status="RECEIVED",
+        now="2026-11-02T10:00:00+00:00",
+    )
+
+    returned_id = decline_head_task(conn, task_id, HEAD_V2, "Declined note")
+
+    assert returned_id == escalation_id
+    row = conn.execute(
+        "SELECT reason, status, raised_by_person_id, updated_at"
+        " FROM task_escalation WHERE id = ?",
+        (escalation_id,),
+    ).fetchone()
+    assert (
+        str(row["reason"]),
+        str(row["status"]),
+        int(row["raised_by_person_id"]),
+    ) == ("Original escalation reason", "RECEIVED", HEAD)
+    assert str(row["updated_at"]) != "2026-11-02T10:00:00+00:00"
+    actions = conn.execute(
+        "SELECT action_type, old_status, new_status, details, actor_person_id,"
+        " actor_role, actor_vertical_id FROM task_escalation_action"
+        " WHERE escalation_id = ? ORDER BY id",
+        (escalation_id,),
+    ).fetchall()
+    assert [str(action["action_type"]) for action in actions] == [
+        "RAISED",
+        "STATUS_CHANGED",
+        "COORDINATION_NOTE",
+    ]
+    note = actions[-1]
+    assert (
+        str(note["old_status"]),
+        str(note["new_status"]),
+        str(note["details"]),
+        int(note["actor_person_id"]),
+        str(note["actor_role"]),
+        int(note["actor_vertical_id"]),
+    ) == ("RECEIVED", "RECEIVED", "Declined note", HEAD_V2, "Head", 2)
+    receipts = conn.execute(
+        "SELECT COUNT(*) FROM notification WHERE event_type ="
+        " 'FCO_ESCALATION_RECEIVED' AND recipient_person_id = ?",
+        (FCO,),
+    ).fetchone()[0]
+    assert int(receipts) == 1
+
+
+def test_two_concurrent_declines_cancel_and_escalate_once(
+    file_db: tuple[sqlite3.Connection, Path],
+) -> None:
+    """NFR-CON-02: BEGIN IMMEDIATE lets one decline win; the other is 404."""
+    connection, path = file_db
+    task_id = _declinable_task(connection)
+    barrier = threading.Barrier(2)
+    outcomes: list[object] = []
+
+    def worker() -> None:
+        worker_connection = connect(path)
+        try:
+            barrier.wait(timeout=10)
+            try:
+                outcomes.append(
+                    decline_head_task(
+                        worker_connection, task_id, HEAD_V2, "concurrent decline"
+                    )
+                )
+            except TaskNotFoundError as error:
+                outcomes.append(error)
+        finally:
+            worker_connection.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert len(outcomes) == 2
+    assert len([item for item in outcomes if isinstance(item, int)]) == 1
+    assert len([item for item in outcomes if isinstance(item, TaskNotFoundError)]) == 1
+    assert connection.execute(
+        "SELECT COUNT(*) FROM task_escalation"
+    ).fetchone()[0] == 1
+    assert connection.execute(
+        "SELECT COUNT(*) FROM task_escalation_action"
+    ).fetchone()[0] == 1
+    cancellation_rows = [
+        row
+        for row in _history(connection, task_id)
+        if str(row["field_name"]) == "cancellation"
+    ]
+    assert len(cancellation_rows) == 1
+
+
+def test_decline_rolls_back_when_escalation_creation_fails(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One transaction: a failed escalation leaves cancellation and notices rolled back."""
+    task_id = _declinable_task(conn)
+    _assign(conn, task_id, AH_V2, agreement="AWAITING")
+
+    def boom(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("escalation write failed")
+
+    monkeypatch.setattr("backend.tasks.raise_declined_task_escalation", boom)
+
+    with pytest.raises(RuntimeError, match="escalation write failed"):
+        decline_head_task(conn, task_id, HEAD_V2, "roll this back")
+
+    task = conn.execute(
+        "SELECT cancellation, version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+    assert (str(task["cancellation"]), int(task["version"])) == ("ACTIVE", 1)
+    (assignee,) = _assignee_rows(conn, task_id)
+    assert int(assignee["cancelled"]) == 0
+    assert [str(row["field_name"]) for row in _history(conn, task_id)] == [
+        "TASK_CREATED"
+    ]
+    assert _notifications(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
+
+
+# =========================================================================
 # W6 — hidden ids and concurrency
 # =========================================================================
 
@@ -1440,6 +1887,7 @@ def test_hidden_task_ids_behave_as_not_found_for_every_mutator(
         lambda: edit_task(conn, pending, AH, 1, TaskEdit(description="x")),
         lambda: reassign_task(conn, pending, AH, 1, add=(VOLUNTEER2,), remove=()),
         lambda: cancel_task(conn, pending, AH, "hidden"),
+        lambda: decline_head_task(conn, pending, HEAD_V2, "hidden"),
     ]
     for call in calls:
         with pytest.raises(TaskNotFoundError):

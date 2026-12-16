@@ -816,6 +816,79 @@ def test_an_inactive_person_is_refused_everywhere_with_inactive(
     assert rows[0]["subject_id"] == 1
 
 
+def test_hybrid_cross_vertical_operations_are_role_scoped() -> None:
+    """Decline is Head-only; reopen-and-override is FCO-only."""
+    assert OPERATIONS["TASK_DECLINE"].allowed_roles == frozenset({"Head"})
+    assert OPERATIONS["APPROVAL_OVERRIDE"].allowed_roles == frozenset({"FCO"})
+    assert (
+        ROUTE_OPERATIONS[("POST", "/tasks/{task_id}/decline")] == "TASK_DECLINE"
+    )
+    assert (
+        ROUTE_OPERATIONS[("POST", "/approvals/{request_id}/override")]
+        == "APPROVAL_OVERRIDE"
+    )
+    assert "TASK_DECLINE" in MATRIX_OPERATIONS["MANAGE_TASK"].route_operations
+    assert "APPROVAL_OVERRIDE" in NON_MATRIX_ROUTE_OPERATIONS
+
+
+def test_fc_fco_cross_vertical_grants_are_denied_and_recorded(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "hybrid-matrix.db"
+    seed_database(database)
+    connection = connect(database)
+    try:
+        connection.execute(
+            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
+            " VALUES (60, 'Festival Chief', 'ph-60', 'FC', NULL, 1, 'R-FC-60')"
+        )
+        connection.execute(
+            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
+            " VALUES (61, 'Festival Coordinator', 'ph-61', 'FCO', NULL, 1, 'R-FCO-61')"
+        )
+        connection.commit()
+
+        for person_id, operation in (
+            (60, "TASK_DECLINE"),
+            (60, "APPROVAL_OVERRIDE"),
+            (61, "TASK_DECLINE"),
+        ):
+            with pytest.raises(RouteAuthorizationError) as caught:
+                authorize_route(
+                    connection,
+                    person_id=person_id,
+                    operation=operation,
+                    subject_id=None,
+                )
+            assert caught.value.reason == "NOT_ROLE"
+            denial = query(
+                database,
+                "SELECT actor_person_id, operation, reason"
+                " FROM authorization_denial ORDER BY id DESC LIMIT 1",
+            )[0]
+            assert (
+                denial["actor_person_id"],
+                denial["operation"],
+                denial["reason"],
+            ) == (person_id, operation, "NOT_ROLE")
+
+        # The FCO keeps its override grant, and a Head keeps decline.
+        authorize_route(
+            connection,
+            person_id=61,
+            operation="APPROVAL_OVERRIDE",
+            subject_id=None,
+        )
+        authorize_route(
+            connection,
+            person_id=2,
+            operation="TASK_DECLINE",
+            subject_id=None,
+        )
+    finally:
+        connection.close()
+
+
 @pytest.mark.parametrize("role", ["FC", "FCO"])
 def test_fc_fco_are_limited_to_common_routes_registered_today(
     tmp_path: Path, role: str
@@ -855,6 +928,7 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "APPROVAL_LIST",
             "APPROVAL_READ",
             "APPROVAL_DECIDE",
+            "APPROVAL_OVERRIDE",
             "COORDINATION_TRACKING",
             "COORDINATION_NUDGE",
             "FESTIVAL_OVERVIEW",

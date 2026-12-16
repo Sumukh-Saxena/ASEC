@@ -51,6 +51,10 @@ EVENT_TASK_EDITED = "TASK_EDITED"
 EVENT_TASK_REASSIGNED = "TASK_REASSIGNED"
 EVENT_TASK_CANCELLED = "TASK_CANCELLED"
 
+# Hybrid cross-vertical model: the receiving Head declines a Head-created task.
+# This is a separate event, not a seventh task-lifecycle label.
+EVENT_TASK_DECLINED = "TASK_DECLINED"
+
 TASK_LIFECYCLE_EVENTS = frozenset(
     {
         EVENT_ASSIGNEE_ACCEPTED,
@@ -118,6 +122,15 @@ def approval_request_key(request_id: int, person_id: int) -> str:
 def cross_vertical_decision_key(request_id: int, person_id: int) -> str:
     """Dedupe key for one approval decision delivered to one person."""
     return f"{EVENT_CROSS_VERTICAL_DECISION}:{request_id}:{person_id}"
+
+
+def cross_vertical_override_decision_key(request_id: int, person_id: int) -> str:
+    """Dedupe key for an FCO override decision delivered to one person.
+
+    Distinct from the original decision key so an override after an earlier
+    denial stages a fresh notice while retries remain deduplicated.
+    """
+    return f"{EVENT_CROSS_VERTICAL_DECISION}:override:{request_id}:{person_id}"
 
 
 def announcement_key(announcement_id: int, person_id: int) -> str:

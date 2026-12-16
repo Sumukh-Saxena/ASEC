@@ -26,10 +26,13 @@ from pathlib import Path
 
 import pytest
 
-from backend import approvals
+from backend import approvals, festival_escalations
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
-from backend.notification_events import EVENT_CROSS_VERTICAL_DECISION
+from backend.notification_events import (
+    EVENT_CROSS_VERTICAL_DECISION,
+    EVENT_TASK_ASSIGNED,
+)
 from backend.review import AcceptanceBlockedError, accept_proposal
 from backend.tasks import visible_tasks
 
@@ -1132,3 +1135,270 @@ def test_fco_cannot_read_or_decide_an_ordinary_same_vertical_task(
     assert conn.execute(
         "SELECT COUNT(*) FROM approval_decision WHERE request_id = ?", (request_id,)
     ).fetchone()[0] == 0
+
+
+# =========================================================================
+# W2b — FCO reopen-and-override of a DENIED cross-vertical request
+# =========================================================================
+
+
+def test_fco_override_reopens_denied_request_with_audit_and_notifications(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    request_id, task_id = _accept_request(conn)
+    denial = approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="DENIED", message="No van"
+    )
+    assert denial.changed is True
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.decide_request(
+            conn, request_id, actor_person_id=FCO, decision="APPROVED"
+        )
+    raised, _ = festival_escalations.raise_escalation(
+        conn,
+        actor_person_id=AH,
+        item_type="APPROVAL_REQUEST",
+        item_id=request_id,
+        reason="Please reconsider",
+        now="2026-01-01T10:05:00+00:00",
+    )
+    before_decision = _decision_rows(conn)[0]
+    history_before = _history(conn, task_id)
+    notifications_before = len(_notifications(conn))
+    task_before = conn.execute(
+        "SELECT version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+
+    result = approvals.override_denied_request(
+        conn,
+        request_id,
+        actor_person_id=FCO,
+        decision="APPROVED",
+        message="Reopened by FCO",
+    )
+
+    assert result.changed is True
+    assert result.decision == "APPROVED"
+    assert result.message == "Reopened by FCO"
+    assert result.decided_by == FCO
+    assert result.notified > 0
+    rows = _decision_rows(conn)
+    assert len(rows) == 1
+    assert int(rows[0]["id"]) == int(before_decision["id"])
+    assert int(rows[0]["decided_by"]) == FCO
+    assert str(rows[0]["decision"]) == "APPROVED"
+    assert str(rows[0]["decision_message"]) == "Reopened by FCO"
+    task = conn.execute(
+        "SELECT approval_state, version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+    assert str(task["approval_state"]) == "APPROVED"
+    assert int(task["version"]) == int(task_before["version"])
+
+    history = _history(conn, task_id)
+    assert len(history) == len(history_before) + 1
+    override_history = history[-1]
+    assert (
+        str(override_history["field_name"]),
+        str(override_history["old_value"]),
+        str(override_history["new_value"]),
+    ) == ("approval_state", "DENIED", "APPROVED")
+    assert int(override_history["actor_person_id"]) == FCO
+    assert str(override_history["actor_role"]) == "FCO"
+    assert override_history["actor_vertical_id"] is None
+    assert str(override_history["reason"]) == "Reopened by FCO"
+
+    new_notifications = _notifications(conn)[notifications_before:]
+    assert len(new_notifications) == result.notified
+    override_notices = [
+        row
+        for row in new_notifications
+        if str(row["event_type"]) == EVENT_CROSS_VERTICAL_DECISION
+    ]
+    recipients = {
+        int(row["person_id"])
+        for row in conn.execute(
+            "SELECT person_id FROM approval_recipient WHERE request_id = ?",
+            (request_id,),
+        ).fetchall()
+    }
+    assert {int(row["recipient_person_id"]) for row in override_notices} == {
+        AH,
+        *recipients,
+    }
+    assert all(
+        str(row["dedupe_key"]).startswith(
+            f"{EVENT_CROSS_VERTICAL_DECISION}:override:{request_id}:"
+        )
+        for row in override_notices
+    )
+    assert any(
+        str(row["event_type"]) == EVENT_TASK_ASSIGNED
+        for row in new_notifications
+    )
+
+    actions = conn.execute(
+        "SELECT action_type, old_status, new_status, details, actor_person_id,"
+        " actor_role, actor_vertical_id FROM task_escalation_action"
+        " WHERE escalation_id = ? ORDER BY id",
+        (raised["id"],),
+    ).fetchall()
+    assert len(actions) == 2
+    assert tuple(actions[1]) == (
+        "APPROVAL_DECISION",
+        "ESCALATED_TO_FCO",
+        "ESCALATED_TO_FCO",
+        "Reopened by FCO",
+        FCO,
+        "FCO",
+        None,
+    )
+    assert conn.execute(
+        "SELECT status FROM task_escalation WHERE id = ?", (raised["id"],)
+    ).fetchone()[0] == "ESCALATED_TO_FCO"
+
+    late = approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="DENIED"
+    )
+    assert late.changed is False
+    assert (late.decision, late.decided_by) == ("APPROVED", FCO)
+    with pytest.raises(approvals.ApprovalConflictError):
+        approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+
+
+@pytest.mark.parametrize(
+    ("label", "actor"),
+    [
+        ("admin", ADMIN),
+        ("head", HEAD_V2),
+        ("ah", AH_V2),
+        ("volunteer", VOLUNTEER),
+        ("fc", 18),
+    ],
+)
+def test_non_fco_override_is_denied_and_recorded(
+    conn: sqlite3.Connection, label: str, actor: int
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    if label == "fc":
+        _festival_role(conn, actor, "FC")
+    request_id, task_id = _accept_request(conn)
+    first = approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="DENIED"
+    )
+    assert first.changed is True
+    history_before = _history(conn, task_id)
+
+    with pytest.raises(approvals.ApprovalAuthorizationError):
+        approvals.override_denied_request(
+            conn, request_id, actor_person_id=actor, message="Let me in"
+        )
+
+    denial = _denials(conn)[-1]
+    assert str(denial["operation"]) == approvals.OPERATION_APPROVAL_OVERRIDE
+    assert str(denial["subject_type"]) == approvals.SUBJECT_TYPE_APPROVAL_REQUEST
+    assert int(denial["subject_id"]) == request_id
+    assert str(denial["reason"]) == approvals.REASON_NOT_FCO
+    assert int(denial["actor_person_id"]) == actor
+    assert str(_decision_rows(conn)[0]["decision"]) == "DENIED"
+    assert _history(conn, task_id) == history_before
+
+
+def test_override_requires_denied_state_valid_decision_and_message(
+    conn: sqlite3.Connection,
+) -> None:
+    _festival_role(conn, FCO, "FCO")
+    request_id, task_id = _accept_request(conn)
+
+    with pytest.raises(approvals.ApprovalConflictError):
+        approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+    assert _decision_rows(conn) == []
+    with pytest.raises(approvals.ApprovalNotFoundError):
+        approvals.override_denied_request(conn, 9999, actor_person_id=FCO)
+
+    approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="DENIED"
+    )
+    history_before = _history(conn, task_id)
+    with pytest.raises(approvals.InvalidDecisionError):
+        approvals.override_denied_request(
+            conn, request_id, actor_person_id=FCO, decision="DENIED"
+        )
+    with pytest.raises(approvals.InvalidDecisionError):
+        approvals.override_denied_request(
+            conn, request_id, actor_person_id=FCO, message="   "
+        )
+    assert str(_decision_rows(conn)[0]["decision"]) == "DENIED"
+    assert _history(conn, task_id) == history_before
+
+    approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+    with pytest.raises(approvals.ApprovalConflictError):
+        approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+
+
+def test_override_of_already_approved_request_cannot_write_a_second_decision(
+    conn: sqlite3.Connection,
+) -> None:
+    """A live APPROVED request is not overridable; the single decision row stays."""
+    _festival_role(conn, FCO, "FCO")
+    request_id, task_id = _accept_request(conn)
+    approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="APPROVED"
+    )
+    (before,) = _decision_rows(conn)
+    history_before = _history(conn, task_id)
+    notifications_before = len(_notifications(conn))
+    task_before = conn.execute(
+        "SELECT version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+
+    with pytest.raises(approvals.ApprovalConflictError):
+        approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+
+    (after,) = _decision_rows(conn)
+    assert int(after["id"]) == int(before["id"])
+    assert str(after["decision"]) == "APPROVED"
+    task = conn.execute(
+        "SELECT approval_state, version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+    assert str(task["approval_state"]) == "APPROVED"
+    assert int(task["version"]) == int(task_before["version"])
+    assert _history(conn, task_id) == history_before
+    assert len(_notifications(conn)) == notifications_before
+
+
+def test_override_of_already_overridden_request_cannot_write_a_second_decision(
+    conn: sqlite3.Connection,
+) -> None:
+    """A second override is a clear conflict and never replaces the decision row."""
+    _festival_role(conn, FCO, "FCO")
+    request_id, task_id = _accept_request(conn)
+    approvals.decide_request(
+        conn, request_id, actor_person_id=AH_V2, decision="DENIED"
+    )
+    approvals.override_denied_request(
+        conn, request_id, actor_person_id=FCO, message="Reopened once"
+    )
+    (before,) = _decision_rows(conn)
+    history_before = _history(conn, task_id)
+    notifications_before = len(_notifications(conn))
+    task_before = conn.execute(
+        "SELECT version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+
+    with pytest.raises(approvals.ApprovalConflictError):
+        approvals.override_denied_request(
+            conn, request_id, actor_person_id=FCO, message="Reopened twice"
+        )
+
+    (after,) = _decision_rows(conn)
+    assert int(after["id"]) == int(before["id"])
+    assert str(after["decision"]) == "APPROVED"
+    assert str(after["decision_message"]) == "Reopened once"
+    task = conn.execute(
+        "SELECT approval_state, version FROM task WHERE id = ?", (task_id,)
+    ).fetchone()
+    assert str(task["approval_state"]) == "APPROVED"
+    assert int(task["version"]) == int(task_before["version"])
+    assert _history(conn, task_id) == history_before
+    assert len(_notifications(conn)) == notifications_before

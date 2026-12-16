@@ -240,6 +240,8 @@ def test_fco_tracking_reads_pending_decided_and_outstanding_work(
         ).total_seconds()
     )
     assert tracking["pending_requests"][0]["elapsed_seconds"] == expected_elapsed
+    # Older than the 12-hour default threshold, so the read model flags it.
+    assert tracking["pending_requests"][0]["stale"] is True
     assert outstanding["elapsed_seconds"] == expected_elapsed
 
     harness.clock.advance(60)
@@ -252,6 +254,45 @@ def test_fco_tracking_reads_pending_decided_and_outstanding_work(
         advanced["outstanding_tasks"][0]["elapsed_seconds"]
         == expected_elapsed + 60
     )
+
+
+def test_pending_stale_flag_uses_strict_threshold_boundary(
+    tmp_path: Path,
+) -> None:
+    expected_elapsed = int(
+        (
+            datetime.fromisoformat(NOW) - datetime.fromisoformat(WORLD_AT)
+        ).total_seconds()
+    )
+
+    # A larger threshold keeps the same request fresh.
+    (tmp_path / "fresh").mkdir()
+    fresh = _harness(
+        tmp_path / "fresh",
+        {"FCO_PENDING_STALE_SECONDS": str(expected_elapsed + 1)},
+    )
+    _pending_request(fresh)
+    assert _tracking(fresh)["pending_requests"][0]["stale"] is False
+
+    # Exactly at the threshold is not stale; one second older is.
+    (tmp_path / "boundary").mkdir()
+    boundary = _harness(
+        tmp_path / "boundary",
+        {"FCO_PENDING_STALE_SECONDS": str(expected_elapsed)},
+    )
+    _pending_request(boundary)
+    assert _tracking(boundary)["pending_requests"][0]["stale"] is False
+    boundary.clock.advance(1)
+    assert _tracking(boundary)["pending_requests"][0]["stale"] is True
+
+    # A smaller threshold flags the request immediately.
+    (tmp_path / "stale").mkdir()
+    stale = _harness(
+        tmp_path / "stale",
+        {"FCO_PENDING_STALE_SECONDS": str(expected_elapsed - 1)},
+    )
+    _pending_request(stale)
+    assert _tracking(stale)["pending_requests"][0]["stale"] is True
 
 
 def test_tracking_never_exposes_volunteer_names_or_contact_data(
@@ -557,6 +598,14 @@ def test_nudge_cooldown_configuration_is_validated(tmp_path: Path) -> None:
         build_harness(
             tmp_path,
             config=api_config({"FCO_NUDGE_COOLDOWN_SECONDS": "0"}),
+        )
+
+
+def test_pending_stale_configuration_is_validated(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError):
+        build_harness(
+            tmp_path,
+            config=api_config({"FCO_PENDING_STALE_SECONDS": "0"}),
         )
 
 

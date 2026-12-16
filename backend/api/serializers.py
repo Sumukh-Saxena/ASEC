@@ -38,6 +38,7 @@ from backend.dashboards import (
     VolunteerDashboard,
 )
 from backend.festival_announcements import FestivalAnnouncementView
+from backend.festival_escalations import EscalationSummary
 from backend.festival_tasks import FestivalTaskView
 from backend.notification_delivery import NotificationView
 from backend.review import (
@@ -92,6 +93,19 @@ def _my_assignment_payload(assignment: MyAssignment) -> dict[str, object]:
     return payload
 
 
+def _escalation_summary_payload(
+    escalation: EscalationSummary | None,
+) -> dict[str, object] | None:
+    if escalation is None:
+        return None
+    return {
+        "id": escalation.id,
+        "status": escalation.status,
+        "raised_at": escalation.raised_at,
+        "updated_at": escalation.updated_at,
+    }
+
+
 def task_payload(task: TaskSummary) -> dict[str, object]:
     """One read-model row (plan §4.5). No content, no roster personal data."""
     return {
@@ -102,6 +116,7 @@ def task_payload(task: TaskSummary) -> dict[str, object]:
         "source_vertical_id": task.source_vertical_id,
         "responsible_vertical_id": task.responsible_vertical_id,
         "creator_id": task.creator_id,
+        "creator_role": task.creator_role,
         "description": task.description,
         "assignment_mode": task.assignment_mode,
         "people_needed": task.people_needed,
@@ -115,6 +130,7 @@ def task_payload(task: TaskSummary) -> dict[str, object]:
             if task.my_assignment is None
             else _my_assignment_payload(task.my_assignment)
         ),
+        "escalation": _escalation_summary_payload(task.escalation),
     }
 
 
@@ -264,6 +280,7 @@ def approval_payload(view: ApprovalView) -> dict[str, object]:
         "created_at": view.created_at,
         "decision": view.decision,
         "decision_message": view.decision_message,
+        "escalation": _escalation_summary_payload(view.escalation),
     }
 
 
@@ -519,6 +536,7 @@ def _pending_request_payload(item: PendingRequestView) -> dict[str, object]:
         "task_description": item.task_description,
         "created_at": item.created_at,
         "elapsed_seconds": item.elapsed_seconds,
+        "stale": item.stale,
     }
 
 

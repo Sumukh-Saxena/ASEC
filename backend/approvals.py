@@ -31,17 +31,23 @@ from backend.authorization import (
     require_active_actor,
 )
 from backend.db.connection import transaction
+from backend.festival_escalations import (
+    EscalationSummary,
+    record_approval_decision_action,
+)
 from backend.notification_events import (
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_OPEN_TASK_AVAILABLE,
     EVENT_TASK_ASSIGNED,
     cross_vertical_decision_key,
+    cross_vertical_override_decision_key,
     stage_notification,
     task_assignee_key,
 )
 
 OPERATION_APPROVAL_READ = "approval.read"
 OPERATION_APPROVAL_DECIDE = "approval.decide"
+OPERATION_APPROVAL_OVERRIDE = "approval.override"
 SUBJECT_TYPE_APPROVAL_REQUEST = "approval_request"
 
 REASON_NOT_APPROVAL_RECIPIENT = "NOT_APPROVAL_RECIPIENT"
@@ -50,6 +56,7 @@ REASON_HEAD_NOT_IN_RESPONSIBLE_VERTICAL = "HEAD_NOT_IN_RESPONSIBLE_VERTICAL"
 REASON_STATE_CONTRADICTION = "STATE_CONTRADICTION"
 REASON_INVALID_DECISION = "INVALID_DECISION"
 REASON_BLANK_DECISION_MESSAGE = "BLANK_DECISION_MESSAGE"
+REASON_NOT_FCO = "NOT_FCO"
 
 DECISION_APPROVED = "APPROVED"
 DECISION_DENIED = "DENIED"
@@ -70,6 +77,10 @@ class ApprovalAuthorizationError(AuthorizationError, ApprovalError):
 
 class InvalidDecisionError(ApprovalError):
     """The decision token or the optional message is invalid."""
+
+
+class ApprovalConflictError(ApprovalError):
+    """The request state does not permit the attempted override."""
 
 
 @dataclass(frozen=True)
@@ -97,6 +108,7 @@ class ApprovalView:
     created_at: str
     decision: str | None
     decision_message: str | None
+    escalation: EscalationSummary | None = None
 
 
 @dataclass(frozen=True)
@@ -125,16 +137,20 @@ _REQUEST_SELECT = (
     "SELECT r.id AS request_id, r.task_id, r.requested_by, r.request_message,"
     " r.created_at, t.description, t.task_type, t.assignment_mode,"
     " t.people_needed, t.people_needed_unlimited, t.source_vertical_id,"
-    " t.responsible_vertical_id, t.approval_state, requester.name AS requester_name,"
+    " t.responsible_vertical_id, t.approval_state, t.cancellation,"
+    " requester.name AS requester_name,"
     " responsible.name AS responsible_vertical_name,"
     " source.name AS source_vertical_name,"
-    " d.decision, d.decision_message"
+    " d.decision, d.decision_message,"
+    " e.id AS escalation_id, e.status AS escalation_status,"
+    " e.raised_at AS escalation_raised_at, e.updated_at AS escalation_updated_at"
     " FROM approval_request AS r"
     " JOIN task AS t ON t.id = r.task_id"
     " JOIN person AS requester ON requester.id = r.requested_by"
     " JOIN vertical AS responsible ON responsible.id = t.responsible_vertical_id"
     " JOIN vertical AS source ON source.id = t.source_vertical_id"
     " LEFT JOIN approval_decision AS d ON d.request_id = r.id"
+    " LEFT JOIN task_escalation AS e ON e.task_id = t.id"
 )
 
 
@@ -246,6 +262,16 @@ def _view(row: sqlite3.Row) -> ApprovalView:
         created_at=str(row["created_at"]),
         decision=None if row["decision"] is None else str(row["decision"]),
         decision_message=row["decision_message"],
+        escalation=(
+            None
+            if row["escalation_id"] is None
+            else EscalationSummary(
+                id=int(row["escalation_id"]),
+                status=str(row["escalation_status"]),
+                raised_at=str(row["escalation_raised_at"]),
+                updated_at=str(row["escalation_updated_at"]),
+            )
+        ),
     )
 
 
@@ -373,15 +399,22 @@ def _stage_decision_notifications(
     decision: str,
     now: str,
     actor_role: str,
+    override: bool = False,
 ) -> int:
     """Stage the decision row and, on approval, the live-task rows (plan §4.4)."""
+
+    def decision_key(person_id: int) -> str:
+        if override:
+            return cross_vertical_override_decision_key(request_id, person_id)
+        return cross_vertical_decision_key(request_id, person_id)
+
     requester_id = int(row["requested_by"])
     staged = int(
         stage_notification(
             connection,
             event_type=EVENT_CROSS_VERTICAL_DECISION,
             recipient_person_id=requester_id,
-            dedupe_key=cross_vertical_decision_key(request_id, requester_id),
+            dedupe_key=decision_key(requester_id),
             approval_request_id=request_id,
             created_at=now,
         )
@@ -399,7 +432,7 @@ def _stage_decision_notifications(
                     connection,
                     event_type=EVENT_CROSS_VERTICAL_DECISION,
                     recipient_person_id=person_id,
-                    dedupe_key=cross_vertical_decision_key(request_id, person_id),
+                    dedupe_key=decision_key(person_id),
                     approval_request_id=request_id,
                     created_at=now,
                 )
@@ -547,6 +580,130 @@ def decide_request(
             connection,
             actor_person_id=actor_person_id,
             operation=OPERATION_APPROVAL_DECIDE,
+            subject_type=SUBJECT_TYPE_APPROVAL_REQUEST,
+            subject_id=request_id,
+            reason=exc.reason,
+        )
+        raise ApprovalAuthorizationError(exc.reason) from None
+
+
+def override_denied_request(
+    connection: sqlite3.Connection,
+    request_id: int,
+    *,
+    actor_person_id: int,
+    message: str | None = None,
+    decision: str = DECISION_APPROVED,
+) -> DecisionResult:
+    """FCO-only reopened override of one ``DENIED`` cross-vertical request.
+
+    This is the explicit, audited exception to first-decision-wins: only an
+    active FCO may call it, and only while the request/task both still carry
+    the original ``DENIED`` decision. The existing single ``approval_decision``
+    row is updated in place to the overriding FCO decision, the task's
+    ``approval_state`` is flipped without touching ``task.version``, history
+    and approval notifications are appended, and an ``APPROVAL_DECISION``
+    action is recorded on the task's escalation when one exists. Every
+    non-FCO refusal is recorded in ``authorization_denial`` before raising.
+    """
+    actor = _require_actor(
+        connection,
+        actor_person_id,
+        operation=OPERATION_APPROVAL_OVERRIDE,
+        subject_id=request_id,
+    )
+    try:
+        with transaction(connection):
+            row = _request_row(connection, request_id)
+            if row is None:
+                raise ApprovalNotFoundError(
+                    f"approval request {request_id} not found"
+                )
+            if _role(actor) != "fco":
+                raise _DecisionDenied(REASON_NOT_FCO)
+            if decision != DECISION_APPROVED:
+                raise InvalidDecisionError(REASON_INVALID_DECISION)
+            override_message = _normalized_message(message)
+            if (
+                str(row["task_type"]) != "CROSS_VERTICAL"
+                or str(row["cancellation"]) != "ACTIVE"
+                or str(row["approval_state"]) != DECISION_DENIED
+            ):
+                raise ApprovalConflictError(REASON_STATE_CONTRADICTION)
+            existing = _decision_row(connection, request_id)
+            if existing is None or str(existing["decision"]) != DECISION_DENIED:
+                raise ApprovalConflictError(REASON_STATE_CONTRADICTION)
+            task_id = int(row["task_id"])
+            now = _utc_now()
+            updated = connection.execute(
+                "UPDATE approval_decision SET decided_by = ?, decision = 'APPROVED',"
+                " decision_message = ?, decided_at = ?"
+                " WHERE request_id = ? AND decision = 'DENIED'",
+                (actor_person_id, override_message, now, request_id),
+            )
+            if updated.rowcount != 1:
+                raise ApprovalConflictError(REASON_STATE_CONTRADICTION)
+            connection.execute(
+                "UPDATE task SET approval_state = 'APPROVED'"
+                " WHERE id = ? AND approval_state = 'DENIED'",
+                (task_id,),
+            )
+            actor_role = str(actor["role"])
+            actor_vertical_id = _actor_vertical_id(
+                connection,
+                actor_person_id,
+                int(row["responsible_vertical_id"]),
+            )
+            connection.execute(
+                "INSERT INTO task_history (task_id, field_name, old_value,"
+                " new_value, changed_at, actor_person_id, actor_role,"
+                " actor_vertical_id, reason)"
+                " VALUES (?, 'approval_state', 'DENIED', 'APPROVED', ?, ?, ?, ?, ?)",
+                (
+                    task_id,
+                    now,
+                    actor_person_id,
+                    actor_role,
+                    actor_vertical_id,
+                    override_message or "FCO_OVERRIDE",
+                ),
+            )
+            notified = _stage_decision_notifications(
+                connection,
+                row=row,
+                request_id=request_id,
+                task_id=task_id,
+                decision=DECISION_APPROVED,
+                now=now,
+                actor_role=actor_role,
+                override=True,
+            )
+            if row["escalation_id"] is not None:
+                record_approval_decision_action(
+                    connection,
+                    escalation_id=int(row["escalation_id"]),
+                    status=str(row["escalation_status"]),
+                    details=override_message or "FCO_OVERRIDE",
+                    actor_person_id=actor_person_id,
+                    actor_role=actor_role,
+                    actor_vertical_id=actor_vertical_id,
+                    acted_at=now,
+                )
+            return DecisionResult(
+                request_id=request_id,
+                task_id=task_id,
+                decision=DECISION_APPROVED,
+                message=override_message,
+                decided_by=actor_person_id,
+                decided_at=now,
+                changed=True,
+                notified=notified,
+            )
+    except _DecisionDenied as exc:
+        record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=OPERATION_APPROVAL_OVERRIDE,
             subject_type=SUBJECT_TYPE_APPROVAL_REQUEST,
             subject_id=request_id,
             reason=exc.reason,

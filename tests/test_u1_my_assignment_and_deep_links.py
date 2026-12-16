@@ -46,6 +46,7 @@ EXPECTED_TASK_KEYS = frozenset(
         "source_vertical_id",
         "responsible_vertical_id",
         "creator_id",
+        "creator_role",
         "description",
         "assignment_mode",
         "people_needed",
@@ -55,6 +56,8 @@ EXPECTED_TASK_KEYS = frozenset(
         "accepted_count",
         "completed_count",
         "my_assignment",
+        # Additive S2b/S4d read model: escalation status or null.
+        "escalation",
     }
 )
 
