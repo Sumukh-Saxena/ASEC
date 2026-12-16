@@ -37,6 +37,7 @@ function task(overrides: Partial<TaskItem> = {}): TaskItem {
     source_vertical_id: 1,
     responsible_vertical_id: 1,
     creator_id: 4,
+    creator_role: 'AH',
     description: 'Set up the stage',
     assignment_mode: 'EXPLICIT',
     people_needed: null,

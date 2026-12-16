@@ -48,6 +48,7 @@ function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
     source_vertical_id: 1,
     responsible_vertical_id: 1,
     creator_id: 4,
+    creator_role: 'AH',
     description: 'Set up sound',
     assignment_mode: 'EXPLICIT',
     people_needed: null,
@@ -108,6 +109,7 @@ function makeFakeTasksApi(overrides: Partial<TasksApi> = {}): TasksApi {
     updateStatus: jest.fn(),
     create: jest.fn(),
     cancel: jest.fn(async () => ({ task_id: 21, cancelled: true })),
+    decline: jest.fn(),
     edit: jest.fn(async (_token, _taskId, body) => ({
       task: makeTask({ version: body.expected_version + 1, description: body.description }),
     })),

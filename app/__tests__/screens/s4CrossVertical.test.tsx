@@ -37,6 +37,7 @@ function task(overrides: Partial<TaskItem> = {}): TaskItem {
     source_vertical_id: 1,
     responsible_vertical_id: 2,
     creator_id: 4,
+    creator_role: 'AH',
     description: 'Prepare the stage',
     assignment_mode: 'OPEN',
     people_needed: 2,
@@ -235,7 +236,7 @@ describe('S4 cross-vertical task creation', () => {
     const dashboardApi = makeDashboard({ head });
     const create = jest.fn(async () => ({
       approval_state: 'NOT_REQUIRED',
-      task: task({ id: 99, creator_id: 2 }),
+      task: task({ id: 99, creator_id: 2, creator_role: 'Head' }),
     }));
     const tasksApi = { create } as unknown as TasksApi;
     const onCreated = jest.fn();
@@ -286,7 +287,7 @@ describe('S4 cross-vertical task creation', () => {
     const dashboardApi = makeDashboard({ head });
     const create = jest.fn(async () => ({
       approval_state: 'NOT_REQUIRED',
-      task: task({ id: 98, creator_id: 2, task_type: 'INTERNAL' }),
+      task: task({ id: 98, creator_id: 2, creator_role: 'Head', task_type: 'INTERNAL' }),
     }));
     const tasksApi = { create } as unknown as TasksApi;
 

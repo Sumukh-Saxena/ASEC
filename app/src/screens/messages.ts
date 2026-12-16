@@ -81,6 +81,20 @@ export const CONFLICT_REFRESHED_MESSAGE =
 export const STALE_EDIT_MESSAGE =
   'This task changed. Your changes were not saved.';
 
+export const ESCALATION_CONFLICT_MESSAGE =
+  'This item changed on the server. Showing the latest state.';
+
+export const ESCALATION_REASON_TOO_LONG =
+  'Reason must be 1000 characters or fewer.';
+
+export const DECLINE_REASON_REQUIRED = 'Enter a decline reason.';
+
+export const DECLINE_CONFLICT_MESSAGE =
+  'This task changed on the server. Showing the latest state.';
+
+export const DECLINE_HELP_TEXT =
+  'Declining cancels this task and asks the FCO to review it.';
+
 export const DISCARD_EDIT_CONFIRM = 'Discard your changes?';
 
 export const REASSIGN_CHOOSE_REMOVE = 'Choose the person to replace.';

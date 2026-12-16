@@ -9,6 +9,7 @@ import {
   CoordinationScreen,
   EscalationDetailScreen,
   EscalationInboxScreen,
+  orderPendingRequests,
 } from '../../src/screens/CoordinationScreens';
 
 const pending: CoordinationPendingRequest = {
@@ -24,6 +25,7 @@ const pending: CoordinationPendingRequest = {
   task_description: 'Move chairs',
   created_at: '2026-12-14T10:00:00+00:00',
   elapsed_seconds: 5400,
+  stale: false,
 };
 
 const escalation: Escalation = {
@@ -111,6 +113,7 @@ function baseApi(overrides: Partial<CoordinationApi> = {}): CoordinationApi {
       skipped_person_ids: [],
       notified: 1,
     })),
+    raiseEscalation: jest.fn(async () => ({ escalation, notified: 1 })),
     escalations: jest.fn(async () => ({ escalations: [escalation] })),
     escalation: jest.fn(async () => ({ escalation })),
     updateEscalationStatus: jest.fn(async () => ({
@@ -138,6 +141,59 @@ describe('S5c coordination screens', () => {
     expect(screen.getByText('accepted 1 of 2, completed 0')).toBeTruthy();
     expect(screen.getByText('Open 1d 1h')).toBeTruthy();
     expect(screen.queryByText(/volunteer/i)).toBeNull();
+  });
+
+  it('marks only stale pending requests in the UI', async () => {
+    const fresh: CoordinationPendingRequest = {
+      ...pending,
+      request_id: 7,
+      task_description: 'Fresh request',
+      elapsed_seconds: 60,
+      stale: false,
+    };
+    const stale: CoordinationPendingRequest = {
+      ...pending,
+      elapsed_seconds: 12 * 60 * 60 + 1,
+      stale: true,
+    };
+    const api = baseApi({
+      tracking: jest.fn(async () => ({
+        ...tracking,
+        pending_requests: [fresh, stale],
+      })),
+    });
+    await render(<CoordinationScreen api={api} getToken={getToken} />);
+    await waitFor(() =>
+      expect(screen.getByTestId('coordination-stale-5')).toBeTruthy(),
+    );
+    expect(screen.getByText('Stale')).toBeTruthy();
+    expect(screen.queryByTestId('coordination-stale-7')).toBeNull();
+  });
+
+  it('orders stale pending requests first and then the longest waiting', () => {
+    const freshLong: CoordinationPendingRequest = {
+      ...pending,
+      request_id: 7,
+      elapsed_seconds: 600,
+      stale: false,
+    };
+    const staleNew: CoordinationPendingRequest = {
+      ...pending,
+      request_id: 8,
+      elapsed_seconds: 200,
+      stale: true,
+    };
+    const staleOld: CoordinationPendingRequest = {
+      ...pending,
+      request_id: 5,
+      elapsed_seconds: 900,
+      stale: true,
+    };
+    expect(
+      orderPendingRequests([freshLong, staleNew, staleOld]).map(
+        (item) => item.request_id,
+      ),
+    ).toEqual([5, 8, 7]);
   });
 
   it('nudges one pending approval or one outstanding task explicitly', async () => {

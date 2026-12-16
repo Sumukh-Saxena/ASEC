@@ -8,9 +8,12 @@ import {
   View,
 } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
-import { TaskItem } from '../api/contract';
+import { Person, TaskItem } from '../api/contract';
 import { ApiError, isApiError } from '../api/errors';
+import { CoordinationApi } from '../coordination/coordinationApi';
 import { allowedTaskActions, TasksApi } from '../tasks/tasksApi';
+import { DeclineTaskPanel } from './DeclineTaskPanel';
+import { EscalationPanel } from './EscalationPanel';
 import { CONFLICT_REFRESHED_MESSAGE, messageForApiError } from './messages';
 import { ScreenState } from './ScreenState';
 
@@ -18,6 +21,8 @@ export interface TaskDetailScreenProps {
   taskId: number;
   api: TasksApi;
   getToken: () => Promise<string | null>;
+  me?: Person | null;
+  coordinationApi?: CoordinationApi;
   onDone?: () => void;
 }
 
@@ -27,6 +32,8 @@ export function TaskDetailScreen({
   taskId,
   api,
   getToken,
+  me = null,
+  coordinationApi,
   onDone,
 }: TaskDetailScreenProps) {
   const [task, setTask] = useState<TaskItem | null>(null);
@@ -183,6 +190,33 @@ export function TaskDetailScreen({
       {actionMessage ? (
         <Text style={styles.banner}>{actionMessage}</Text>
       ) : null}
+
+      <EscalationPanel
+        me={me}
+        coordinationApi={coordinationApi}
+        itemType="TASK"
+        itemId={task.id}
+        crossVertical={
+          task.task_type === 'CROSS_VERTICAL' &&
+          task.source_vertical_id !== task.responsible_vertical_id
+        }
+        live={
+          task.cancellation === 'ACTIVE' &&
+          !(task.accepted_count > 0 && task.completed_count >= task.accepted_count)
+        }
+        escalation={task.escalation}
+        getToken={getToken}
+        onChanged={load}
+      />
+
+      <DeclineTaskPanel
+        me={me}
+        task={task}
+        api={api}
+        getToken={getToken}
+        onDeclined={onDone ?? (() => load())}
+        onReload={load}
+      />
 
       <View style={styles.buttons}>
         {actions.canAccept ? (

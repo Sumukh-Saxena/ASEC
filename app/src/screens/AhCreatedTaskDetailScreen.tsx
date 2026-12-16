@@ -10,8 +10,11 @@ import {
 import { newIdempotencyKey } from '../api/client';
 import { Person, TaskEditRequest, TaskProgress } from '../api/contract';
 import { ApiError, isApiError } from '../api/errors';
+import { CoordinationApi } from '../coordination/coordinationApi';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { canManageTask, TasksApi } from '../tasks/tasksApi';
+import { DeclineTaskPanel } from './DeclineTaskPanel';
+import { EscalationPanel } from './EscalationPanel';
 import {
   DISCARD_EDIT_CONFIRM,
   EMPTY_TASK_DESCRIPTION_MESSAGE,
@@ -30,6 +33,7 @@ export interface AhCreatedTaskDetailScreenProps {
   getToken: () => Promise<string | null>;
   /** The signed-in person; only used to decide which controls are offered. */
   me?: Person | null;
+  coordinationApi?: CoordinationApi;
   onCancelled?: () => void;
 }
 
@@ -39,6 +43,7 @@ export function AhCreatedTaskDetailScreen({
   tasksApi,
   getToken,
   me = null,
+  coordinationApi,
   onCancelled,
 }: AhCreatedTaskDetailScreenProps) {
   const [progress, setProgress] = useState<TaskProgress | null>(null);
@@ -431,6 +436,33 @@ export function AhCreatedTaskDetailScreen({
         Accepted {task.accepted_count} · Completed {task.completed_count} ·{' '}
         {task.cancellation}
       </Text>
+
+      <EscalationPanel
+        me={me}
+        coordinationApi={coordinationApi}
+        itemType="TASK"
+        itemId={task.id}
+        crossVertical={
+          task.task_type === 'CROSS_VERTICAL' &&
+          task.source_vertical_id !== task.responsible_vertical_id
+        }
+        live={
+          task.cancellation === 'ACTIVE' &&
+          !(task.accepted_count > 0 && task.completed_count >= task.accepted_count)
+        }
+        escalation={task.escalation}
+        getToken={getToken}
+        onChanged={load}
+      />
+
+      <DeclineTaskPanel
+        me={me}
+        task={task}
+        api={tasksApi}
+        getToken={getToken}
+        onDeclined={onCancelled ?? load}
+        onReload={load}
+      />
 
       <Text style={styles.sectionTitle}>Assignees</Text>
       {assignees.length === 0 ? (

@@ -56,6 +56,24 @@ export function formatElapsed(seconds: number): string {
   return rest === 0 ? `${days}d` : `${days}d ${rest}h`;
 }
 
+/**
+ * Present stale pending requests first, then the longest-waiting. Staleness is
+ * decided by the backend; this only chooses display order.
+ */
+export function orderPendingRequests(
+  items: readonly CoordinationPendingRequest[],
+): CoordinationPendingRequest[] {
+  return [...items].sort((left, right) => {
+    if (left.stale !== right.stale) {
+      return left.stale ? -1 : 1;
+    }
+    if (left.elapsed_seconds !== right.elapsed_seconds) {
+      return right.elapsed_seconds - left.elapsed_seconds;
+    }
+    return left.request_id - right.request_id;
+  });
+}
+
 const NEXT_STATUS: Record<
   EscalationStatus,
   { status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>; label: string } | null
@@ -170,7 +188,11 @@ export function CoordinationScreen({
   }
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>Coordination</Text>
       {message ? <Text style={styles.meta}>{message}</Text> : null}
 
@@ -178,30 +200,40 @@ export function CoordinationScreen({
       {tracking.pending_requests.length === 0 ? (
         <Text style={styles.meta}>No pending cross-vertical requests.</Text>
       ) : (
-        tracking.pending_requests.map((item: CoordinationPendingRequest) => (
-          <View key={item.request_id} style={styles.row}>
-            <Text style={styles.title}>{item.task_description}</Text>
-            <Text style={styles.meta}>
-              {item.requester_name} · {item.source_vertical_name} →{' '}
-              {item.responsible_vertical_name}
-            </Text>
-            {item.request_message ? (
-              <Text style={styles.meta}>{item.request_message}</Text>
-            ) : null}
-            <Text style={styles.meta}>
-              Waiting {formatElapsed(item.elapsed_seconds)}
-            </Text>
-            <ActionButton
-              label="Nudge"
-              testID={`coordination-nudge-APPROVAL_REQUEST-${item.request_id}`}
-              onPress={() => {
-                nudge('APPROVAL_REQUEST', item.request_id).catch(
-                  () => undefined,
-                );
-              }}
-            />
-          </View>
-        ))
+        orderPendingRequests(tracking.pending_requests).map(
+          (item: CoordinationPendingRequest) => (
+            <View key={item.request_id} style={styles.row}>
+              <Text style={styles.title}>{item.task_description}</Text>
+              {item.stale ? (
+                <Text
+                  testID={`coordination-stale-${item.request_id}`}
+                  style={styles.stale}
+                >
+                  Stale
+                </Text>
+              ) : null}
+              <Text style={styles.meta}>
+                {item.requester_name} · {item.source_vertical_name} →{' '}
+                {item.responsible_vertical_name}
+              </Text>
+              {item.request_message ? (
+                <Text style={styles.meta}>{item.request_message}</Text>
+              ) : null}
+              <Text style={styles.meta}>
+                Waiting {formatElapsed(item.elapsed_seconds)}
+              </Text>
+              <ActionButton
+                label="Nudge"
+                testID={`coordination-nudge-APPROVAL_REQUEST-${item.request_id}`}
+                onPress={() => {
+                  nudge('APPROVAL_REQUEST', item.request_id).catch(
+                    () => undefined,
+                  );
+                }}
+              />
+            </View>
+          ),
+        )
       )}
 
       <Text style={styles.section}>Decided requests</Text>
@@ -309,7 +341,11 @@ export function EscalationInboxScreen({
   }
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>Escalations</Text>
       {escalations.map((item) => (
         <Pressable
@@ -426,7 +462,11 @@ export function EscalationDetailScreen({
   const next = escalation ? NEXT_STATUS[escalation.status] : null;
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <ActionButton label="‹ Back" onPress={onBack} />
       {loading ? (
         <ScreenState status="loading" />
@@ -535,10 +575,14 @@ export function EscalationDetailScreen({
 }
 
 const styles = StyleSheet.create({
-  container: {
+  scroll: {
     flex: 1,
     backgroundColor: '#ffffff',
+  },
+  container: {
+    flexGrow: 1,
     padding: 16,
+    paddingBottom: 32,
   },
   heading: {
     fontSize: 20,
@@ -562,6 +606,12 @@ const styles = StyleSheet.create({
   meta: {
     fontSize: 13,
     color: '#4b5563',
+    marginTop: 2,
+  },
+  stale: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#b45309',
     marginTop: 2,
   },
   row: {

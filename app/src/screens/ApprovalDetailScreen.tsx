@@ -8,9 +8,11 @@ import {
   TextInput,
 } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
-import { ApprovalRequest } from '../api/contract';
+import { ApprovalRequest, Person } from '../api/contract';
 import { ApiError } from '../api/errors';
+import { CoordinationApi } from '../coordination/coordinationApi';
 import { DashboardApi } from '../dashboard/dashboardApi';
+import { EscalationPanel } from './EscalationPanel';
 import { messageForApiError } from './messages';
 import { ScreenState } from './ScreenState';
 
@@ -18,6 +20,8 @@ export interface ApprovalDetailScreenProps {
   requestId: number;
   api: DashboardApi;
   getToken: () => Promise<string | null>;
+  me?: Person | null;
+  coordinationApi?: CoordinationApi;
   onDecisionSaved?: (changed: boolean) => void;
 }
 
@@ -25,6 +29,8 @@ export function ApprovalDetailScreen({
   requestId,
   api,
   getToken,
+  me = null,
+  coordinationApi,
   onDecisionSaved,
 }: ApprovalDetailScreenProps) {
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
@@ -131,6 +137,21 @@ export function ApprovalDetailScreen({
       {decided && approval.decision_message ? (
         <Text style={styles.note}>{approval.decision_message}</Text>
       ) : null}
+
+      <EscalationPanel
+        me={me}
+        coordinationApi={coordinationApi}
+        itemType="APPROVAL_REQUEST"
+        itemId={approval.request_id}
+        crossVertical={
+          approval.task_type === 'CROSS_VERTICAL' &&
+          approval.source_vertical_id !== approval.responsible_vertical_id
+        }
+        live={!decided}
+        escalation={approval.escalation}
+        getToken={getToken}
+        onChanged={load}
+      />
 
       {!decided ? (
         <>
