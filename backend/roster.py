@@ -113,13 +113,12 @@ _DECIMAL_NUMBER = re.compile(r"^[+-]?\d+\.\d+$")
 
 #: The fake verticals ``seed-fake`` creates before loading its roster.
 FAKE_VERTICALS: tuple[tuple[int, str], ...] = (
-    (1, "Fake Logistics"),
-    (2, "Fake Decor"),
-    (3, "Fake Food"),
-    (4, "Fake Tech"),
+    (1, "PR"),
+    (2, "ATS"),
+    (3, "Security"),
 )
 
-DEFAULT_FAKE_PEOPLE = 12
+DEFAULT_FAKE_PEOPLE = 24
 MIN_FAKE_PEOPLE = 7
 
 
@@ -921,20 +920,9 @@ def _pending_challenge_count(
 
 
 def build_fake_roster_csv(people: int = DEFAULT_FAKE_PEOPLE) -> str:
-    """Build a deterministic, obviously fake roster as CSV text.
-
-    One Admin, one or two Heads, two AHs in different verticals, active
-    Volunteers reporting to an AH, and exactly one inactive person. Every roll
-    number, name, phone and Discord id is synthetic.
-    """
-    if people < MIN_FAKE_PEOPLE:
-        raise RosterError(
-            f"--people must be at least {MIN_FAKE_PEOPLE}"
-        )
-    heads = 2 if people >= 8 else 1
-    volunteers = people - 1 - heads - 2 - 1
-    if volunteers < 1:  # pragma: no cover - guarded by MIN_FAKE_PEOPLE
-        raise RosterError(f"--people must be at least {MIN_FAKE_PEOPLE}")
+    """Build the standard synthetic 24-person ASEC organisational roster."""
+    if people != 24:
+        raise RosterError("--people must be exactly 24 for the ASEC test roster")
 
     rows: list[list[str]] = []
     index = 0
@@ -945,68 +933,66 @@ def build_fake_roster_csv(people: int = DEFAULT_FAKE_PEOPLE) -> str:
         role: str,
         manager: str,
         verticals: str,
-        active: str,
     ) -> None:
         nonlocal index
         index += 1
-        rows.append(
-            [
-                roll_number,
-                name,
-                f"{FAKE_DISCORD_PREFIX}{index:04d}",
-                f"+1555010{index:04d}",
-                role,
-                manager,
-                verticals,
-                active,
-            ]
+        rows.append([
+            roll_number,
+            name,
+            f"{FAKE_DISCORD_PREFIX}{index:04d}",
+            f"+1555010{index:04d}",
+            role,
+            manager,
+            verticals,
+            "1",
+        ])
+
+    # Festival leadership: no manager and no vertical assignment.
+    add("fake-FC-01", "Fake Festival Chief", "FC", "", "")
+
+    add("fake-FCO-01", "Fake Festival Coordinator 01", "FCO", "", "")
+    add("fake-FCO-02", "Fake Festival Coordinator 02", "FCO", "", "")
+
+    # Three vertical heads.
+    verticals = (
+        ("PR", 1),
+        ("ATS", 2),
+        ("Security", 3),
+    )
+
+    for vertical_name, vertical_id in verticals:
+        add(
+            f"fake-HEAD-{vertical_name}",
+            f"Fake {vertical_name} Head",
+            "Head",
+            "",
+            str(vertical_id),
         )
 
-    add(
-        "FAKE-ADMIN-01",
-        "Fake Admin",
-        "Admin",
-        "",
-        ";".join(str(vertical_id) for vertical_id, _ in FAKE_VERTICALS),
-        "1",
-    )
-    for head in range(1, heads + 1):
-        add(
-            f"FAKE-HEAD-{head:02d}",
-            f"Fake Head {head:02d}",
-            "Head",
-            "FAKE-ADMIN-01",
-            str(head),
-            "1",
-        )
-    for ah in (1, 2):
-        manager = f"FAKE-HEAD-{min(ah, heads):02d}"
-        add(
-            f"FAKE-AH-{ah:02d}",
-            f"Fake AH {ah:02d}",
-            "AH",
-            manager,
-            str(ah),
-            "1",
-        )
-    add(
-        "FAKE-INACTIVE-01",
-        "Fake Inactive 01",
-        "Volunteer",
-        "FAKE-AH-01",
-        "1",
-        "0",
-    )
-    for number in range(1, volunteers + 1):
-        ah = 1 if number % 2 == 1 else 2
-        add(
-            f"FAKE-VOL-{number:02d}",
-            f"Fake Volunteer {number:02d}",
-            "Volunteer",
-            f"FAKE-AH-{ah:02d}",
-            str(ah),
-            "1",
-        )
+    # Two AHs per vertical, each reporting to its Head.
+    for vertical_name, vertical_id in verticals:
+        for number in (1, 2):
+            add(
+                f"fake-AH-{vertical_name}-{number:02d}",
+                f"Fake {vertical_name} AH {number:02d}",
+                "AH",
+                f"fake-HEAD-{vertical_name}",
+                str(vertical_id),
+            )
+
+    # Two Volunteers per AH.
+    for vertical_name, vertical_id in verticals:
+        for ah_number in (1, 2):
+            ah_roll = f"fake-AH-{vertical_name}-{ah_number:02d}"
+
+            for volunteer_number in (1, 2):
+                add(
+                    f"fake-VOL-{vertical_name}-{ah_number:02d}-{volunteer_number:02d}",
+                    f"Fake {vertical_name} Volunteer {ah_number:02d}-{volunteer_number:02d}",
+                    "Volunteer",
+                    ah_roll,
+                    str(vertical_id),
+                )
 
     lines = [",".join(ROSTER_COLUMNS)]
     lines.extend(",".join(row) for row in rows)

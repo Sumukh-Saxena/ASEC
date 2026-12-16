@@ -43,15 +43,15 @@ const FIXTURE_PATH = path.join(
   'real-api-shapes.json',
 );
 
-/** Roll numbers from `seed-fake`'s deterministic roster. Synthetic values. */
-const KNOWN_VOLUNTEER = 'FAKE-VOL-01';
-const OTHER_VOLUNTEER = 'FAKE-VOL-03';
-const OTHER_AH = 'FAKE-AH-01';
-const OTHER_HEAD = 'FAKE-HEAD-01';
-const RESPONSIBLE_HEAD = 'FAKE-HEAD-02';
-const ADMIN = 'FAKE-ADMIN-01';
-const RATE_LIMIT_ROLL = 'FAKE-VOL-05';
-const UNKNOWN_ROLL = 'FAKE-NOBODY-99';
+/** Roll numbers from `seed-fake`'s deterministic 24-person roster. Synthetic values. */
+const KNOWN_VOLUNTEER = 'fake-VOL-PR-01-01';
+const OTHER_VOLUNTEER = 'fake-VOL-PR-01-02';
+const OTHER_AH = 'fake-AH-PR-01';
+const OTHER_HEAD = 'fake-HEAD-PR';
+const RESPONSIBLE_HEAD = 'fake-HEAD-ATS';
+const SECOND_AH = 'fake-AH-PR-02';
+const RATE_LIMIT_ROLL = 'fake-VOL-PR-02-01';
+const UNKNOWN_ROLL = 'fake-NOBODY-99';
 
 const SERVER_START_TIMEOUT_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -703,26 +703,26 @@ async function main() {
           }
         }
 
-        const adminOtpFrom = consoleReader.countFor(ADMIN);
-        const adminOtp = await attempt(() => api.requestOtp(ADMIN));
-        if (!adminOtp.ok) {
-          fail(`POST /auth/otp (Admin) failed: ${JSON.stringify(describeError(adminOtp.error))}`);
+        const secondAhOtpFrom = consoleReader.countFor(SECOND_AH);
+        const secondAhOtp = await attempt(() => api.requestOtp(SECOND_AH));
+        if (!secondAhOtp.ok) {
+          fail(`POST /auth/otp (second AH) failed: ${JSON.stringify(describeError(secondAhOtp.error))}`);
         } else {
-          const adminCode = await consoleReader.waitFor(ADMIN, adminOtpFrom);
-          const adminSession = await attempt(() => sessionApi.verifyOtp(ADMIN, adminCode.code));
-          if (!adminSession.ok) {
-            fail(`POST /auth/verify (Admin) failed: ${JSON.stringify(describeError(adminSession.error))}`);
+          const secondAhCode = await consoleReader.waitFor(SECOND_AH, secondAhOtpFrom);
+          const secondAhSession = await attempt(() => sessionApi.verifyOtp(SECOND_AH, secondAhCode.code));
+          if (!secondAhSession.ok) {
+            fail(`POST /auth/verify (second AH) failed: ${JSON.stringify(describeError(secondAhSession.error))}`);
           } else {
-            const adminDash = await attempt(() => dashboardApi.ah(adminSession.value.token));
-            if (!adminDash.ok) {
-              fail(`compiled-client GET /dashboard/ah (Admin) failed: ${JSON.stringify(describeError(adminDash.error))}`);
+            const secondAhDash = await attempt(() => dashboardApi.ah(secondAhSession.value.token));
+            if (!secondAhDash.ok) {
+              fail(`compiled-client GET /dashboard/ah (second AH) failed: ${JSON.stringify(describeError(secondAhDash.error))}`);
             } else {
-              log(`compiled-client GET /dashboard/ah (Admin) -> accepted, direct-report volunteers=${adminDash.value.volunteers.length}`);
-              if (adminDash.value.volunteers.length !== 0) {
-                fail('Admin AH dashboard returned volunteers despite Admin having no direct-report volunteers in the fake roster');
+              log(`compiled-client GET /dashboard/ah (second AH) -> accepted, direct-report volunteers=${secondAhDash.value.volunteers.length}`);
+              if (secondAhDash.value.volunteers.length !== 2) {
+                fail('second AH dashboard did not return the two direct-report volunteers in the fake 24-person roster');
               }
             }
-            await attempt(() => sessionApi.logout(adminSession.value.token));
+            await attempt(() => sessionApi.logout(secondAhSession.value.token));
           }
         }
 

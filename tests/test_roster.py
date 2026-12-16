@@ -839,20 +839,20 @@ def test_seed_fake_refuses_to_overwrite_an_existing_database(
     assert target.read_text(encoding="utf-8") == "not a database"
 
 
-def test_seed_fake_prints_roll_numbers_by_role_and_has_the_expected_shape(
+
+def test_seed_fake_prints_the_24_person_asec_roster(
     tmp_path: Path,
 ) -> None:
-    code, out, err = _seed(tmp_path, "shape.db", "--people", "12")
+    code, out, err = _seed(tmp_path, "shape.db", "--people", "24")
 
     assert code == 0
     assert err == ""
-    assert "Admin: FAKE-" in out
-    assert "Head: FAKE-" in out
-    assert "AH: FAKE-" in out
-    assert "Volunteer: FAKE-" in out
-    assert "FC: none" in out
-    assert "FCO: none" in out
-    assert "Inactive: FAKE-" in out
+    assert "FC: fake-FC-01" in out
+    assert "FCO: fake-FCO-01, fake-FCO-02" in out
+    assert "Head:" in out
+    assert "AH:" in out
+    assert "Volunteer:" in out
+    assert "Admin:" not in out
 
     connection = connect(tmp_path / "shape.db")
     try:
@@ -862,25 +862,82 @@ def test_seed_fake_prints_roll_numbers_by_role_and_has_the_expected_shape(
                 "SELECT role, COUNT(*) AS n FROM person GROUP BY role"
             ).fetchall()
         }
+
+        verticals = {
+            str(row["name"])
+            for row in connection.execute(
+                "SELECT name FROM vertical"
+            ).fetchall()
+        }
+
+        total = connection.execute(
+            "SELECT COUNT(*) AS n FROM person"
+        ).fetchone()
+
         inactive = connection.execute(
             "SELECT COUNT(*) AS n FROM person WHERE active = 0"
         ).fetchone()
+
         fakes = connection.execute(
             "SELECT COUNT(*) AS n FROM person WHERE discord_user_id NOT LIKE ?",
             (f"{FAKE_DISCORD_PREFIX}%",),
         ).fetchone()
     finally:
         connection.close()
-    assert roles == {"Admin": 1, "Head": 2, "AH": 2, "Volunteer": 7}
-    assert int(inactive["n"]) == 1
+
+    assert roles == {
+        "FC": 1,
+        "FCO": 2,
+        "Head": 3,
+        "AH": 6,
+        "Volunteer": 12,
+    }
+    assert verticals == {"PR", "ATS", "Security"}
+    assert int(total["n"]) == 24
+    assert int(inactive["n"]) == 0
     assert int(fakes["n"]) == 0
 
+    expected: dict[str, tuple[str, str | None, list[int]]] = {
+        "fake-FC-01": ("FC", None, []),
+        "fake-FCO-01": ("FCO", None, []),
+        "fake-FCO-02": ("FCO", None, []),
+    }
+    for vertical_name, vertical_id in (
+        ("PR", 1),
+        ("ATS", 2),
+        ("Security", 3),
+    ):
+        expected[f"fake-HEAD-{vertical_name}"] = (
+            "Head",
+            None,
+            [vertical_id],
+        )
+        for ah_number in (1, 2):
+            ah_roll = f"fake-AH-{vertical_name}-{ah_number:02d}"
+            expected[ah_roll] = (
+                "AH",
+                f"fake-HEAD-{vertical_name}",
+                [vertical_id],
+            )
+            for volunteer_number in (1, 2):
+                expected[
+                    f"fake-VOL-{vertical_name}-{ah_number:02d}-{volunteer_number:02d}"
+                ] = ("Volunteer", ah_roll, [vertical_id])
+    people = _people(tmp_path / "shape.db")
+    assert set(people) == set(expected)
+    for roll, (role, manager, vertical_ids) in expected.items():
+        assert people[roll]["role"] == role
+        assert people[roll]["manager_roll"] == manager
+        assert people[roll]["vertical_ids"] == vertical_ids
+        assert people[roll]["active"] == 1
 
-def test_seed_fake_refuses_an_impossible_people_count(tmp_path: Path) -> None:
-    code, _out, err = _seed(tmp_path, "small.db", "--people", "2")
+
+
+def test_seed_fake_refuses_a_non_24_people_count(tmp_path: Path) -> None:
+    code, _out, err = _seed(tmp_path, "small.db", "--people", "12")
 
     assert code == 2
-    assert "people" in err.lower()
+    assert "24" in err
     assert not (tmp_path / "small.db").exists()
 
 
@@ -1451,8 +1508,8 @@ def test_reports_to_an_inactive_person_is_rejected() -> None:
 
 def test_fake_roster_builder_still_passes_option_c_validation() -> None:
     report = validate_roster_text(
-        build_fake_roster_csv(12),
-        known_vertical_ids=frozenset({1, 2, 3, 4}),
+        build_fake_roster_csv(24),
+        known_vertical_ids=frozenset({1, 2, 3}),
         allow_fake_ids=True,
     )
 

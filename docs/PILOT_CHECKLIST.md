@@ -52,8 +52,8 @@ Use these two accounts:
 
 | Account | Role | Vertical |
 |---|---|---|
-| `FAKE-AH-01` | AH | 1 |
-| `FAKE-VOL-01` | Volunteer | 1 |
+| `fake-AH-PR-01` | AH | PR |
+| `fake-VOL-PR-01-01` | Volunteer | PR |
 
 The fake OTP is printed by the development API process. No real Discord OTP delivery is involved.
 
@@ -221,7 +221,7 @@ Use the following arrangement:
 
 **Phone 1:**
 1. Open ASEC.
-2. Enter `FAKE-AH-01`.
+2. Enter `fake-AH-PR-01`.
 3. Request an OTP.
 4. Read the development OTP from the API terminal.
 5. Enter the OTP.
@@ -230,7 +230,7 @@ Use the following arrangement:
 
 **Phone 2:**
 1. Open ASEC.
-2. Enter `FAKE-VOL-01`.
+2. Enter `fake-VOL-PR-01-01`.
 3. Request an OTP.
 4. Read its OTP from the API terminal.
 5. Enter the OTP.

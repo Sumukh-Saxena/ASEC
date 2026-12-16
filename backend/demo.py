@@ -146,37 +146,37 @@ _GROUPS: tuple[_Group, ...] = (
         messages=(
             _Message(
                 "demo-g1-01",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 0,
                 "Logistics team, kal subah 8 baje gate 2 par water bottles"
-                " stack karne hain. Fake Volunteer 01 aur Fake Volunteer 03,"
-                " aap dono ye kaam lena.",
+                " stack karne hain. Fake PR Volunteer 01-01 aur"
+                " Fake PR Volunteer 01-02, aap dono ye kaam lena.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g1-02",
-                "FAKE-VOL-01",
+                "fake-VOL-PR-01-01",
                 1,
                 "Haan sir, main kar lunga.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g1-03",
-                "FAKE-VOL-02",
+                "fake-VOL-ATS-01-01",
                 2,
                 "Bhai kal canteen mein biryani thi ya paneer?",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g1-04",
-                "FAKE-VOL-01",
+                "fake-VOL-PR-01-01",
                 3,
                 "Rahul?",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g1-05",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 4,
                 "Open call: stage decoration ke liye 2 volunteers chahiye."
                 " Interested log niche naam likhe. Number chahiye toh"
@@ -185,38 +185,38 @@ _GROUPS: tuple[_Group, ...] = (
             ),
             _Message(
                 "demo-g1-06",
-                "FAKE-VOL-03",
+                "fake-VOL-PR-01-02",
                 5,
                 "Main interested hoon, mera naam add kar do.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g1-07",
-                "FAKE-VOL-02",
+                "fake-VOL-ATS-01-01",
                 6,
                 "Task ko task bol rahe ho, ye toh mazak hai.",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g1-08",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 7,
                 "Status report: 20 chairs mil gayi, 5 abhi baaki hain.",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g1-09",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 8,
-                "Fake Volunteer 01 aur Fake Volunteer 05, kal 10 baje tent"
-                " labels chipkane ka kaam sambhalo.",
+                "Fake PR Volunteer 01-01 aur Fake PR Volunteer 02-01, kal 10 baje"
+                " tent labels chipkane ka kaam sambhalo.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g1-10",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 9,
-                "Fake Volunteer 03, cable box ki counting kal shaam karna.",
+                "Fake PR Volunteer 01-02, cable box ki counting kal shaam karna.",
                 "RELEVANT",
             ),
         ),
@@ -228,15 +228,15 @@ _GROUPS: tuple[_Group, ...] = (
         messages=(
             _Message(
                 "demo-g2-01",
-                "FAKE-AH-02",
+                "fake-AH-ATS-01",
                 0,
-                "Decor team, Fake Volunteer 02 aur Fake Volunteer 04, kal"
-                " subah drapes lagane ka kaam tum dono karo.",
+                "Decor team, Fake ATS Volunteer 01-01 aur Fake ATS Volunteer 01-02,"
+                " kal subah drapes lagane ka kaam tum dono karo.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g2-02",
-                "FAKE-AH-02",
+                "fake-AH-ATS-01",
                 1,
                 "Announcement: kal 7 baje sab log main gate par milna, ID"
                 " card zaroor laana.",
@@ -244,7 +244,7 @@ _GROUPS: tuple[_Group, ...] = (
             ),
             _Message(
                 "demo-g2-03",
-                "FAKE-VOL-02",
+                "fake-VOL-ATS-01-01",
                 2,
                 "Aaj traffic bahut tha, main office pahunchte pahunchte thak"
                 " gaya, phir chai peene gaya, phir doston se mila, aur phir"
@@ -253,7 +253,7 @@ _GROUPS: tuple[_Group, ...] = (
             ),
             _Message(
                 "demo-g2-04",
-                "FAKE-AH-02",
+                "fake-AH-ATS-01",
                 3,
                 "Decoration material shift karne ke liye 2 log chahiye."
                 " Interested ho toh naam likho.",
@@ -261,44 +261,44 @@ _GROUPS: tuple[_Group, ...] = (
             ),
             _Message(
                 "demo-g2-05",
-                "FAKE-VOL-02",
+                "fake-VOL-ATS-01-01",
                 4,
                 "Main available hoon, mera naam likh lo.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g2-06",
-                "FAKE-AH-02",
+                "fake-AH-ATS-01",
                 5,
-                "Fake Logistics team se kal ke liye 3 extension boards chahiye."
-                " Fake AH 01 please confirm.",
+                "PR team se kal ke liye 3 extension boards chahiye."
+                " Fake PR AH 01 please confirm.",
                 "RELEVANT",
-                ("FAKE-AH-01",),
+                ("fake-AH-PR-01",),
             ),
             _Message(
                 "demo-g2-07",
-                "FAKE-VOL-04",
+                "fake-VOL-ATS-01-02",
                 6,
                 "Aaj lunch mein sabne milke biryani khayi, mast tha.",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g2-08",
-                "FAKE-VOL-04",
+                "fake-VOL-ATS-01-02",
                 7,
                 "Maine apne aap stage saaf kar diya, kisi ne bola nahi tha.",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g2-09",
-                "FAKE-AH-02",
+                "fake-AH-ATS-01",
                 8,
                 "Decoration material 50 percent load ho gaya hai.",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g2-10",
-                "FAKE-VOL-04",
+                "fake-VOL-ATS-01-02",
                 9,
                 "Main kal free hoon, kuch kaam ho toh bata dena.",
                 "RELEVANT",
@@ -312,30 +312,30 @@ _GROUPS: tuple[_Group, ...] = (
         messages=(
             _Message(
                 "demo-g3-01",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 0,
                 "Do kaam: (1) registration desk par 2 log chahiye 9 baje,"
-                " (2) parking sign boards lagane ke liye Fake Volunteer 05"
+                " (2) parking sign boards lagane ke liye Fake PR Volunteer 02-01"
                 " ko 11 baje bhej do.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g3-02",
-                "FAKE-VOL-05",
+                "fake-VOL-PR-02-01",
                 1,
                 "Main registration desk par aa jaunga.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g3-03",
-                "FAKE-VOL-01",
+                "fake-VOL-PR-01-01",
                 2,
                 "Kal ka weather kaisa rahega, barish hogi kya?",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g3-04",
-                "FAKE-VOL-03",
+                "fake-VOL-PR-01-02",
                 3,
                 "Maine kal ek bahut lambi list banayi thi, usmein sab kuch tha:"
                 " snacks, plates, glasses, tissues, naam, numbers, aur bahut"
@@ -344,44 +344,44 @@ _GROUPS: tuple[_Group, ...] = (
             ),
             _Message(
                 "demo-g3-05",
-                "FAKE-VOL-01",
+                "fake-VOL-PR-01-01",
                 4,
                 "Main sham ko free hoon, koi kaam ho toh bata dena.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g3-06",
-                "FAKE-VOL-05",
+                "fake-VOL-PR-02-01",
                 5,
                 "Task ka naam sunke hi hasi aa gayi, ye toh mazak hai.",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g3-07",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 6,
                 "Status report: 12 tables ready hain, 3 ka kaam chal raha hai.",
                 "IRRELEVANT",
             ),
             _Message(
                 "demo-g3-08",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 7,
-                "Fake Volunteer 03, kal subah trash bags check karna.",
+                "Fake PR Volunteer 01-02, kal subah trash bags check karna.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g3-09",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 8,
                 "Kal ka plan: subah setup, dopahar event, shaam cleanup.",
                 "RELEVANT",
             ),
             _Message(
                 "demo-g3-10",
-                "FAKE-AH-01",
+                "fake-AH-PR-01",
                 9,
-                "Fake Volunteer 05, signage table ki final checking karna.",
+                "Fake PR Volunteer 02-01, signage table ki final checking karna.",
                 "RELEVANT",
             ),
         ),
@@ -424,7 +424,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g1-01",
             "Kal subah gate 2 par water bottles stack karna",
-            assignees=("Fake Volunteer 01", "Fake Volunteer 03"),
+            assignees=("Fake PR Volunteer 01-01", "Fake PR Volunteer 01-02"),
         ),
     )
     add(
@@ -441,7 +441,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g1-09",
             "Tent labels chipkane ka kaam",
-            assignees=("Fake Volunteer 01", "Fake Volunteer 05"),
+            assignees=("Fake PR Volunteer 01-01", "Fake PR Volunteer 02-01"),
         ),
     )
     add(
@@ -449,7 +449,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g1-10",
             "Cable box counting",
-            assignees=("Fake Volunteer 03",),
+            assignees=("Fake PR Volunteer 01-02",),
         ),
     )
     add(
@@ -457,7 +457,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g2-01",
             "Kal subah drapes lagana",
-            assignees=("Fake Volunteer 02", "Fake Volunteer 04"),
+            assignees=("Fake ATS Volunteer 01-01", "Fake ATS Volunteer 01-02"),
         ),
     )
     add(
@@ -482,10 +482,10 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         "demo-g2-06",
         draft(
             "demo-g2-06",
-            "Fake Logistics se 3 extension boards",
+            "PR se 3 extension boards",
             assignees=("@m1",),
             task_type="CROSS_VERTICAL",
-            responsible="Fake Logistics",
+            responsible="PR",
         ),
     )
     add(
@@ -499,7 +499,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g3-01",
             "Parking sign boards lagana 11 baje",
-            assignees=("Fake Volunteer 05",),
+            assignees=("Fake PR Volunteer 02-01",),
         ),
     )
     add(
@@ -507,7 +507,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g3-08",
             "Trash bags check karna",
-            assignees=("Fake Volunteer 03",),
+            assignees=("Fake PR Volunteer 01-02",),
         ),
     )
     add(
@@ -515,7 +515,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g3-10",
             "Signage table ki final checking",
-            assignees=("Fake Volunteer 05",),
+            assignees=("Fake PR Volunteer 02-01",),
         ),
     )
     return drafts
@@ -853,8 +853,10 @@ def run_demo(
     location = _prepare_database(database)
     sqlite_settings = load_sqlite_settings(settings)
     report = seed_fake(location)
-    if len(report.rows) != 12:  # pragma: no cover - seed_fake pins this
-        raise DemoError("demo-pipeline expected the twelve-person fake roster")
+    if len(report.rows) != 24 or any(
+        row.role == "Admin" for row in report.rows
+    ):  # pragma: no cover - seed_fake pins this
+        raise DemoError("demo-pipeline expected the 24-person ASEC fake roster")
 
     lines: list[str] = [
         "ASEC demo pipeline: scripted fake models, real services.",
@@ -923,8 +925,7 @@ def run_demo(
         delivery_evidence = _run_delivery(connection, record)
         evidence.extend(delivery_evidence)
 
-        final = stages[-1]
-        lines.extend(_roll_lines(connection, final))
+        lines.extend(_roll_lines(connection))
         lines.append(_serve_command(location))
     finally:
         connection.close()
@@ -943,14 +944,14 @@ def run_demo(
 def _run_human_actions(
     connection: sqlite3.Connection, rolls: dict[str, int]
 ) -> tuple[tuple[str, int], ...]:
-    ah1 = rolls["FAKE-AH-01"]
-    ah2 = rolls["FAKE-AH-02"]
-    head1 = rolls["FAKE-HEAD-01"]
-    vol1 = rolls["FAKE-VOL-01"]
-    vol2 = rolls["FAKE-VOL-02"]
-    vol3 = rolls["FAKE-VOL-03"]
-    vol4 = rolls["FAKE-VOL-04"]
-    vol5 = rolls["FAKE-VOL-05"]
+    ah1 = rolls["fake-AH-PR-01"]
+    ah2 = rolls["fake-AH-ATS-01"]
+    head1 = rolls["fake-HEAD-PR"]
+    vol1 = rolls["fake-VOL-PR-01-01"]
+    vol2 = rolls["fake-VOL-ATS-01-01"]
+    vol3 = rolls["fake-VOL-PR-01-02"]
+    vol4 = rolls["fake-VOL-ATS-01-02"]
+    vol5 = rolls["fake-VOL-PR-02-01"]
 
     p1 = _proposal_for(connection, "demo-g1-01")
     p2 = _proposal_for(connection, "demo-g1-05")
@@ -1142,26 +1143,24 @@ def _run_delivery(
     )
 
 
-def _roll_lines(
-    connection: sqlite3.Connection, final: StageCounts
-) -> list[str]:
+def _roll_lines(connection: sqlite3.Connection) -> list[str]:
     ah1_queue = _scalar(
         connection,
         "SELECT COUNT(*) FROM proposal AS p"
         " JOIN source_message AS m ON m.id = p.primary_message_id"
         " WHERE p.review_state IN ('PENDING', 'EDITED')"
         " AND m.sender_person_id = ("
-        "   SELECT id FROM person WHERE roll_number = 'FAKE-AH-01')",
+        "   SELECT id FROM person WHERE roll_number = 'fake-AH-PR-01')",
     )
     ah1_created = _scalar(
         connection,
         "SELECT COUNT(*) FROM task WHERE creator_id = ("
-        "   SELECT id FROM person WHERE roll_number = 'FAKE-AH-01')",
+        "   SELECT id FROM person WHERE roll_number = 'fake-AH-PR-01')",
     )
     vol1_tasks = _scalar(
         connection,
         "SELECT COUNT(*) FROM task_assignee WHERE person_id = ("
-        "   SELECT id FROM person WHERE roll_number = 'FAKE-VOL-01')"
+        "   SELECT id FROM person WHERE roll_number = 'fake-VOL-PR-01-01')"
         " AND agreement != 'DENIED' AND cancelled = 0",
     )
     vol1_open = _scalar(
@@ -1175,7 +1174,7 @@ def _roll_lines(
         "SELECT COUNT(DISTINCT p.id) FROM person AS p"
         " JOIN person_vertical AS pv ON pv.person_id = p.id"
         " WHERE p.active = 1 AND p.id != ("
-        "   SELECT id FROM person WHERE roll_number = 'FAKE-HEAD-01')"
+        "   SELECT id FROM person WHERE roll_number = 'fake-HEAD-PR')"
         " AND pv.vertical_id = 1",
     )
     head1_tasks = _scalar(
@@ -1184,15 +1183,28 @@ def _roll_lines(
         " AND approval_state IN ('NOT_REQUIRED', 'APPROVED')"
         " AND (responsible_vertical_id = 1 OR source_vertical_id = 1)",
     )
+    festival_verticals = _scalar(connection, "SELECT COUNT(*) FROM vertical")
+    festival_heads = _scalar(
+        connection,
+        "SELECT COUNT(*) FROM person WHERE active = 1"
+        " AND lower(trim(role)) = 'head'",
+    )
+    festival_tasks = _scalar(
+        connection,
+        "SELECT COUNT(*) FROM task WHERE cancellation = 'ACTIVE'"
+        " AND approval_state IN ('NOT_REQUIRED', 'APPROVED')",
+    )
     return [
         "What to look at after `serve-api --dev-otp`:",
-        f"  FAKE-AH-01: review_queue={ah1_queue} created_tasks={ah1_created}",
-        f"  FAKE-VOL-01: own_tasks={vol1_tasks} open_tasks={vol1_open}",
-        f"  FAKE-HEAD-01: people={head1_people} tasks={head1_tasks}",
-        f"  FAKE-ADMIN-01: messages={final.messages} tasks={final.tasks}"
-        f" proposals_accepted={final.proposals_accepted}",
-        "  FAKE-AH-02: cross-vertical request was decided by FAKE-HEAD-01",
-        "  FAKE-VOL-02..05: agreed, claimed and moved work to completion",
+        f"  fake-AH-PR-01: review_queue={ah1_queue} created_tasks={ah1_created}",
+        f"  fake-VOL-PR-01-01: own_tasks={vol1_tasks} open_tasks={vol1_open}",
+        f"  fake-HEAD-PR: people={head1_people} tasks={head1_tasks}",
+        f"  fake-FC-01 / fake-FCO-01: festival overview"
+        f" verticals={festival_verticals} heads={festival_heads}"
+        f" tasks={festival_tasks}",
+        "  fake-AH-ATS-01: cross-vertical request was decided by fake-HEAD-PR",
+        "  fake-VOL-ATS-01-01 / fake-VOL-PR-01-02 / fake-VOL-ATS-01-02"
+        " / fake-VOL-PR-02-01: agreed, claimed and moved work to completion",
         "Models are scripted fakes (model_id=demo-scripted), not AI.",
     ]
 

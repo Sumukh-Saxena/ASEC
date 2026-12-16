@@ -295,11 +295,13 @@ def test_dev_otp_serves_a_fake_roster_and_prints_the_code(
     database = tmp_path / "dev.db"
     assert main(["seed-fake", "--db", str(database)], config=Config({})) == 0
     seeded = capsys.readouterr().out
-    admin_roll = next(
+    assert "Admin:" not in seeded
+    fc_roll = next(
         line.split(": ", 1)[1].split(",", 1)[0]
         for line in seeded.splitlines()
-        if line.startswith("Admin: ")
+        if line.startswith("FC: ")
     )
+    assert fc_roll == "fake-FC-01"
 
     recorder = _Recorder()
     code, out, _err = _run(
@@ -310,10 +312,10 @@ def test_dev_otp_serves_a_fake_roster_and_prints_the_code(
     assert "serving API on 127.0.0.1:8000" in out
     assert len(recorder.calls) == 1
     app = recorder.calls[0][0]
-    response = call(app, "POST", "/auth/otp", json_body={"roll_number": admin_roll})
+    response = call(app, "POST", "/auth/otp", json_body={"roll_number": fc_roll})
     assert response.status == 202
     assert response.json() == {"status": "accepted"}
-    assert f"{admin_roll} -> " in capsys.readouterr().out
+    assert f"{fc_roll} -> " in capsys.readouterr().out
 
 
 def test_version_still_prints_the_version(capsys: pytest.CaptureFixture[str]) -> None:

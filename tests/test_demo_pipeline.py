@@ -307,37 +307,64 @@ def test_role_dashboards_expose_the_demo_state(result) -> None:
             "GET", path, headers={"authorization": f"Bearer {token}"}
         )
 
-    ah = get("FAKE-AH-01", "/dashboard/ah")
+    ah = get("fake-AH-PR-01", "/dashboard/ah")
     assert ah.status == 200
     ah_body = ah.json()
     assert ah_body["counts"]["review_queue"] == 2
     assert ah_body["counts"]["created_tasks"] == 5
     assert ah_body["counts"]["volunteers"] > 0
 
-    volunteer = get("FAKE-VOL-01", "/dashboard/volunteer")
+    volunteer = get("fake-VOL-PR-01-01", "/dashboard/volunteer")
     assert volunteer.status == 200
     volunteer_body = volunteer.json()
     assert volunteer_body["counts"]["tasks"] == 2
     assert volunteer_body["counts"]["open_tasks"] == 2
     assert volunteer_body["counts"]["notifications"] > 0
 
-    head = get("FAKE-HEAD-01", "/dashboard/head")
+    head = get("fake-HEAD-PR", "/dashboard/head")
     assert head.status == 200
     head_body = head.json()
-    assert head_body["counts"]["people"] == 5
+    assert head_body["counts"]["people"] == 6
     assert head_body["counts"]["tasks"] == 6
     assert head_body["counts"]["cross_vertical_tasks"] >= 1
 
-    admin = get("FAKE-ADMIN-01", "/dashboard/admin")
-    assert admin.status == 200
-    admin_body = admin.json()
-    assert admin_body["messages"]["total"] == 30
-    assert admin_body["tasks"]["total"] == 8
-    assert admin_body["proposals"]["pending_review"] == 2
-    assert admin_body["proposals"]["accepted"] == 9
-    assert admin_body["proposals"]["rejected"] == 1
-    assert admin_body["notifications"]["delivered"] > 0
+    fc_overview = get("fake-FC-01", "/festival/overview")
+    assert fc_overview.status == 200
+    overview = fc_overview.json()
+    assert [vertical["name"] for vertical in overview["verticals"]] == [
+        "PR",
+        "ATS",
+        "Security",
+    ]
+    assert [head["name"] for head in overview["verticals"][0]["heads"]] == [
+        "Fake PR Head"
+    ]
+    assert overview["verticals"][0]["task_progress"]["total"] > 0
 
-    refused = get("FAKE-VOL-01", "/dashboard/admin")
-    assert refused.status == 403
-    assert refused.json()["error"]["code"] == "FORBIDDEN"
+    fco_heads = get("fake-FCO-01", "/festival/heads")
+    assert fco_heads.status == 200
+    heads = fco_heads.json()["heads"]
+    assert [head["name"] for head in heads] == [
+        "Fake PR Head",
+        "Fake ATS Head",
+        "Fake Security Head",
+    ]
+    assert [head["verticals"][0]["name"] for head in heads] == [
+        "PR",
+        "ATS",
+        "Security",
+    ]
+
+    assert get("fake-FCO-01", "/festival/overview").status == 200
+    assert get("fake-FC-01", "/festival/heads").status == 200
+
+    for roll in (
+        "fake-FC-01",
+        "fake-FCO-01",
+        "fake-AH-PR-01",
+        "fake-HEAD-PR",
+        "fake-VOL-PR-01-01",
+    ):
+        refused = get(roll, "/dashboard/admin")
+        assert refused.status == 403
+        assert refused.json()["error"]["code"] == "FORBIDDEN"

@@ -74,16 +74,18 @@ created by the existing `seed-fake` service with fake roll numbers and
 
 | roll number | role | what to look at |
 |---|---|---|
-| `FAKE-AH-01` | Assistant Head, vertical 1 | review queue (2 pending proposals) and 5 created tasks |
-| `FAKE-AH-02` | Assistant Head, vertical 2 | vertical 2 review/tasks and the cross-vertical request |
-| `FAKE-VOL-01` | Volunteer, vertical 1 | own tasks (3), claimable open tasks (2), notifications |
-| `FAKE-VOL-02..05` | Volunteers | claimed/completed work and notifications |
-| `FAKE-HEAD-01` | Head, vertical 1 | 5 people and 6 tasks, including cross-vertical work |
-| `FAKE-ADMIN-01` | Admin | totals: 30 messages, 8 tasks, 2 pending / 9 accepted / 1 rejected proposals |
-| `FAKE-INACTIVE-01` | Inactive person | cannot sign in |
+| `fake-FC-01`, `fake-FCO-01` | FC / FCO | `/festival/overview` and `/festival/heads`: 3 verticals (PR, ATS, Security), 3 Heads and 8 active tasks; `/dashboard/admin` is refused |
+| `fake-AH-PR-01` | Assistant Head, PR | review queue (2 pending proposals) and 5 created tasks |
+| `fake-AH-ATS-01` | Assistant Head, ATS | ATS review/tasks and the cross-vertical request |
+| `fake-VOL-PR-01-01` | Volunteer, PR | own tasks (2), claimable open tasks (2), notifications |
+| `fake-VOL-ATS-01-01`, `fake-VOL-PR-01-02`, `fake-VOL-ATS-01-02`, `fake-VOL-PR-02-01` | Volunteers | claimed/completed work and notifications |
+| `fake-HEAD-PR` | Head, PR | 6 people and 6 tasks, including cross-vertical work |
 
-A volunteer opening `/dashboard/admin` is refused by the server (403), not just
-hidden in the UI.
+The fake roster has 24 active accounts and no Admin account. Any non-Admin
+account, including FC, FCO and volunteers, opening `/dashboard/admin` is refused
+by the server (403), not just hidden in the UI. The other seeded accounts follow
+the same hierarchy: Heads for ATS and Security, two AHs and four Volunteers per
+vertical, with FC and FCO having no manager or vertical.
 
 ### One deviation worth knowing
 
