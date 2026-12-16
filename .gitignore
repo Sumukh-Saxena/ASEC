@@ -9,6 +9,7 @@ __pycache__/
 *.db-journal
 *.db-wal
 *.db-shm
+*.heartbeat
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal

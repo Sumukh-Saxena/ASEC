@@ -23,7 +23,7 @@ flowchart TD
 1. **Capture:** messages from mapped groups are stored and bundled so the AI sees context.
 2. **Interpret:** the AI only drafts. It never writes tasks itself. Without AI settings, messages are stored but no proposals are made.
 3. **Review:** the sender of the source message (or an Admin) reviews it, can edit any field, and accepts or rejects. Review is not yet available in the Android app.
-4. **Cross-vertical:** a Head’s task for another vertical goes live at once and that vertical’s Head is told. An AH’s task waits until an AH or Head of that vertical approves it.
+4. **Cross-vertical:** a Head’s task for another vertical goes live at once and that vertical’s Head is told. An AH’s task waits until an AH or Head of that vertical approves it. An FCO may also decide pending cross-vertical requests and, as an audited exception, reopen a denied one. The receiving Head can decline a Head-created task before anyone accepts, which cancels it and escalates the exception to an FCO. See [`docs/fcfco/CROSS_VERTICAL_FLOW.md`](docs/fcfco/CROSS_VERTICAL_FLOW.md).
 5. **Deliver:** the people concerned get a notification.
 
 AHs and Heads can also create tasks directly in the app.
@@ -45,7 +45,7 @@ For **open** tasks, volunteers of the responsible vertical claim a place, which 
 
 ## 👥 Roles and sign-in
 
-Roles are **Admin, Head, Assistant Head (AH) and Volunteer**, loaded from a roster. People sign in with their institute roll number; a one-time code arrives as a Discord DM from the ASEC bot.
+Roles are **Admin, Head, Assistant Head (AH), Volunteer, Festival Chief (FC) and Festival Coordinator (FCO)**, loaded from a roster. FC and FCO are organisation-wide roles with no manager and no vertical ownership. People sign in with their institute roll number; a one-time code arrives as a Discord DM from the ASEC bot.
 
 ## 🏗️ Architecture
 
@@ -69,10 +69,11 @@ The server runs three processes: `serve-api`, `run-live` (worker) and `deliver`.
 - ✅ Human review before a proposal becomes a task
 - 🎯 Explicit assignments (with “Assigned by”) and open tasks
 - 🔄 Accept, start, complete and reassign
-- 🤝 Cross-vertical approvals
+- 🤝 Cross-vertical approvals, receiving-Head decline and FCO escalation/override
 - 🔔 Push notifications that open the related item
 - 👥 “My team” view for Heads and Assistant Heads
-- 🔐 Server-side, role-based access: Admin, Head, AH, Volunteer
+- 🎪 Festival Chief festival tasks and Festival Coordinator coordination views
+- 🔐 Server-side, role-based access: Admin, Head, AH, Volunteer, FC, FCO
 
 Incident and emergency management, voice input and attachments are **not** part of the MVP.
 
