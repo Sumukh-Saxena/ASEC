@@ -4,6 +4,8 @@ import {
   ClaimTaskResponse,
   CreateTaskRequest,
   CreateTaskResponse,
+  DeclineTaskRequest,
+  DeclineTaskResponse,
   ENDPOINTS,
   Endpoint,
   MyAssignment,
@@ -20,6 +22,7 @@ import {
   taskAgreementPath,
   taskCancelPath,
   taskClaimsPath,
+  taskDeclinePath,
   taskPath,
   taskReassignPath,
   taskStatusPath,
@@ -28,6 +31,7 @@ import {
 import { ApiError } from '../api/errors';
 import {
   isBoolean,
+  isEscalationSummary,
   isNullableNumber,
   isNumber,
   isRecord,
@@ -53,6 +57,10 @@ export function isTask(value: unknown): value is TaskItem {
     value.my_assignment === undefined ||
     value.my_assignment === null ||
     isMyAssignment(value.my_assignment);
+  const hasValidEscalation =
+    value.escalation === undefined ||
+    value.escalation === null ||
+    isEscalationSummary(value.escalation);
   return (
     isNumber(value.id) &&
     isNullableNumber(value.proposal_id) &&
@@ -61,6 +69,7 @@ export function isTask(value: unknown): value is TaskItem {
     isNumber(value.source_vertical_id) &&
     isNumber(value.responsible_vertical_id) &&
     isNumber(value.creator_id) &&
+    isString(value.creator_role) &&
     isString(value.description) &&
     isString(value.assignment_mode) &&
     isNullableNumber(value.people_needed) &&
@@ -69,7 +78,8 @@ export function isTask(value: unknown): value is TaskItem {
     isNumber(value.version) &&
     isNumber(value.accepted_count) &&
     isNumber(value.completed_count) &&
-    hasValidMyAssignment
+    hasValidMyAssignment &&
+    hasValidEscalation
   );
 }
 
@@ -126,6 +136,15 @@ function isCancelTaskResponse(value: unknown): value is CancelTaskResponse {
     isRecord(value) &&
     isNumber(value.task_id) &&
     isBoolean(value.cancelled)
+  );
+}
+
+function isDeclineTaskResponse(value: unknown): value is DeclineTaskResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isBoolean(value.declined) &&
+    isNumber(value.escalation_id)
   );
 }
 
@@ -187,6 +206,33 @@ export function canManageTask(me: Person | null, task: TaskItem): boolean {
   );
 }
 
+/**
+ * Mirrors the server's Head-decline rules for a Head-created cross-vertical
+ * task: the signed-in person must be a Head of the responsible vertical, the
+ * creator must be a Head, no assignee may have accepted work yet, and the task
+ * must still be live. Only decides whether to offer the control; the backend
+ * re-checks every request.
+ */
+export function canDeclineHeadTask(me: Person | null, task: TaskItem): boolean {
+  if (me === null || task.cancellation !== 'ACTIVE') {
+    return false;
+  }
+  if (
+    task.task_type !== 'CROSS_VERTICAL' ||
+    task.source_vertical_id === task.responsible_vertical_id ||
+    task.creator_role.trim().toLowerCase() !== 'head'
+  ) {
+    return false;
+  }
+  if (me.role.trim().toLowerCase() !== 'head') {
+    return false;
+  }
+  return (
+    me.vertical_ids.includes(task.responsible_vertical_id) &&
+    task.accepted_count === 0
+  );
+}
+
 export interface TasksApi {
   list(
     token: string,
@@ -221,6 +267,12 @@ export interface TasksApi {
     reason: string,
     idempotencyKey: string,
   ): Promise<CancelTaskResponse>;
+  decline(
+    token: string,
+    taskId: number,
+    body: DeclineTaskRequest,
+    idempotencyKey: string,
+  ): Promise<DeclineTaskResponse>;
   edit(
     token: string,
     taskId: number,
@@ -358,6 +410,27 @@ export class HttpTasksApi implements TasksApi {
       body: { reason },
     });
     if (!isCancelTaskResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async decline(
+    token: string,
+    taskId: number,
+    body: DeclineTaskRequest,
+    idempotencyKey: string,
+  ): Promise<DeclineTaskResponse> {
+    const endpoint = {
+      ...ENDPOINTS.declineTask,
+      path: taskDeclinePath(taskId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      idempotencyKey,
+      body,
+    });
+    if (!isDeclineTaskResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

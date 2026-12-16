@@ -49,6 +49,7 @@ function makeTask(overrides: Record<string, unknown> = {}): Record<string, unkno
     source_vertical_id: 1,
     responsible_vertical_id: 1,
     creator_id: 4,
+    creator_role: 'AH',
     description: 'Set up stage mics',
     assignment_mode: 'EXPLICIT',
     people_needed: 2,
@@ -363,6 +364,17 @@ describe('U2 validated API reads', () => {
           (() => {
             const t = makeTask();
             delete t.description;
+            return t;
+          })(),
+        ],
+        limit: 50,
+        offset: 0,
+      },
+      {
+        tasks: [
+          (() => {
+            const t = makeTask();
+            delete t.creator_role;
             return t;
           })(),
         ],

@@ -16,6 +16,7 @@ const tracking = {
       task_description: 'Move chairs',
       created_at: '2026-12-14T10:00:00+00:00',
       elapsed_seconds: 5400,
+      stale: false,
     },
   ],
   decided_requests: [
@@ -183,6 +184,54 @@ describe('FCO coordination API contracts', () => {
     });
     await expect(
       escalationClient.api.escalations('token'),
+    ).rejects.toMatchObject({ kind: 'unexpected_body' });
+  });
+
+  it('raises an escalation with idempotency key and validates the response', async () => {
+    const raised = {
+      id: 9,
+      task_id: 22,
+      approval_request_id: 5,
+      reason: 'Need clarification',
+      raised_by_person_id: 4,
+      status: 'ESCALATED_TO_FCO',
+      raised_at: '2026-12-14T10:00:00+00:00',
+      updated_at: '2026-12-14T10:00:00+00:00',
+    };
+    const client = apiFor({ escalation: raised, notified: 1 });
+    await expect(
+      client.api.raiseEscalation(
+        'token',
+        {
+          item_type: 'APPROVAL_REQUEST',
+          item_id: 5,
+          reason: 'Need clarification',
+        },
+        'escalation-raise-key-0001',
+      ),
+    ).resolves.toEqual({ escalation: raised, notified: 1 });
+    expect(client.requests[0].url).toBe(
+      'https://api.invalid.example/coordination/escalations',
+    );
+    expect(client.requests[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(client.requests[0].init?.body))).toEqual({
+      item_type: 'APPROVAL_REQUEST',
+      item_id: 5,
+      reason: 'Need clarification',
+    });
+    expect(
+      (client.requests[0].init?.headers as Record<string, string>)[
+        'Idempotency-Key'
+      ],
+    ).toBe('escalation-raise-key-0001');
+
+    const malformed = apiFor({ escalation: raised, notified: 'one' });
+    await expect(
+      malformed.api.raiseEscalation(
+        'token',
+        { item_type: 'APPROVAL_REQUEST', item_id: 5 },
+        'escalation-raise-key-0002',
+      ),
     ).rejects.toMatchObject({ kind: 'unexpected_body' });
   });
 

@@ -1,9 +1,12 @@
 import {
   AhContactsResponse,
+  ApprovalDecisionResponse,
   CoordinationTrackingResponse,
   Escalation,
   EscalationListResponse,
+  EscalationRaiseResponse,
   EscalationResponse,
+  EscalationSummary,
   FestivalHeadsResponse,
   FestivalOverviewResponse,
   FestivalTaskAssigneesResponse,
@@ -180,6 +183,22 @@ export function isFestivalAnnouncementPublishResponse(value: unknown): value is 
   return isRecord(value) && isAnnouncement(value.announcement) && isNumber(value.notification_count);
 }
 
+export function isApprovalDecisionResponse(
+  value: unknown,
+): value is ApprovalDecisionResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.request_id) &&
+    isNumber(value.task_id) &&
+    isString(value.decision) &&
+    isNullableString(value.message) &&
+    isNumber(value.decided_by) &&
+    isString(value.decided_at) &&
+    isBoolean(value.changed) &&
+    isNumber(value.notified)
+  );
+}
+
 export function isCoordinationTrackingResponse(
   value: unknown,
 ): value is CoordinationTrackingResponse {
@@ -200,7 +219,8 @@ export function isCoordinationTrackingResponse(
         isString(item.responsible_vertical_name) &&
         isString(item.task_description) &&
         isString(item.created_at) &&
-        isNumber(item.elapsed_seconds),
+        isNumber(item.elapsed_seconds) &&
+        isBoolean(item.stale),
     ) &&
     Array.isArray(value.decided_requests) &&
     value.decided_requests.every(
@@ -257,6 +277,18 @@ const ESCALATION_STATUSES = [
   'COORDINATION_IN_PROGRESS',
   'RESOLVED',
 ];
+
+export function isEscalationSummary(
+  value: unknown,
+): value is EscalationSummary {
+  return (
+    isRecord(value) &&
+    isNumber(value.id) &&
+    ESCALATION_STATUSES.includes(String(value.status)) &&
+    isString(value.raised_at) &&
+    isString(value.updated_at)
+  );
+}
 
 function isEscalationAction(value: unknown): boolean {
   return (
@@ -339,4 +371,14 @@ export function isEscalationListResponse(
 
 export function isEscalationResponse(value: unknown): value is EscalationResponse {
   return isRecord(value) && isEscalation(value.escalation);
+}
+
+export function isEscalationRaiseResponse(
+  value: unknown,
+): value is EscalationRaiseResponse {
+  return (
+    isRecord(value) &&
+    isEscalation(value.escalation) &&
+    isNumber(value.notified)
+  );
 }

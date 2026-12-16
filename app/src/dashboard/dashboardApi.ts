@@ -22,7 +22,9 @@ import {
 import { ApiError } from '../api/errors';
 import {
   hasRecordFields,
+  isApprovalDecisionResponse,
   isBoolean,
+  isEscalationSummary,
   isNullableNumber,
   isNullableString,
   isNumber,
@@ -71,7 +73,10 @@ function isApprovalRequest(value: unknown): value is ApprovalRequest {
     isBoolean(value.people_needed_unlimited) &&
     isString(value.created_at) &&
     isNullableString(value.decision) &&
-    isNullableString(value.decision_message)
+    isNullableString(value.decision_message) &&
+    (value.escalation === undefined ||
+      value.escalation === null ||
+      isEscalationSummary(value.escalation))
   );
 }
 
@@ -114,22 +119,6 @@ function isApprovalsResponse(value: unknown): value is ApprovalsResponse {
 
 function isApprovalResponse(value: unknown): value is ApprovalResponse {
   return isRecord(value) && isApprovalRequest(value.approval);
-}
-
-function isApprovalDecisionResponse(
-  value: unknown,
-): value is ApprovalDecisionResponse {
-  return (
-    isRecord(value) &&
-    isNumber(value.request_id) &&
-    isNumber(value.task_id) &&
-    isString(value.decision) &&
-    isNullableString(value.message) &&
-    isNumber(value.decided_by) &&
-    isString(value.decided_at) &&
-    isBoolean(value.changed) &&
-    isNumber(value.notified)
-  );
 }
 
 function isDashboardHeadResponse(

@@ -2,6 +2,7 @@ import recordedFixture from '../fixtures/real-api-shapes.json';
 import { ApiClient } from '../../src/api/client';
 import {
   ENDPOINTS,
+  approvalOverridePath,
   escalationActionPath,
   escalationPath,
   escalationStatusPath,
@@ -9,6 +10,7 @@ import {
   festivalTaskStatusPath,
   verticalAhContactsPath,
 } from '../../src/api/contract';
+import { isApprovalDecisionResponse } from '../../src/api/validators';
 import { HttpAuthApi } from '../../src/auth/authApi';
 
 /**
@@ -120,6 +122,12 @@ describe('contract endpoints', () => {
       path: '/coordination/nudges',
       operation: 'send_coordination_nudge_coordination_nudges_post',
     });
+    expect(ENDPOINTS.escalationRaise).toMatchObject({
+      method: 'POST',
+      path: '/coordination/escalations',
+      operation: 'raise_coordination_escalation_coordination_escalations_post',
+      sessionBearing: true,
+    });
     expect(ENDPOINTS.escalationList).toMatchObject({
       method: 'GET',
       path: '/coordination/escalations',
@@ -155,6 +163,28 @@ describe('contract endpoints', () => {
       path: '/team/{person_id}/tasks',
       operation: 'team_person_tasks_team__person_id__tasks_get',
     });
+    expect(ENDPOINTS.approvalOverride).toMatchObject({
+      method: 'POST',
+      path: '/approvals/{request_id}/override',
+      operation: 'override_approval_approvals__request_id__override_post',
+      sessionBearing: true,
+    });
+    expect(approvalOverridePath(12)).toBe('/approvals/12/override');
+  });
+
+  it('validates the shared approval decision response used by override', () => {
+    const body = {
+      request_id: 1,
+      task_id: 2,
+      decision: 'APPROVED',
+      message: null,
+      decided_by: 3,
+      decided_at: '2026-11-13T09:00:00+00:00',
+      changed: true,
+      notified: 1,
+    };
+    expect(isApprovalDecisionResponse(body)).toBe(true);
+    expect(isApprovalDecisionResponse({ ...body, notified: '1' })).toBe(false);
   });
 
   it('marks exactly the token-bearing endpoints as session-bearing', () => {

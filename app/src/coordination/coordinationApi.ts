@@ -5,6 +5,8 @@ import {
   Endpoint,
   EscalationActionRequest,
   EscalationListResponse,
+  EscalationRaiseRequest,
+  EscalationRaiseResponse,
   EscalationResponse,
   EscalationStatusRequest,
   NudgeRequest,
@@ -17,6 +19,7 @@ import { ApiError } from '../api/errors';
 import {
   isCoordinationTrackingResponse,
   isEscalationListResponse,
+  isEscalationRaiseResponse,
   isEscalationResponse,
   isNudgeResponse,
 } from '../api/validators';
@@ -35,6 +38,11 @@ export interface CoordinationApi {
     body: NudgeRequest,
     idempotencyKey: string,
   ): Promise<NudgeResponse>;
+  raiseEscalation(
+    token: string,
+    body: EscalationRaiseRequest,
+    idempotencyKey: string,
+  ): Promise<EscalationRaiseResponse>;
   escalations(token: string): Promise<EscalationListResponse>;
   escalation(token: string, escalationId: number): Promise<EscalationResponse>;
   updateEscalationStatus(
@@ -76,6 +84,22 @@ export class HttpCoordinationApi implements CoordinationApi {
       idempotencyKey,
     });
     if (!isNudgeResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async raiseEscalation(
+    token: string,
+    body: EscalationRaiseRequest,
+    idempotencyKey: string,
+  ): Promise<EscalationRaiseResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.escalationRaise, {
+      token,
+      body,
+      idempotencyKey,
+    });
+    if (!isEscalationRaiseResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

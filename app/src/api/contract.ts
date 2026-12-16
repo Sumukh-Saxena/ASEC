@@ -253,6 +253,7 @@ export interface TaskItem {
   source_vertical_id: number;
   responsible_vertical_id: number;
   creator_id: number;
+  creator_role: string;
   description: string;
   assignment_mode: string;
   people_needed: number | null;
@@ -262,6 +263,7 @@ export interface TaskItem {
   accepted_count: number;
   completed_count: number;
   my_assignment?: MyAssignment | null;
+  escalation?: EscalationSummary | null;
 }
 
 export interface TasksResponse {
@@ -445,6 +447,8 @@ export interface CoordinationPendingRequest {
   task_description: string;
   created_at: string;
   elapsed_seconds: number;
+  /** True when the request has waited longer than the backend threshold. */
+  stale: boolean;
 }
 
 export interface CoordinationDecidedRequest {
@@ -502,6 +506,24 @@ export type EscalationStatus =
   | 'UNDER_REVIEW'
   | 'COORDINATION_IN_PROGRESS'
   | 'RESOLVED';
+
+export interface EscalationSummary {
+  id: number;
+  status: EscalationStatus;
+  raised_at: string;
+  updated_at: string;
+}
+
+export interface EscalationRaiseRequest {
+  item_type: CoordinationItemType;
+  item_id: number;
+  reason?: string;
+}
+
+export interface EscalationRaiseResponse {
+  escalation: Escalation;
+  notified: number;
+}
 
 export interface EscalationAction {
   id: number;
@@ -615,6 +637,7 @@ export interface ApprovalRequest {
   created_at: string;
   decision: string | null;
   decision_message: string | null;
+  escalation?: EscalationSummary | null;
 }
 
 export interface ApprovalsResponse {
@@ -639,6 +662,12 @@ export interface ApprovalDecisionResponse {
   decided_at: string;
   changed: boolean;
   notified: number;
+}
+
+/** FCO-only explicit override of a DENIED request; decision defaults APPROVED. */
+export interface ApprovalOverrideRequest {
+  decision?: 'APPROVED';
+  message?: string;
 }
 
 export interface DashboardHeadResponse {
@@ -702,6 +731,10 @@ export function approvalDecisionPath(requestId: number): string {
   return `/approvals/${requestId}/decision`;
 }
 
+export function approvalOverridePath(requestId: number): string {
+  return `/approvals/${requestId}/override`;
+}
+
 export interface ClaimTaskResponse {
   task_id: number;
   assignment_id: number;
@@ -752,6 +785,28 @@ export interface CancelTaskResponse {
 
 export function taskCancelPath(taskId: number): string {
   return `/tasks/${taskId}/cancel`;
+}
+
+/**
+ * `POST /tasks/{id}/decline` (`DeclineBody` in `backend/api/handlers.py`).
+ *
+ * Only the Head of the responsible vertical may decline a live, Head-created
+ * cross-vertical task while no assignee has accepted work. The backend cancels
+ * the task, notifies the creator and raises an FCO escalation. `reason` is
+ * required (1-1000 characters after trimming).
+ */
+export interface DeclineTaskRequest {
+  reason: string;
+}
+
+export interface DeclineTaskResponse {
+  task_id: number;
+  declined: boolean;
+  escalation_id: number;
+}
+
+export function taskDeclinePath(taskId: number): string {
+  return `/tasks/${taskId}/decline`;
 }
 
 /**
@@ -929,6 +984,12 @@ export const ENDPOINTS = {
     operation: 'send_coordination_nudge_coordination_nudges_post',
     sessionBearing: true,
   },
+  escalationRaise: {
+    method: 'POST',
+    path: '/coordination/escalations',
+    operation: 'raise_coordination_escalation_coordination_escalations_post',
+    sessionBearing: true,
+  },
   escalationList: {
     method: 'GET',
     path: '/coordination/escalations',
@@ -1052,6 +1113,12 @@ export const ENDPOINTS = {
     operation: 'cancel_task_tasks__task_id__cancel_post',
     sessionBearing: true,
   },
+  declineTask: {
+    method: 'POST',
+    path: '/tasks/{task_id}/decline',
+    operation: 'decline_task_tasks__task_id__decline_post',
+    sessionBearing: true,
+  },
   editTask: {
     method: 'PATCH',
     path: '/tasks/{task_id}',
@@ -1080,6 +1147,12 @@ export const ENDPOINTS = {
     method: 'POST',
     path: '/approvals/{request_id}/decision',
     operation: 'decide_approval_approvals__request_id__decision_post',
+    sessionBearing: true,
+  },
+  approvalOverride: {
+    method: 'POST',
+    path: '/approvals/{request_id}/override',
+    operation: 'override_approval_approvals__request_id__override_post',
     sessionBearing: true,
   },
   headDashboard: {
