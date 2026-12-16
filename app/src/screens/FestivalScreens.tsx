@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  FlatList,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -99,7 +98,11 @@ export function FestivalOverviewScreen({
   const { value: verticals, loading, error, reload } = useLoad(load);
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>Festival overview</Text>
       {loading ? (
         <ScreenState status="loading" />
@@ -153,7 +156,11 @@ export function FestivalHeadsDirectoryScreen({
   const { value: heads, loading, error, reload } = useLoad(load);
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>Heads directory</Text>
       {loading ? (
         <ScreenState status="loading" />
@@ -223,7 +230,11 @@ export function AhContactLookupScreen({
   );
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>AH contacts</Text>
       <Text style={styles.meta}>Select one vertical</Text>
       {verticals.map((vertical) => (
@@ -345,7 +356,11 @@ export function FestivalAnnouncementsScreen({
         : 'Announcements';
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>{heading}</Text>
       {mode === 'compose' ? (
         canManage ? (
@@ -471,7 +486,11 @@ export function FestivalTaskCreateScreen({
   }, [api, description, getToken, onCreated, saving, selected]);
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>Assign festival task</Text>
       {loading ? (
         <ScreenState status="loading" />
@@ -613,7 +632,11 @@ export function FestivalTaskListScreen({
     mode === 'assignedByMe' ? 'Tasks I assigned' : 'Tasks from FC';
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <Text style={styles.heading}>{heading}</Text>
       {onCreate ? (
         <ActionButton label="Assign task" onPress={onCreate} />
@@ -626,47 +649,44 @@ export function FestivalTaskListScreen({
       ) : tasks.length === 0 ? (
         <ScreenState status="empty" emptyMessage="No festival tasks yet." />
       ) : (
-        <FlatList
-          data={tasks}
-          keyExtractor={(item) => String(item.id)}
-          renderItem={({ item }: { item: FestivalTask }) => {
-            const action = mode === 'assignedToMe' ? statusAction(item) : null;
-            const cancellable =
-              mode === 'assignedByMe' &&
-              item.status !== 'COMPLETED' &&
-              item.status !== 'CANCELLED';
-            return (
-              <Pressable
-                testID={`festival-task-row-${item.id}`}
-                onPress={() => onOpenTask?.(item.id)}
-                style={styles.row}
-              >
-                <Text style={styles.title}>{item.description}</Text>
-                <Text style={styles.meta}>
-                  {item.assignee.name} · {item.status}
-                </Text>
-                {cancellable ? (
-                  <ActionButton
-                    label="Cancel task"
-                    testID={`festival-task-cancel-${item.id}`}
-                    onPress={() => {
-                      cancel(item.id).catch(() => undefined);
-                    }}
-                  />
-                ) : null}
-                {action ? (
-                  <ActionButton
-                    label={action.label}
-                    testID={`festival-task-status-${item.id}`}
-                    onPress={() => {
-                      advance(item).catch(() => undefined);
-                    }}
-                  />
-                ) : null}
-              </Pressable>
-            );
-          }}
-        />
+        tasks.map((item: FestivalTask) => {
+          const action = mode === 'assignedToMe' ? statusAction(item) : null;
+          const cancellable =
+            mode === 'assignedByMe' &&
+            item.status !== 'COMPLETED' &&
+            item.status !== 'CANCELLED';
+          return (
+            <Pressable
+              key={item.id}
+              testID={`festival-task-row-${item.id}`}
+              onPress={() => onOpenTask?.(item.id)}
+              style={styles.row}
+            >
+              <Text style={styles.title}>{item.description}</Text>
+              <Text style={styles.meta}>
+                {item.assignee.name} · {item.status}
+              </Text>
+              {cancellable ? (
+                <ActionButton
+                  label="Cancel task"
+                  testID={`festival-task-cancel-${item.id}`}
+                  onPress={() => {
+                    cancel(item.id).catch(() => undefined);
+                  }}
+                />
+              ) : null}
+              {action ? (
+                <ActionButton
+                  label={action.label}
+                  testID={`festival-task-status-${item.id}`}
+                  onPress={() => {
+                    advance(item).catch(() => undefined);
+                  }}
+                />
+              ) : null}
+            </Pressable>
+          );
+        })
       )}
     </ScrollView>
   );
@@ -774,7 +794,11 @@ export function FestivalTaskDetailScreen({
     task.status !== 'CANCELLED';
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
       <ActionButton label="‹ Back" onPress={onBack} />
       {loading ? (
         <ScreenState status="loading" />
@@ -835,10 +859,14 @@ export function FestivalTaskDetailScreen({
 }
 
 const styles = StyleSheet.create({
-  container: {
+  scroll: {
     flex: 1,
     backgroundColor: '#ffffff',
+  },
+  container: {
+    flexGrow: 1,
     padding: 16,
+    paddingBottom: 32,
   },
   heading: {
     fontSize: 20,

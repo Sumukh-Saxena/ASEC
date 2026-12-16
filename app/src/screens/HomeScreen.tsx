@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Person } from '../api/contract';
 import { PushController } from '../push/pushController';
 import { usePushState } from '../push/usePushState';
@@ -148,64 +152,84 @@ export function HomeScreen({
   };
 
   return (
-    <View style={styles.screen}>
-      <Text style={styles.title}>Signed in</Text>
-      <Text style={styles.name}>{me.name}</Text>
-
-      <Text style={styles.label}>Role</Text>
-      <Text style={styles.value}>{me.role}</Text>
-
-      <Text style={styles.label}>Verticals</Text>
-      <Text style={styles.value}>{verticals}</Text>
-
-      {roleConfig.unsupportedNote ? (
-        <Text style={styles.note}>{roleConfig.unsupportedNote}</Text>
-      ) : null}
-
-      <View style={styles.actions}>
-        {roleConfig.actions.map((action) => (
-          <Pressable
-            key={action}
-            accessibilityRole="button"
-            onPress={actionHandler(action)}
-            style={styles.actionButton}
-          >
-            <Text style={styles.actionText}>{actionLabel(action)}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {pushState ? (
-        <>
-          <Text style={styles.pushLine}>{pushStatusLabel(pushState)}</Text>
-          {pushState === 'asking' ? (
-            <Text style={styles.pushHint}>{PUSH_EXPLANATION_MESSAGE}</Text>
-          ) : null}
-        </>
-      ) : null}
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: busy }}
-        disabled={busy}
-        onPress={signOut}
-        style={[styles.button, busy ? styles.buttonDisabled : null]}
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {busy ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.buttonText}>Sign out</Text>
-        )}
-      </Pressable>
-    </View>
+        <ScrollView
+          testID="home-scroll"
+          style={styles.flex}
+          contentContainerStyle={styles.screen}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text style={styles.title}>Signed in</Text>
+          <Text style={styles.name}>{me.name}</Text>
+
+          <Text style={styles.label}>Role</Text>
+          <Text style={styles.value}>{me.role}</Text>
+
+          <Text style={styles.label}>Verticals</Text>
+          <Text style={styles.value}>{verticals}</Text>
+
+          {roleConfig.unsupportedNote ? (
+            <Text style={styles.note}>{roleConfig.unsupportedNote}</Text>
+          ) : null}
+
+          <View style={styles.actions}>
+            {roleConfig.actions.map((action) => (
+              <Pressable
+                key={action}
+                accessibilityRole="button"
+                onPress={actionHandler(action)}
+                style={styles.actionButton}
+              >
+                <Text style={styles.actionText}>{actionLabel(action)}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          {pushState ? (
+            <>
+              <Text style={styles.pushLine}>{pushStatusLabel(pushState)}</Text>
+              {pushState === 'asking' ? (
+                <Text style={styles.pushHint}>{PUSH_EXPLANATION_MESSAGE}</Text>
+              ) : null}
+            </>
+          ) : null}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: busy }}
+            disabled={busy}
+            onPress={signOut}
+            style={[styles.button, busy ? styles.buttonDisabled : null]}
+          >
+            {busy ? (
+              <ActivityIndicator color="#ffffff" />
+            ) : (
+              <Text style={styles.buttonText}>Sign out</Text>
+            )}
+          </Pressable>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
+  safeArea: {
     flex: 1,
+    backgroundColor: '#ffffff',
+  },
+  flex: {
+    flex: 1,
+  },
+  screen: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: 24,
+    paddingBottom: 40,
     backgroundColor: '#ffffff',
   },
   title: {

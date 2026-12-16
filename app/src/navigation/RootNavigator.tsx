@@ -334,7 +334,9 @@ export function RootNavigator({
                   }
                   onOpenApprovals={
                     dashboardApi &&
-                    ['ah', 'head'].includes(state.me.role.trim().toLowerCase())
+                    ['ah', 'head', 'fco'].includes(
+                      state.me.role.trim().toLowerCase(),
+                    )
                       ? () => navigation.navigate('Approvals')
                       : undefined
                   }
@@ -379,7 +381,9 @@ export function RootNavigator({
                     />
                   )}
                 </Stack.Screen>
-                {canNavigateLegacyWorkScreens(state.me.role) ? (
+                {canNavigateLegacyWorkScreens(state.me.role) ||
+                (state.me.role.trim().toLowerCase() === 'fco' &&
+                  coordinationApi) ? (
                   <>
                     <Stack.Screen
                       name="Approvals"
@@ -404,6 +408,8 @@ export function RootNavigator({
                           requestId={route.params.requestId}
                           api={dashboardApi}
                           getToken={controller.getToken}
+                          me={state.me}
+                          coordinationApi={coordinationApi}
                           onDecisionSaved={(changed) => {
                             if (changed) {
                               setApprovalCount((count) => Math.max(0, count - 1));
@@ -412,6 +418,10 @@ export function RootNavigator({
                         />
                       )}
                     </Stack.Screen>
+                  </>
+                ) : null}
+                {canNavigateLegacyWorkScreens(state.me.role) ? (
+                  <>
                     {state.me.role.trim().toLowerCase() === 'head' ? (
                       <Stack.Screen
                         name="HeadOverview"
@@ -661,6 +671,8 @@ export function RootNavigator({
                     taskId={route.params.taskId}
                     api={tasksApi}
                     getToken={controller.getToken}
+                    me={state.me}
+                    coordinationApi={coordinationApi}
                     onDone={() => navigation.goBack()}
                   />
                 )}
@@ -708,6 +720,7 @@ export function RootNavigator({
                     <AhCreatedTaskDetailScreen
                       taskId={route.params.taskId}
                       me={state.me}
+                      coordinationApi={coordinationApi}
                       dashboardApi={dashboardApi}
                       tasksApi={tasksApi}
                       getToken={controller.getToken}
@@ -721,37 +734,6 @@ export function RootNavigator({
             coordinationApi &&
             state.me.role.trim().toLowerCase() === 'fco' ? (
               <>
-                <Stack.Screen
-                  name="Approvals"
-                  options={{ headerShown: true, title: 'Approvals' }}
-                >
-                  {({ navigation }) => (
-                    <ApprovalsScreen
-                      api={dashboardApi}
-                      getToken={controller.getToken}
-                      onSelectApproval={(requestId) =>
-                        navigation.navigate('ApprovalDetail', { requestId })
-                      }
-                    />
-                  )}
-                </Stack.Screen>
-                <Stack.Screen
-                  name="ApprovalDetail"
-                  options={{ headerShown: true, title: 'Approval' }}
-                >
-                  {({ route }) => (
-                    <ApprovalDetailScreen
-                      requestId={route.params.requestId}
-                      api={dashboardApi}
-                      getToken={controller.getToken}
-                      onDecisionSaved={(changed) => {
-                        if (changed) {
-                          setApprovalCount((count) => Math.max(0, count - 1));
-                        }
-                      }}
-                    />
-                  )}
-                </Stack.Screen>
                 <Stack.Screen
                   name="Coordination"
                   options={{ headerShown: true, title: 'Coordination' }}
