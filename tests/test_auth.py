@@ -766,7 +766,7 @@ def test_the_roll_number_is_stored_only_as_a_hash(
     row = _attempts(connection, "OTP_REQUEST")[0]
 
     assert str(row["roll_number_hash"]) == hashlib.sha256(
-        VOLUNTEER_ROLL.encode("utf-8")
+        VOLUNTEER_ROLL.casefold().encode("utf-8")
     ).hexdigest()
     dump = "\n".join(
         str(value)
@@ -774,6 +774,57 @@ def test_the_roll_number_is_stored_only_as_a_hash(
         for value in tuple(attempt)
     )
     assert VOLUNTEER_ROLL not in dump
+
+
+def test_sign_in_roll_numbers_are_trimmed_and_case_insensitive(
+    connection: sqlite3.Connection,
+) -> None:
+    sender = RecordingOtpSender()
+    request_otp(
+        connection,
+        roll_number="  r-vol  ",
+        sender=sender,
+        now=NOW,
+        settings=_settings(),
+    )
+    session = verify_otp(
+        connection,
+        roll_number="R-vOl",
+        code=_sent_code(sender),
+        now=NOW,
+        settings=_settings(),
+    )
+
+    assert session.person_id == 4
+
+
+def test_case_variant_roll_numbers_share_one_rate_limit(
+    connection: sqlite3.Connection,
+) -> None:
+    sender = RecordingOtpSender()
+    for roll_number in ("r-vol", "R-VOL", "R-Vol"):
+        request_otp(
+            connection,
+            roll_number=roll_number,
+            sender=sender,
+            now=NOW,
+            settings=_settings(otp_request_limit=3),
+        )
+    assert len(sender.sent) == 3
+
+    request_otp(
+        connection,
+        roll_number="R-vOl",
+        sender=sender,
+        now=NOW,
+        settings=_settings(otp_request_limit=3),
+    )
+
+    assert len(sender.sent) == 3
+    assert (
+        str(_attempts(connection, "OTP_REQUEST")[-1]["reason"])
+        == "RATE_LIMITED"
+    )
 
 
 def test_a_blank_roll_number_is_rejected_before_the_sender(

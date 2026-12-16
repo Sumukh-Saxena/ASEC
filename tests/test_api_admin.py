@@ -207,7 +207,8 @@ def _insert_otp_delivery(
     attempted_at: str = NOW,
 ) -> None:
     """Write one private OTP delivery attempt the way auth does (hash only)."""
-    roll_hash = hashlib.sha256(roll_number.encode("utf-8")).hexdigest()
+    canonical = roll_number.strip().casefold()
+    roll_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     connection = harness.app.state.connection_factory()
     try:
         with connection:

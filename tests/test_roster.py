@@ -31,7 +31,9 @@ from backend.roster import (
     FAKE_DISCORD_PREFIX,
     RosterError,
     apply_roster,
+    build_fake_roster_csv,
     validate_roster,
+    validate_roster_text,
 )
 from backend.tasks import visible_tasks
 
@@ -335,10 +337,10 @@ def test_roster_check_previews_manager_role_to_report_role_pairs(
     _assert_no_personal(out + err)
 
 
-def test_an_unusual_role_pair_is_shown_but_never_rejected(
+def test_an_unusual_role_pair_is_rejected_by_the_role_chain(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """No role chain is enforced: the SRS does not define one (ROSTER.md §7)."""
+    """Option C: Volunteer must report to AH and Admin cannot have a manager."""
     database = _database(tmp_path)
     csv_path = _csv(
         tmp_path,
@@ -352,9 +354,9 @@ def test_an_unusual_role_pair_is_shown_but_never_rejected(
         capsys, ["roster-check", str(csv_path), "--db", str(database)]
     )
 
-    assert code == 0
-    assert "issues=0" in out
-    assert "Volunteer->Admin=1" in out
+    assert code == 2
+    assert "row 2: MANAGER_REQUIRED" in out
+    assert "row 3: ROLE_CANNOT_HAVE_MANAGER" in out
     assert "ROLE_CHAIN" not in out + err
     _assert_no_personal(out + err)
 
@@ -430,15 +432,15 @@ def test_an_unusual_role_pair_is_shown_but_never_rejected(
             id="bad-phone",
         ),
         pytest.param(
-            ("FAKE-ADMIN-01,Fake Admin,900000000000000001,"
-             "+15550100001,Admin,FAKE-NOBODY,1,1",),
+            ("FAKE-HEAD-01,Fake Head 01,900000000000000001,"
+             "+15550100001,Head,FAKE-NOBODY,1,1",),
             "UNKNOWN_MANAGER",
             2,
             id="unknown-manager",
         ),
         pytest.param(
-            ("FAKE-ADMIN-01,Fake Admin,900000000000000001,"
-             "+15550100001,Admin,FAKE-ADMIN-01,1,1",),
+            ("FAKE-VOL-01,Fake Volunteer 01,900000000000000001,"
+             "+15550100001,Volunteer,FAKE-VOL-01,1,1",),
             "SELF_MANAGER",
             2,
             id="self-manager",
@@ -617,7 +619,7 @@ def test_a_failure_mid_load_rolls_everything_back(
         "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
         "+15550100001,Admin,,1,1",
         "FAKE-FAIL-01,Fake Failure,900000000000000002,"
-        "+15550100002,Volunteer,FAKE-ADMIN-01,1,1",
+        "+15550100002,Head,FAKE-ADMIN-01,1,1",
     )
 
     code, out, err = _run(
@@ -1181,3 +1183,478 @@ def test_roster_check_without_a_database_skips_vertical_existence(
     assert code == 0
     assert "issues=0" in out
     assert err == ""
+
+
+# --- roll-number trimming, case and migration 0036 ---------------------------
+
+
+def test_roll_numbers_are_trimmed_preserve_case_and_resolve_managers_case_insensitively(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path)
+    csv_path = _csv(
+        tmp_path,
+        "  ADMIN-01  ,Admin One,900000000000000001,+15550100001,"
+        "Admin,,1,1",
+        "head-01,Head One,900000000000000002,+15550100002,"
+        "Head, admin-01 ,1,1",
+        "AH-01,AH One,900000000000000003,+15550100003,"
+        "AH,HEAD-01,1,1",
+        "Vol-01,Vol One,900000000000000004,+15550100004,"
+        "Volunteer, ah-01 ,1,1",
+    )
+
+    report = validate_roster(csv_path, known_vertical_ids=frozenset({1, 2}))
+
+    assert report.ok
+    assert [row.roll_number for row in report.rows] == [
+        "ADMIN-01",
+        "head-01",
+        "AH-01",
+        "Vol-01",
+    ]
+    assert report.preview.max_depth == 3
+    assert set(report.preview.role_pairs) == {
+        ("Admin", "Head", 1),
+        ("Head", "AH", 1),
+        ("AH", "Volunteer", 1),
+    }
+    connection = connect(database)
+    try:
+        assert apply_roster(connection, report.rows) == 4
+    finally:
+        connection.close()
+
+    people = _people(database)
+    assert list(people) == ["ADMIN-01", "AH-01", "Vol-01", "head-01"]
+    assert people["head-01"]["manager_roll"] == "ADMIN-01"
+    assert people["AH-01"]["manager_roll"] == "head-01"
+    assert people["Vol-01"]["manager_roll"] == "AH-01"
+
+
+def test_duplicate_rolls_are_detected_case_insensitively_after_trimming(
+    tmp_path: Path,
+) -> None:
+    csv_path = _csv(
+        tmp_path,
+        "R-Mixed-01,One Admin,900000000000000001,+15550100001,"
+        "Admin,,1,1",
+        "  r-mixed-01  ,Two Admin,900000000000000002,+15550100002,"
+        "Admin,,1,1",
+    )
+
+    report = validate_roster(csv_path, known_vertical_ids=frozenset({1}))
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (3, "DUPLICATE_ROLL")
+    ]
+
+
+# --- Option C role chain and vertical rules ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("role", "body_rows", "issue_row"),
+    [
+        pytest.param(
+            "Head",
+            (
+                "FAKE-HEAD-01,Fake Head 01,900000000000000001,"
+                "+15550100001,Head,,,1",
+            ),
+            2,
+            id="head-without-vertical",
+        ),
+        pytest.param(
+            "AH",
+            (
+                "FAKE-HEAD-01,Fake Head 01,900000000000000001,"
+                "+15550100001,Head,,1,1",
+                "FAKE-AH-01,Fake AH 01,900000000000000002,"
+                "+15550100002,AH,FAKE-HEAD-01,,1",
+            ),
+            3,
+            id="ah-without-vertical",
+        ),
+        pytest.param(
+            "Volunteer",
+            (
+                "FAKE-HEAD-01,Fake Head 01,900000000000000001,"
+                "+15550100001,Head,,1,1",
+                "FAKE-AH-01,Fake AH 01,900000000000000002,"
+                "+15550100002,AH,FAKE-HEAD-01,1,1",
+                "FAKE-VOL-01,Fake Volunteer 01,900000000000000003,"
+                "+15550100003,Volunteer,FAKE-AH-01,,1",
+            ),
+            4,
+            id="volunteer-without-vertical",
+        ),
+    ],
+)
+def test_head_ah_and_volunteer_need_a_vertical(
+    role: str,
+    body_rows: tuple[str, ...],
+    issue_row: int,
+) -> None:
+    report = validate_roster_text(
+        _csv_body(*body_rows), known_vertical_ids=frozenset({1, 2})
+    )
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (issue_row, "VERTICAL_REQUIRED")
+    ]
+
+
+@pytest.mark.parametrize("role", ["FC", "FCO"])
+def test_fc_and_fco_cannot_have_a_vertical(role: str) -> None:
+    report = validate_roster_text(
+        _csv_body(
+            f"FAKE-{role}-01,Fake {role} Person,900000000000000001,"
+            f"+15550100001,{role},,1,1"
+        ),
+        known_vertical_ids=frozenset({1}),
+    )
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (2, "VERTICAL_NOT_ALLOWED")
+    ]
+
+
+@pytest.mark.parametrize("role", ["Admin", "FC", "FCO"])
+def test_admin_fc_and_fco_cannot_have_a_manager(role: str) -> None:
+    report = validate_roster_text(
+        _csv_body(
+            "FAKE-HEAD-01,Fake Head 01,900000000000000001,"
+            "+15550100001,Head,,1,1",
+            f"FAKE-{role.upper()}-02,Fake {role} Person,"
+            "900000000000000002,+15550100002,"
+            f"{role},FAKE-HEAD-01,,1",
+        ),
+        known_vertical_ids=frozenset({1}),
+    )
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (3, "ROLE_CANNOT_HAVE_MANAGER")
+    ]
+
+
+def test_head_may_have_no_manager_or_report_to_an_admin() -> None:
+    for body_rows in (
+        (
+            "FAKE-HEAD-01,Fake Head 01,900000000000000001,"
+            "+15550100001,Head,,1,1",
+        ),
+        (
+            "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
+            "+15550100001,Admin,,1,1",
+            "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
+            "+15550100002,Head,FAKE-ADMIN-01,1,1",
+        ),
+    ):
+        report = validate_roster_text(
+            _csv_body(*body_rows), known_vertical_ids=frozenset({1})
+        )
+        assert report.ok
+
+
+@pytest.mark.parametrize("role", ["Volunteer", "AH"])
+def test_volunteer_and_ah_must_have_a_manager(role: str) -> None:
+    report = validate_roster_text(
+        _csv_body(
+            f"FAKE-{role.upper()}-01,Fake {role} Person,"
+            "900000000000000001,+15550100001,"
+            f"{role},,1,1"
+        ),
+        known_vertical_ids=frozenset({1}),
+    )
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (2, "MANAGER_REQUIRED")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body_rows", "issue_row"),
+    [
+        pytest.param(
+            (
+                "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
+                "+15550100001,Admin,,1,1",
+                "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
+                "+15550100002,Head,FAKE-ADMIN-01,1,1",
+                "FAKE-AH-01,Fake AH 01,900000000000000003,"
+                "+15550100003,AH,FAKE-ADMIN-01,1,1",
+            ),
+            4,
+            id="ah-must-report-to-head",
+        ),
+        pytest.param(
+            (
+                "FAKE-HEAD-01,Fake Head 01,900000000000000001,"
+                "+15550100001,Head,,1,1",
+                "FAKE-AH-01,Fake AH 01,900000000000000002,"
+                "+15550100002,AH,FAKE-HEAD-01,1,1",
+                "FAKE-VOL-01,Fake Volunteer 01,900000000000000003,"
+                "+15550100003,Volunteer,FAKE-HEAD-01,1,1",
+            ),
+            4,
+            id="volunteer-must-report-to-ah",
+        ),
+        pytest.param(
+            (
+                "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
+                "+15550100001,Admin,,1,1",
+                "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
+                "+15550100002,Head,FAKE-ADMIN-01,1,1",
+                "FAKE-HEAD-02,Fake Head 02,900000000000000003,"
+                "+15550100003,Head,FAKE-HEAD-01,1,1",
+            ),
+            4,
+            id="head-may-only-report-to-admin",
+        ),
+    ],
+)
+def test_wrong_manager_role_is_a_role_chain_issue(
+    body_rows: tuple[str, ...], issue_row: int
+) -> None:
+    report = validate_roster_text(
+        _csv_body(*body_rows), known_vertical_ids=frozenset({1})
+    )
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (issue_row, "ROLE_CHAIN")
+    ]
+
+
+def test_reports_to_an_inactive_person_is_rejected() -> None:
+    report = validate_roster_text(
+        _csv_body(
+            "FAKE-HEAD-01,Fake Inactive Head,900000000000000001,"
+            "+15550100001,Head,,1,0",
+            "FAKE-AH-01,Fake AH 01,900000000000000002,"
+            "+15550100002,AH,FAKE-HEAD-01,1,1",
+        ),
+        known_vertical_ids=frozenset({1}),
+    )
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (3, "INACTIVE_MANAGER")
+    ]
+
+
+def test_fake_roster_builder_still_passes_option_c_validation() -> None:
+    report = validate_roster_text(
+        build_fake_roster_csv(12),
+        known_vertical_ids=frozenset({1, 2, 3, 4}),
+        allow_fake_ids=True,
+    )
+
+    assert report.ok
+
+
+# --- spreadsheet-shaped fields and overrides --------------------------------
+
+
+def test_excel_rounded_discord_id_is_rejected_without_override(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database = _database(tmp_path)
+    rounded = "900000000000000000"
+    csv_path = _csv(
+        tmp_path,
+        f"FAKE-ADMIN-01,Fake Admin,{rounded},+15550100001,Admin,,1,1",
+    )
+
+    code, out, err = _run(
+        capsys, ["roster-check", str(csv_path), "--db", str(database)]
+    )
+
+    assert code == 2
+    assert "row 2: DISCORD_ID_ROUNDED" in out
+    assert rounded not in out + err
+    assert _count_people(database) == 0
+
+
+def test_rounded_discord_override_is_printed_and_audited_only_on_commit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database = _database(tmp_path)
+    rounded = "900000000000000000"
+    csv_path = _csv(
+        tmp_path,
+        f"FAKE-ADMIN-01,Fake Admin,{rounded},+15550100001,Admin,,1,1",
+    )
+
+    code, out, err = _run(
+        capsys,
+        [
+            "roster-check",
+            str(csv_path),
+            "--db",
+            str(database),
+            "--allow-rounded-discord-id",
+            "2",
+        ],
+    )
+    assert code == 0
+    assert err == ""
+    assert "issues=0" in out
+    assert "override row 2: DISCORD_ID_ROUNDED" in out
+    assert rounded not in out + err
+    assert _count_people(database) == 0
+
+    code, out, err = _run(
+        capsys,
+        [
+            "roster-load",
+            str(csv_path),
+            "--db",
+            str(database),
+            "--allow-rounded-discord-id",
+            "2",
+        ],
+    )
+    assert code == 0
+    assert "mode=dry-run loaded=0" in out
+    assert "override row 2: DISCORD_ID_ROUNDED" in out
+    assert rounded not in out + err
+    connection = connect(database)
+    try:
+        assert connection.execute(
+            "SELECT COUNT(*) AS n FROM roster_override_audit"
+        ).fetchone()["n"] == 0
+    finally:
+        connection.close()
+
+    code, out, err = _run(
+        capsys,
+        [
+            "roster-load",
+            str(csv_path),
+            "--db",
+            str(database),
+            "--commit",
+            "--allow-rounded-discord-id",
+            "2",
+        ],
+    )
+    assert code == 0
+    assert "mode=committed loaded=1" in out
+    assert "override row 2: DISCORD_ID_ROUNDED" in out
+    assert rounded not in out + err
+    connection = connect(database)
+    try:
+        audit = connection.execute(
+            "SELECT * FROM roster_override_audit"
+        ).fetchall()
+        assert len(audit) == 1
+        assert int(audit[0]["row_number"]) == 2
+        assert audit[0]["issue_code"] == "DISCORD_ID_ROUNDED"
+        assert audit[0]["override_flag"] == "--allow-rounded-discord-id"
+        assert str(audit[0]["applied_at"]).strip() != ""
+        assert rounded not in "\n".join(
+            str(value) for value in tuple(audit[0])
+        )
+        stored = connection.execute(
+            "SELECT discord_user_id FROM person WHERE roll_number = ?",
+            ("FAKE-ADMIN-01",),
+        ).fetchone()
+        assert stored["discord_user_id"] == rounded
+    finally:
+        connection.close()
+
+
+def test_rounded_override_is_per_row_and_never_hides_a_bad_discord_id(
+    tmp_path: Path,
+) -> None:
+    rounded = "900000000000000000"
+    csv_path = _csv(
+        tmp_path,
+        "FAKE-ADMIN-01,First Admin,900000000000000001,"
+        "+15550100001,Admin,,1,1",
+        f"FAKE-ADMIN-02,Second Admin,{rounded},"
+        "+15550100002,Admin,,1,1",
+    )
+    report = validate_roster(
+        csv_path,
+        known_vertical_ids=frozenset({1}),
+        allow_rounded_discord_id_rows=frozenset({2}),
+    )
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (3, "DISCORD_ID_ROUNDED")
+    ]
+    assert report.overrides == ()
+
+    bad_csv = _csv(
+        tmp_path,
+        "FAKE-ADMIN-03,Third Admin,bad-id,+15550100003,Admin,,1,1",
+        name="bad-discord.csv",
+    )
+    bad_report = validate_roster(
+        bad_csv,
+        known_vertical_ids=frozenset({1}),
+        allow_rounded_discord_id_rows=frozenset({2}),
+    )
+    assert [(issue.row, issue.code) for issue in bad_report.issues] == [
+        (2, "BAD_DISCORD_ID")
+    ]
+    assert bad_report.overrides == ()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--allow-rounded-discord-id", "zero"],
+        ["--allow-rounded-discord-id", "0"],
+        ["--allow-rounded-discord-id", "1"],
+        ["--allow-rounded-discord-id", "2,"],
+        ["--allow-rounded-discord-id", "2,abc"],
+        ["--allow-rounded-discord-id"],
+    ],
+)
+def test_a_malformed_rounded_override_flag_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    database = _database(tmp_path)
+    csv_path = _csv(
+        tmp_path,
+        "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
+        "+15550100001,Admin,,1,1",
+    )
+
+    code, out, err = _run(
+        capsys, ["roster-check", str(csv_path), "--db", str(database), *args]
+    )
+
+    assert code == 2
+    assert "usage:" in err
+    assert out == ""
+    assert _count_people(database) == 0
+
+
+@pytest.mark.parametrize(
+    "phone",
+    ["9.15501E+10", "15550100001.0", "1.55501e10"],
+)
+def test_excel_numeric_phone_forms_are_rejected_as_not_text(
+    phone: str,
+) -> None:
+    report = validate_roster_text(
+        _csv_body(
+            "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
+            f"{phone},Admin,,1,1"
+        ),
+        known_vertical_ids=frozenset({1}),
+    )
+
+    assert not report.ok
+    assert [(issue.row, issue.code) for issue in report.issues] == [
+        (2, "PHONE_NOT_TEXT")
+    ]
