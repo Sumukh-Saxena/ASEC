@@ -27,7 +27,8 @@ export type HomeActionKey =
   | 'festivalTasks'
   | 'assignedFestivalTasks'
   | 'coordination'
-  | 'escalations';
+  | 'escalations'
+  | 'adminDashboard';
 
 export interface RoleHomeConfig {
   roleKey: RoleKey | null;
@@ -84,7 +85,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.admin,
-      actions: ['announcements', 'notifications', 'settings'],
+      actions: ['adminDashboard', 'announcements', 'notifications', 'settings'],
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };
   }

@@ -12,6 +12,7 @@ import { dispatchPushIntent, PushRouteIntent } from '../push/deepLink';
 import { PushController } from '../push/pushController';
 import { HomeScreen } from '../screens/HomeScreen';
 import { AhCreatedTaskDetailScreen } from '../screens/AhCreatedTaskDetailScreen';
+import { AdminDashboardScreen } from '../screens/AdminDashboardScreen';
 import { AhCreatedTasksScreen } from '../screens/AhCreatedTasksScreen';
 import { ApprovalDetailScreen } from '../screens/ApprovalDetailScreen';
 import { ApprovalsScreen } from '../screens/ApprovalsScreen';
@@ -61,6 +62,7 @@ export type RootStackParamList = {
   ApprovalDetail: { requestId: number };
   Team: undefined;
   HeadOverview: undefined;
+  AdminDashboard: undefined;
   RestoreError: undefined;
   PrivacyConsent: undefined;
   PrivacyConsentError: undefined;
@@ -114,6 +116,11 @@ export function RootNavigator({
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
   const signedInRole = state.status === 'signedIn' ? state.me.role : null;
+  const canManageAnnouncements =
+    signedInRole !== null &&
+    ['fc', 'fco'].includes(signedInRole.trim().toLowerCase());
+  const isAdmin =
+    signedInRole !== null && signedInRole.trim().toLowerCase() === 'admin';
 
   useEffect(() => {
     if (state.status !== 'signedIn' || !dashboardApi) {
@@ -341,6 +348,11 @@ export function RootNavigator({
                       : undefined
                   }
                   onOpenSettings={() => navigation.navigate('Settings')}
+                  onOpenAdminDashboard={
+                    dashboardApi && isAdmin
+                      ? () => navigation.navigate('AdminDashboard')
+                      : undefined
+                  }
                 />
               )}
             </Stack.Screen>
@@ -381,6 +393,19 @@ export function RootNavigator({
                     />
                   )}
                 </Stack.Screen>
+                {isAdmin ? (
+                  <Stack.Screen
+                    name="AdminDashboard"
+                    options={{ headerShown: true, title: 'Admin dashboard' }}
+                  >
+                    {() => (
+                      <AdminDashboardScreen
+                        api={dashboardApi}
+                        getToken={controller.getToken}
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
                 {canNavigateLegacyWorkScreens(state.me.role) ||
                 (state.me.role.trim().toLowerCase() === 'fco' &&
                   coordinationApi) ? (
@@ -496,12 +521,23 @@ export function RootNavigator({
                   name="Announcements"
                   options={{ headerShown: true, title: 'Announcements' }}
                 >
-                  {() => (
+                  {({ navigation }) => (
                     <FestivalAnnouncementsScreen
                       api={festivalApi}
                       mode="feed"
                       verticals={verticals}
                       getToken={controller.getToken}
+                      canManage={canManageAnnouncements}
+                      onOpenCompose={
+                        canManageAnnouncements
+                          ? () => navigation.navigate('AnnouncementCompose')
+                          : undefined
+                      }
+                      onOpenSent={
+                        canManageAnnouncements
+                          ? () => navigation.navigate('AnnouncementSent')
+                          : undefined
+                      }
                     />
                   )}
                 </Stack.Screen>

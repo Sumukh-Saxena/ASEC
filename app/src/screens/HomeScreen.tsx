@@ -40,6 +40,7 @@ export interface HomeScreenProps {
   onOpenAssignedFestivalTasks?: () => void;
   onOpenCoordination?: () => void;
   onOpenEscalations?: () => void;
+  onOpenAdminDashboard?: () => void;
 }
 
 /**
@@ -69,6 +70,7 @@ export function HomeScreen({
   onOpenAssignedFestivalTasks,
   onOpenCoordination,
   onOpenEscalations,
+  onOpenAdminDashboard,
 }: HomeScreenProps) {
   const pushState = usePushState(push);
   const [busy, setBusy] = useState(false);
@@ -117,6 +119,7 @@ export function HomeScreen({
       case 'assignedFestivalTasks': return 'Tasks from FC';
       case 'coordination': return 'Coordination';
       case 'escalations': return 'Escalations';
+      case 'adminDashboard': return 'Admin dashboard';
     }
   };
 
@@ -148,6 +151,7 @@ export function HomeScreen({
       case 'assignedFestivalTasks': return onOpenAssignedFestivalTasks;
       case 'coordination': return onOpenCoordination;
       case 'escalations': return onOpenEscalations;
+      case 'adminDashboard': return onOpenAdminDashboard;
     }
   };
 

@@ -697,6 +697,56 @@ export interface DashboardHeadResponse {
   };
 }
 
+export interface AdminVerticalTaskCounts {
+  vertical_id: number;
+  total: number;
+  by_status: Record<string, number>;
+}
+
+/** FR-UI-05 read-only Admin dashboard counts and status flags. */
+export interface AdminDashboardResponse {
+  messages: {
+    total: number;
+    last_24h: number;
+    unknown_sender_last_24h: number;
+  };
+  buckets: Record<string, number>;
+  relevance: {
+    relevant: number;
+    irrelevant: number;
+    failed: number;
+    unclassified: number;
+  };
+  proposals: {
+    pending_review: number;
+    accepted: number;
+    rejected: number;
+  };
+  tasks: {
+    total: number;
+    by_status: Record<string, number>;
+    by_vertical: AdminVerticalTaskCounts[];
+  };
+  notifications: {
+    pending: number;
+    delivered: number;
+    retrying: number;
+    exhausted: number;
+    no_endpoint: number;
+  };
+  backlog: {
+    unprocessed_buckets: number;
+    oldest_age_seconds: number | null;
+  };
+  otp: {
+    failed_last_24h: number;
+  };
+  system: {
+    processing_paused: boolean;
+    delivery_paused: boolean;
+  };
+}
+
 export function notificationsPath(unreadOnly?: boolean): string {
   if (unreadOnly === undefined) {
     return '/notifications';
@@ -1159,6 +1209,12 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/dashboard/head',
     operation: 'head_dashboard_dashboard_head_get',
+    sessionBearing: true,
+  },
+  adminDashboard: {
+    method: 'GET',
+    path: '/dashboard/admin',
+    operation: 'admin_dashboard_dashboard_admin_get',
     sessionBearing: true,
   },
   team: { method: 'GET', path: '/team', operation: 'team_overview_team_get', sessionBearing: true },

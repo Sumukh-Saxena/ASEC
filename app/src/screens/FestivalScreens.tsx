@@ -274,12 +274,16 @@ export function FestivalAnnouncementsScreen({
   verticals,
   getToken,
   canManage = false,
+  onOpenCompose,
+  onOpenSent,
 }: {
   api: FestivalApi;
   mode: FestivalAnnouncementMode;
   verticals: Vertical[];
   getToken: GetToken;
   canManage?: boolean;
+  onOpenCompose?: () => void;
+  onOpenSent?: () => void;
 }) {
   const [announcements, setAnnouncements] = useState<FestivalAnnouncement[]>(
     [],
@@ -362,6 +366,24 @@ export function FestivalAnnouncementsScreen({
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.heading}>{heading}</Text>
+      {mode === 'feed' && canManage && (onOpenCompose || onOpenSent) ? (
+        <>
+          {onOpenCompose ? (
+            <ActionButton
+              label="Compose announcement"
+              testID="announcement-open-compose"
+              onPress={onOpenCompose}
+            />
+          ) : null}
+          {onOpenSent ? (
+            <ActionButton
+              label="Sent announcements"
+              testID="announcement-open-sent"
+              onPress={onOpenSent}
+            />
+          ) : null}
+        </>
+      ) : null}
       {mode === 'compose' ? (
         canManage ? (
           <>

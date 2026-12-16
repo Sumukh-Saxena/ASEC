@@ -436,6 +436,7 @@ describe('S4 Head overview and home', () => {
       'settings',
     ]);
     expect(getRoleHomeConfig('Admin').actions).toEqual([
+      'adminDashboard',
       'announcements',
       'notifications',
       'settings',
