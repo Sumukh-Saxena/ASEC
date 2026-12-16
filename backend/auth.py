@@ -428,7 +428,8 @@ def _person_by_roll_number(
     connection: sqlite3.Connection, roll_number: str
 ) -> _Person | None:
     row = connection.execute(
-        "SELECT id, active, discord_user_id FROM person WHERE roll_number = ?",
+        "SELECT id, active, discord_user_id FROM person"
+        " WHERE roll_number = ? COLLATE NOCASE",
         (roll_number,),
     ).fetchone()
     if row is None:
@@ -523,7 +524,8 @@ def _token_hash(token: str) -> str:
 
 
 def _roll_number_hash(roll_number: str) -> str:
-    return hashlib.sha256(roll_number.encode("utf-8")).hexdigest()
+    canonical = roll_number.strip().casefold()
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _instant(value: str) -> datetime:

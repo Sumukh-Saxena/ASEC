@@ -78,11 +78,15 @@ from backend.notification_delivery import (
     run_delivery_tick,
 )
 from backend.roster import (
+    ALLOW_ROUNDED_DISCORD_ID_FLAG,
+    CORRECTION_ROUNDED_DISCORD_ID,
     DEFAULT_FAKE_PEOPLE,
     VALID_ROLES,
+    PersonCorrectionError,
     RosterError,
     RosterReport,
     apply_roster,
+    correct_person_discord_id,
     format_preview,
     open_read_only,
     read_vertical_ids,
@@ -137,11 +141,18 @@ _SERVE_API_USAGE = (
 
 _ROSTER_CHECK_USAGE = (
     "usage: python -m backend roster-check <csv> [--db <database path>]"
+    " [--allow-rounded-discord-id <row[,row...]>]"
 )
 
 _ROSTER_LOAD_USAGE = (
     "usage: python -m backend roster-load <csv> --db <database path>"
-    " [--commit]"
+    " [--commit] [--allow-rounded-discord-id <row[,row...]>]"
+)
+
+_ROSTER_CORRECT_USAGE = (
+    "usage: python -m backend roster-correct --db <database path>"
+    " --roll-number <roll> --discord-user-id <new id> --reason <text>"
+    " [--commit] [--allow-rounded-discord-id]"
 )
 
 _VERTICAL_LOAD_USAGE = (
@@ -1363,11 +1374,26 @@ def _run_migrate(args: Sequence[str]) -> int:
     return 0
 
 
+def _parse_override_rows(value: str) -> frozenset[int] | None:
+    """Parse comma-separated data row numbers (each an integer >= 2)."""
+    rows: set[int] = set()
+    for token in value.strip().split(","):
+        item = token.strip()
+        if not item or not item.isascii() or not item.isdigit():
+            return None
+        row = int(item)
+        if row < 2:
+            return None
+        rows.add(row)
+    return frozenset(rows)
+
+
 def _parse_roster_check_args(
     args: Sequence[str],
-) -> tuple[str, str | None] | None:
+) -> tuple[str, str | None, frozenset[int]] | None:
     csv_path: str | None = None
     database: str | None = None
+    override_rows: set[int] = set()
     index = 0
     while index < len(args):
         option = args[index]
@@ -1380,13 +1406,22 @@ def _parse_roster_check_args(
             database = value
             index += 2
             continue
+        if option == ALLOW_ROUNDED_DISCORD_ID_FLAG:
+            if index + 1 >= len(args):
+                return None
+            parsed_rows = _parse_override_rows(args[index + 1])
+            if parsed_rows is None:
+                return None
+            override_rows.update(parsed_rows)
+            index += 2
+            continue
         if option.startswith("-") or csv_path is not None:
             return None
         csv_path = option
         index += 1
     if csv_path is None:
         return None
-    return csv_path, database
+    return csv_path, database, frozenset(override_rows)
 
 
 def _print_roster_report(report: RosterReport) -> None:
@@ -1394,6 +1429,8 @@ def _print_roster_report(report: RosterReport) -> None:
     print(format_preview(report))
     for issue in report.issues:
         print(f"row {issue.row}: {issue.code}")
+    for override in report.overrides:
+        print(f"override row {override.row}: {override.code}")
 
 
 def _run_roster_check(args: Sequence[str]) -> int:
@@ -1401,7 +1438,7 @@ def _run_roster_check(args: Sequence[str]) -> int:
     if parsed is None:
         print(_ROSTER_CHECK_USAGE, file=sys.stderr)
         return 2
-    csv_arg, database_arg = parsed
+    csv_arg, database_arg, override_rows = parsed
     try:
         csv_path = require_outside_repository(csv_arg, what="roster file")
         known = None
@@ -1411,7 +1448,11 @@ def _run_roster_check(args: Sequence[str]) -> int:
                 known = read_vertical_ids(connection)
             finally:
                 connection.close()
-        report = validate_roster(csv_path, known_vertical_ids=known)
+        report = validate_roster(
+            csv_path,
+            known_vertical_ids=known,
+            allow_rounded_discord_id_rows=override_rows,
+        )
     except RosterError as error:
         print(f"roster-check failed: {error}", file=sys.stderr)
         return 2
@@ -1427,10 +1468,11 @@ def _run_roster_check(args: Sequence[str]) -> int:
 
 def _parse_roster_load_args(
     args: Sequence[str],
-) -> tuple[str, str, bool] | None:
+) -> tuple[str, str, bool, frozenset[int]] | None:
     csv_path: str | None = None
     database: str | None = None
     commit = False
+    override_rows: set[int] = set()
     index = 0
     while index < len(args):
         option = args[index]
@@ -1447,13 +1489,22 @@ def _parse_roster_load_args(
             commit = True
             index += 1
             continue
+        if option == ALLOW_ROUNDED_DISCORD_ID_FLAG:
+            if index + 1 >= len(args):
+                return None
+            parsed_rows = _parse_override_rows(args[index + 1])
+            if parsed_rows is None:
+                return None
+            override_rows.update(parsed_rows)
+            index += 2
+            continue
         if option.startswith("-") or csv_path is not None:
             return None
         csv_path = option
         index += 1
     if csv_path is None or database is None:
         return None
-    return csv_path, database, commit
+    return csv_path, database, commit, frozenset(override_rows)
 
 
 def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
@@ -1461,7 +1512,7 @@ def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
     if parsed is None:
         print(_ROSTER_LOAD_USAGE, file=sys.stderr)
         return 2
-    csv_arg, database_arg, commit = parsed
+    csv_arg, database_arg, commit, override_rows = parsed
     try:
         csv_path = require_outside_repository(csv_arg, what="roster file")
         database = require_outside_repository(database_arg, what="database")
@@ -1480,14 +1531,20 @@ def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
         else:
             connection = open_read_only(database)
         known = read_vertical_ids(connection)
-        report = validate_roster(csv_path, known_vertical_ids=known)
+        report = validate_roster(
+            csv_path,
+            known_vertical_ids=known,
+            allow_rounded_discord_id_rows=override_rows,
+        )
         _print_roster_report(report)
         if not report.ok:
             return 2
         if not commit:
             print("mode=dry-run loaded=0")
             return 0
-        loaded = apply_roster(connection, report.rows)
+        loaded = apply_roster(
+            connection, report.rows, overrides=report.overrides
+        )
         print(f"mode=committed loaded={loaded}")
         return 0
     except RosterError as error:
@@ -1503,6 +1560,138 @@ def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
     finally:
         if connection is not None:
             connection.close()
+
+
+def _parse_roster_correct_args(
+    args: Sequence[str],
+) -> tuple[str, str, str, str, bool, bool] | None:
+    parsed = _parse_cli_options(
+        args,
+        values=frozenset(
+            {"--db", "--roll-number", "--discord-user-id", "--reason"}
+        ),
+        flags=frozenset({"--commit", ALLOW_ROUNDED_DISCORD_ID_FLAG}),
+    )
+    if parsed is None:
+        return None
+    values, flags = parsed
+    required = {"--db", "--roll-number", "--discord-user-id", "--reason"}
+    if set(values) != required:
+        return None
+    return (
+        values["--db"],
+        values["--roll-number"],
+        values["--discord-user-id"],
+        values["--reason"],
+        "--commit" in flags,
+        ALLOW_ROUNDED_DISCORD_ID_FLAG in flags,
+    )
+
+
+def _run_roster_correct(
+    args: Sequence[str], *, config: Config, now: str
+) -> int:
+    """Correct one person's Discord id; dry run unless ``--commit`` is given."""
+    parsed = _parse_roster_correct_args(args)
+    if parsed is None:
+        print(_ROSTER_CORRECT_USAGE, file=sys.stderr)
+        return 2
+    (
+        database_arg,
+        roll_number,
+        discord_user_id,
+        reason,
+        commit,
+        allow_rounded,
+    ) = parsed
+    try:
+        database = require_outside_repository(database_arg, what="database")
+        sqlite_settings = load_sqlite_settings(config)
+    except (RosterError, ConfigError) as error:
+        print(f"roster-correct failed: {error}", file=sys.stderr)
+        return 2
+
+    connection: sqlite3.Connection | None = None
+    try:
+        if commit:
+            probe = open_read_only(database)
+            try:
+                pending = pending_migrations(probe)
+            finally:
+                probe.close()
+            if pending:
+                print(
+                    "roster-correct failed: the database has pending migrations;"
+                    " nothing was written",
+                    file=sys.stderr,
+                )
+                print("pending migrations:", file=sys.stderr)
+                for migration in pending:
+                    print(
+                        f"{migration.version}: {migration.name}",
+                        file=sys.stderr,
+                    )
+                print(
+                    "Take a backup, then run the explicit migrate command:"
+                    " python -m backend migrate --db <database path>"
+                    " --backup-dir <backup directory>",
+                    file=sys.stderr,
+                )
+                return 2
+            connection = connect(
+                database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
+            )
+        else:
+            connection = open_read_only(database)
+            pending = pending_migrations(connection)
+            if pending:
+                print("pending migrations:")
+                for migration in pending:
+                    print(f"{migration.version}: {migration.name}")
+        result = correct_person_discord_id(
+            connection,
+            roll_number=roll_number,
+            new_discord_user_id=discord_user_id,
+            reason=reason,
+            now=now,
+            commit=commit,
+            allow_rounded_discord_id=allow_rounded,
+        )
+    except PersonCorrectionError as error:
+        print(f"roster-correct failed: {error}", file=sys.stderr)
+        return 2
+    except (RosterError, MigrationError, ConfigError) as error:
+        print(f"roster-correct failed: {error}", file=sys.stderr)
+        return 2
+    except sqlite3.Error:
+        print(
+            "roster-correct failed: the database could not complete the"
+            " correction; nothing was written",
+            file=sys.stderr,
+        )
+        return 2
+    finally:
+        if connection is not None:
+            connection.close()
+
+    if result.committed:
+        line = (
+            f"mode=committed category={result.category}"
+            f" updated={result.updated}"
+            f" sessions_revoked={result.sessions_revoked}"
+            f" challenges_consumed={result.challenges_consumed}"
+        )
+    else:
+        line = (
+            f"mode=dry-run category={result.category}"
+            f" updated={result.updated} would_update=1"
+            f" sessions_to_revoke={result.sessions_revoked}"
+            f" challenges_to_consume={result.challenges_consumed}"
+        )
+    if result.override_used:
+        line += f" override={CORRECTION_ROUNDED_DISCORD_ID}"
+    print(line)
+    return 0
 
 
 def _parse_vertical_load_args(
@@ -1728,6 +1917,12 @@ def main(
         return _run_roster_load(
             args[1:], config=load_config() if config is None else config
         )
+    if args and args[0] == "roster-correct":
+        return _run_roster_correct(
+            args[1:],
+            config=load_config() if config is None else config,
+            now=(_utc_now if now is None else now)(),
+        )
     if args and args[0] == "vertical-load":
         return _run_vertical_load(
             args[1:], config=load_config() if config is None else config
@@ -1761,8 +1956,8 @@ def main(
     print(
         "ASEC backend (Phase 0). Use --version, 'discord-smoke', 'run-live',"
         " 'deliver', 'import-groups', 'roster-check', 'roster-load',"
-        " 'vertical-load', 'seed-fake', 'demo-pipeline', 'serve-api', 'export'"
-        " 'backup', 'restore', 'migrate' or 'openapi'.",
+        " 'roster-correct', 'vertical-load', 'seed-fake', 'demo-pipeline',"
+        " 'serve-api', 'export' 'backup', 'restore', 'migrate' or 'openapi'.",
         file=sys.stderr,
     )
     return 2

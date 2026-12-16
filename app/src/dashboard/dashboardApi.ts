@@ -1,5 +1,6 @@
 import { ApiClient } from '../api/client';
 import {
+  AdminDashboardResponse,
   AhDashboardResponse,
   ApprovalDecisionRequest,
   ApprovalDecisionResponse,
@@ -213,9 +214,65 @@ export function isAhDashboardResponse(
   );
 }
 
+function isNumberMap(value: unknown): value is Record<string, number> {
+  return isRecord(value) && Object.values(value).every(isNumber);
+}
+
+function isAdminDashboardResponse(
+  value: unknown,
+): value is AdminDashboardResponse {
+  if (!isRecord(value)) {
+    return false;
+  }
+  return (
+    hasRecordFields(
+      value.messages,
+      ['total', 'last_24h', 'unknown_sender_last_24h'],
+      isNumber,
+    ) &&
+    isNumberMap(value.buckets) &&
+    hasRecordFields(
+      value.relevance,
+      ['relevant', 'irrelevant', 'failed', 'unclassified'],
+      isNumber,
+    ) &&
+    hasRecordFields(
+      value.proposals,
+      ['pending_review', 'accepted', 'rejected'],
+      isNumber,
+    ) &&
+    isRecord(value.tasks) &&
+    isNumber(value.tasks.total) &&
+    isNumberMap(value.tasks.by_status) &&
+    Array.isArray(value.tasks.by_vertical) &&
+    value.tasks.by_vertical.every(
+      (item) =>
+        isRecord(item) &&
+        isNumber(item.vertical_id) &&
+        isNumber(item.total) &&
+        isNumberMap(item.by_status),
+    ) &&
+    hasRecordFields(
+      value.notifications,
+      ['pending', 'delivered', 'retrying', 'exhausted', 'no_endpoint'],
+      isNumber,
+    ) &&
+    isRecord(value.backlog) &&
+    isNumber(value.backlog.unprocessed_buckets) &&
+    isNullableNumber(value.backlog.oldest_age_seconds) &&
+    hasRecordFields(value.otp, ['failed_last_24h'], isNumber) &&
+    hasRecordFields(
+      value.system,
+      ['processing_paused', 'delivery_paused'],
+      isBoolean,
+    )
+  );
+}
+
 export interface DashboardApi {
   volunteer(token: string): Promise<VolunteerDashboardResponse>;
   ah(token: string): Promise<AhDashboardResponse>;
+  admin(token: string): Promise<AdminDashboardResponse>;
   verticals(token: string): Promise<VerticalListResponse>;
   ahs(token: string, verticalId: number): Promise<VerticalAhListResponse>;
   approvals(token: string): Promise<ApprovalsResponse>;
@@ -249,6 +306,16 @@ export class HttpDashboardApi implements DashboardApi {
       token,
     });
     if (!isAhDashboardResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async admin(token: string): Promise<AdminDashboardResponse> {
+    const response = await this.client.get<unknown>(ENDPOINTS.adminDashboard, {
+      token,
+    });
+    if (!isAdminDashboardResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

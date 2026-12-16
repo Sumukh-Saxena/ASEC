@@ -105,7 +105,8 @@ def _roll_number_index(
         "SELECT id, roll_number FROM person WHERE roll_number IS NOT NULL"
     ).fetchall():
         roll_number = str(row["roll_number"])
-        index[hashlib.sha256(roll_number.encode("utf-8")).hexdigest()] = (
+        canonical = roll_number.strip().casefold()
+        index[hashlib.sha256(canonical.encode("utf-8")).hexdigest()] = (
             int(row["id"]),
             roll_number,
         )

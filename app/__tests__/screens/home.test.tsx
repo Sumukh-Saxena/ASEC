@@ -63,10 +63,11 @@ jest.mock('@react-navigation/native-stack', () => {
     },
   };
 });
-import { ApprovalRequest, CoordinationTrackingResponse, EscalationListResponse } from '../../src/api/contract';
+import { AdminDashboardResponse, ApprovalRequest, CoordinationTrackingResponse, EscalationListResponse } from '../../src/api/contract';
 import { SessionController } from '../../src/auth/sessionController';
 import { CoordinationApi } from '../../src/coordination/coordinationApi';
 import { DashboardApi } from '../../src/dashboard/dashboardApi';
+import { FestivalApi } from '../../src/festival/festivalApi';
 import { RootNavigator } from '../../src/navigation/RootNavigator';
 import { getRoleHomeConfig, HomeActionKey } from '../../src/roles/roleConfig';
 import { HomeScreen } from '../../src/screens/HomeScreen';
@@ -90,6 +91,7 @@ const actionLabels: Record<HomeActionKey, string> = {
   assignedFestivalTasks: 'Tasks from FC',
   coordination: 'Coordination',
   escalations: 'Escalations',
+  adminDashboard: 'Admin dashboard',
 };
 
 describe('HomeScreen', () => {
@@ -192,6 +194,63 @@ describe('HomeScreen', () => {
     }
   });
 
+  it('renders Admin dashboard for Admin only and loads it from the server', async () => {
+    const adminPayload: AdminDashboardResponse = {
+      messages: { total: 30, last_24h: 4, unknown_sender_last_24h: 2 },
+      buckets: { PENDING: 3 },
+      relevance: { relevant: 8, irrelevant: 2, failed: 1, unclassified: 1 },
+      proposals: { pending_review: 2, accepted: 9, rejected: 1 },
+      tasks: { total: 8, by_status: { NOT_STARTED: 3 }, by_vertical: [] },
+      notifications: {
+        pending: 1,
+        delivered: 46,
+        retrying: 2,
+        exhausted: 0,
+        no_endpoint: 1,
+      },
+      backlog: { unprocessed_buckets: 3, oldest_age_seconds: 120 },
+      otp: { failed_last_24h: 1 },
+      system: { processing_paused: false, delivery_paused: true },
+    };
+    const dashboardApi = {
+      verticals: jest.fn(async () => ({ verticals: [] })),
+      admin: jest.fn(async () => adminPayload),
+    } as unknown as DashboardApi;
+    const controller = {
+      getToken: jest.fn(async () => 'session-token'),
+      signOut: jest.fn(),
+    } as unknown as SessionController;
+
+    const admin = await render(
+      <RootNavigator
+        controller={controller}
+        state={{
+          status: 'signedIn',
+          me: { id: 1, name: 'Admin One', role: 'Admin', vertical_ids: [] },
+        }}
+        dashboardApi={dashboardApi}
+      />,
+    );
+    await fireEvent.press(await screen.findByText('Admin dashboard'));
+    await waitFor(() =>
+      expect(screen.getByText('Messages total: 30')).toBeTruthy(),
+    );
+    expect(dashboardApi.admin).toHaveBeenCalledWith('session-token');
+    await admin.unmount();
+
+    await render(
+      <RootNavigator
+        controller={controller}
+        state={{
+          status: 'signedIn',
+          me: { id: 7, name: 'Vol One', role: 'Volunteer', vertical_ids: [1] },
+        }}
+        dashboardApi={dashboardApi}
+      />,
+    );
+    expect(screen.queryByText('Admin dashboard')).toBeNull();
+  });
+
   it('navigates an FCO to Approvals and shows the pending-count badge', async () => {
     const pending: ApprovalRequest = {
       request_id: 5,
@@ -249,6 +308,71 @@ describe('HomeScreen', () => {
     await waitFor(() =>
       expect(screen.getByText('No pending approvals.')).toBeTruthy(),
     );
+  });
+
+  it('opens Compose and Sent from Announcements for FC/FCO only', async () => {
+    const festivalApi = {
+      announcementFeed: jest.fn(async () => ({ announcements: [] })),
+      sentAnnouncements: jest.fn(async () => ({ announcements: [] })),
+    } as unknown as FestivalApi;
+    const dashboardApi = {
+      verticals: jest.fn(async () => ({ verticals: [] })),
+    } as unknown as DashboardApi;
+    const controller = {
+      getToken: jest.fn(async () => 'session-token'),
+      signOut: jest.fn(),
+    } as unknown as SessionController;
+
+    const fc = await render(
+      <RootNavigator
+        controller={controller}
+        state={{
+          status: 'signedIn',
+          me: { id: 20, name: 'Festival Chief', role: 'FC', vertical_ids: [] },
+        }}
+        dashboardApi={dashboardApi}
+        festivalApi={festivalApi}
+      />,
+    );
+    await fireEvent.press(await screen.findByText('Announcements'));
+    await waitFor(() => expect(screen.getByText('No announcements yet.')).toBeTruthy());
+    await fireEvent.press(screen.getByText('Compose announcement'));
+    expect(screen.getByTestId('announcement-content')).toBeTruthy();
+    await fc.unmount();
+
+    const fco = await render(
+      <RootNavigator
+        controller={controller}
+        state={{
+          status: 'signedIn',
+          me: { id: 21, name: 'Coordinator One', role: 'FCO', vertical_ids: [] },
+        }}
+        dashboardApi={dashboardApi}
+        festivalApi={festivalApi}
+      />,
+    );
+    await fireEvent.press(await screen.findByText('Announcements'));
+    await waitFor(() => expect(screen.getByText('No announcements yet.')).toBeTruthy());
+    await fireEvent.press(screen.getByText('Sent announcements'));
+    await waitFor(() => expect(festivalApi.sentAnnouncements).toHaveBeenCalledWith('session-token'));
+    await fco.unmount();
+
+    const head = await render(
+      <RootNavigator
+        controller={controller}
+        state={{
+          status: 'signedIn',
+          me: { id: 8, name: 'Head Two', role: 'Head', vertical_ids: [1] },
+        }}
+        dashboardApi={dashboardApi}
+        festivalApi={festivalApi}
+      />,
+    );
+    await fireEvent.press(await screen.findByText('Announcements'));
+    await waitFor(() => expect(screen.getByText('No announcements yet.')).toBeTruthy());
+    expect(screen.queryByText('Compose announcement')).toBeNull();
+    expect(screen.queryByText('Sent announcements')).toBeNull();
+    await head.unmount();
   });
 });
 

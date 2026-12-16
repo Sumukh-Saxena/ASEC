@@ -65,6 +65,7 @@ describe('U4 role mapping and HomeScreen', () => {
       'settings',
     ]);
     expect(getRoleHomeConfig('Admin').actions).toEqual([
+      'adminDashboard',
       'announcements',
       'notifications',
       'settings',
@@ -197,6 +198,7 @@ describe('U4 role mapping and HomeScreen', () => {
 
   it('renders Admin home with Notifications, unsupported note, and Sign out', async () => {
       const role = 'Admin';
+      const onAdminDashboard = jest.fn();
       const onNotifications = jest.fn();
       const onSignOut = jest.fn();
 
@@ -204,13 +206,16 @@ describe('U4 role mapping and HomeScreen', () => {
         <HomeScreen
           me={{ id: 1, name: 'Lead', role, vertical_ids: [1] }}
           onSignOut={onSignOut}
+          onOpenAdminDashboard={onAdminDashboard}
           onOpenNotifications={onNotifications}
         />,
       );
 
       expect(screen.getByText(/not in this version/i)).toBeTruthy();
+      await fireEvent.press(screen.getByText('Admin dashboard'));
       await fireEvent.press(screen.getByText('Notifications'));
       await fireEvent.press(screen.getByText('Sign out'));
+      expect(onAdminDashboard).toHaveBeenCalledTimes(1);
       expect(onNotifications).toHaveBeenCalledTimes(1);
       expect(onSignOut).toHaveBeenCalledTimes(1);
   });

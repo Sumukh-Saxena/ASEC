@@ -135,6 +135,42 @@ describe('S5b festival screens', () => {
     },
   );
 
+  it('offers compose and sent entry points in the feed only when management is allowed', async () => {
+    const onOpenCompose = jest.fn();
+    const onOpenSent = jest.fn();
+    const api = baseApi();
+    const { unmount } = await render(
+      <FestivalAnnouncementsScreen
+        api={api}
+        mode="feed"
+        verticals={verticals}
+        getToken={getToken}
+        canManage
+        onOpenCompose={onOpenCompose}
+        onOpenSent={onOpenSent}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText(announcement.content)).toBeTruthy());
+
+    await fireEvent.press(screen.getByText('Compose announcement'));
+    await fireEvent.press(screen.getByText('Sent announcements'));
+    expect(onOpenCompose).toHaveBeenCalledTimes(1);
+    expect(onOpenSent).toHaveBeenCalledTimes(1);
+    await unmount();
+
+    await render(
+      <FestivalAnnouncementsScreen
+        api={api}
+        mode="feed"
+        verticals={verticals}
+        getToken={getToken}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText(announcement.content)).toBeTruthy());
+    expect(screen.queryByText('Compose announcement')).toBeNull();
+    expect(screen.queryByText('Sent announcements')).toBeNull();
+  });
+
   it('publishes to selected verticals or all verticals with exclusive modes', async () => {
     const api = baseApi();
     await render(

@@ -10,6 +10,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import MIGRATIONS_DIR, apply_migrations
+from tests.migration_expectations import LATEST_MIGRATION_VERSION
 
 
 def _through_34(tmp_path: Path) -> Path:
@@ -25,7 +26,9 @@ def test_0035_adds_task_escalation_and_append_only_actions(tmp_path: Path) -> No
     connection = connect(tmp_path / "fcfco-escalations.db")
     try:
         apply_migrations(connection, directory=_through_34(tmp_path))
-        assert apply_migrations(connection) == [35]
+        assert apply_migrations(connection) == list(
+            range(35, LATEST_MIGRATION_VERSION + 1)
+        )
         tables = {
             str(row["name"])
             for row in connection.execute(

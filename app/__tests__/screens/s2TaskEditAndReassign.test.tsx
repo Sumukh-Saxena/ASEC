@@ -140,6 +140,7 @@ function makeFakeDashboardApi(
     } as DashboardHeadResponse)),
     manager: jest.fn(async () => ({ manager: null })),
     ahs: jest.fn(async () => ({ ahs: [] })),
+    admin: jest.fn(),
   };
 }
 
@@ -548,6 +549,7 @@ describe('S2 reassign', () => {
       head: jest.fn(),
       manager: jest.fn(async () => ({ manager: null })),
       ahs: jest.fn(async () => ({ ahs: [] })),
+      admin: jest.fn(),
     };
     const tasksApi = makeFakeTasksApi();
     await renderDetail(CREATOR_AH, tasksApi, dashboardApi);
