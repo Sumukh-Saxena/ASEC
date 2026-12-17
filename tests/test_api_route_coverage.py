@@ -79,6 +79,7 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "FESTIVAL_HEADS_DIRECTORY": {"FC", "FCO"},
         "AH_CONTACT_LOOKUP": {"FCO"},
         "COORDINATION_TRACKING": {"FCO"},
+        "COORDINATION_TASK_READ": {"FCO"},
         "COORDINATION_NUDGE": {"FCO"},
         "FESTIVAL_TASK_CREATE": {"FC"},
         "FESTIVAL_TASK_ASSIGNEES": {"FC"},

@@ -485,6 +485,70 @@ export interface CoordinationTrackingResponse {
   outstanding_tasks: CoordinationOutstandingTask[];
 }
 
+export interface CoordinationTaskCreator {
+  person_id: number;
+  name: string;
+  role: string;
+}
+
+export interface CoordinationTaskWorkCounts {
+  accepted: number;
+  not_started: number;
+  in_progress: number;
+  completed: number;
+}
+
+export interface CoordinationTaskStateHistoryEntry {
+  id: number;
+  field_name: string;
+  old_value: string | null;
+  new_value: string | null;
+  reason: string | null;
+  changed_at: string;
+}
+
+export interface CoordinationTaskApprovalSummary {
+  request_id: number;
+  decision: string | null;
+  decision_message: string | null;
+  decider_name: string | null;
+  decider_role: string | null;
+  decided_at: string | null;
+  created_at: string;
+  stale: boolean;
+}
+
+export interface CoordinationTaskEscalationSummary {
+  id: number;
+  title: string;
+  status: EscalationStatus;
+  raised_at: string;
+}
+
+export interface CoordinationTaskDetail {
+  task_id: number;
+  description: string;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  creator: CoordinationTaskCreator;
+  approval_state: string;
+  cancellation: string;
+  assignment_mode: string;
+  people_needed: number | null;
+  people_needed_unlimited: boolean;
+  created_at: string;
+  approval_request: CoordinationTaskApprovalSummary | null;
+  work_status_counts: CoordinationTaskWorkCounts;
+  state_history: CoordinationTaskStateHistoryEntry[];
+  escalation: CoordinationTaskEscalationSummary | null;
+}
+
+export interface CoordinationTaskDetailResponse {
+  task: CoordinationTaskDetail;
+}
+
 export type CoordinationItemType = 'APPROVAL_REQUEST' | 'TASK';
 
 export interface NudgeRequest {
@@ -589,6 +653,7 @@ export interface EscalationResponse {
 
 export interface EscalationStatusRequest {
   status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>;
+  note?: string;
 }
 
 export interface EscalationActionRequest {
@@ -613,6 +678,10 @@ export function festivalTaskCancelPath(taskId: number): string {
 
 export function escalationPath(escalationId: number): string {
   return `/coordination/escalations/${escalationId}`;
+}
+
+export function coordinationTaskPath(taskId: number): string {
+  return `/coordination/tasks/${taskId}`;
 }
 
 export function escalationStatusPath(escalationId: number): string {
@@ -1032,6 +1101,12 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/coordination/tracking',
     operation: 'coordination_tracking_coordination_tracking_get',
+    sessionBearing: true,
+  },
+  coordinationTaskDetail: {
+    method: 'GET',
+    path: '/coordination/tasks/{task_id}',
+    operation: 'get_coordination_task_detail_coordination_tasks__task_id__get',
     sessionBearing: true,
   },
   coordinationNudge: {

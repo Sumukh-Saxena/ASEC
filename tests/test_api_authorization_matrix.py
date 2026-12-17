@@ -930,6 +930,7 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "APPROVAL_DECIDE",
             "APPROVAL_OVERRIDE",
             "COORDINATION_TRACKING",
+            "COORDINATION_TASK_READ",
             "COORDINATION_NUDGE",
             "FESTIVAL_OVERVIEW",
             "FESTIVAL_HEADS_DIRECTORY",

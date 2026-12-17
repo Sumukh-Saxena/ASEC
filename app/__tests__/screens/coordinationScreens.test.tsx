@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import {
   CoordinationPendingRequest,
+  CoordinationTaskDetail,
   CoordinationTrackingResponse,
   Escalation,
 } from '../../src/api/contract';
 import { CoordinationApi } from '../../src/coordination/coordinationApi';
 import {
   CoordinationScreen,
+  CoordinationTaskDetailScreen,
   ESCALATION_STEPS,
   EscalationDetailScreen,
   EscalationInboxScreen,
@@ -108,9 +110,60 @@ const tracking: CoordinationTrackingResponse = {
 
 const getToken = async () => 'token';
 
+const taskDetailSample: CoordinationTaskDetail = {
+  task_id: 22,
+  description: 'Deliver barriers',
+  source_vertical_id: 1,
+  source_vertical_name: 'Logistics',
+  responsible_vertical_id: 2,
+  responsible_vertical_name: 'Security',
+  creator: { person_id: 2, name: 'Head One', role: 'Head' },
+  approval_state: 'NOT_REQUIRED',
+  cancellation: 'ACTIVE',
+  assignment_mode: 'OPEN',
+  people_needed: 3,
+  people_needed_unlimited: false,
+  created_at: '2026-12-14T10:00:00+00:00',
+  approval_request: null,
+  work_status_counts: {
+    accepted: 2,
+    not_started: 1,
+    in_progress: 1,
+    completed: 0,
+  },
+  state_history: [
+    {
+      id: 1,
+      field_name: 'work_status',
+      old_value: 'NOT_STARTED',
+      new_value: 'IN_PROGRESS',
+      reason: null,
+      changed_at: '2026-12-14T11:00:00+00:00',
+    },
+  ],
+  escalation: {
+    id: 9,
+    title: 'Need barrier handover alignment',
+    status: 'ESCALATED_TO_FCO',
+    raised_at: '2026-12-14T10:30:00+00:00',
+  },
+};
+
 function baseApi(overrides: Partial<CoordinationApi> = {}): CoordinationApi {
   return {
     tracking: jest.fn(async () => tracking),
+    taskDetail: jest.fn(async () => ({ task: taskDetailSample })),
+    overrideApproval: jest.fn(async () => ({
+      request_id: 6,
+      task_id: 23,
+      decision: 'APPROVED' as const,
+      message: 'FCO override',
+      decided_by: 21,
+      decided_at: '2026-12-14T12:00:00+00:00',
+      approval_state: 'APPROVED' as const,
+      changed: true,
+      notified: 1,
+    })),
     nudge: jest.fn(async () => ({
       item_type: 'APPROVAL_REQUEST' as const,
       item_id: 5,
@@ -552,5 +605,132 @@ describe('S5c coordination screens', () => {
       ),
     );
     expect(screen.queryByTestId('escalation-advance')).toBeNull();
+  });
+
+  it('renders read-only cross-vertical task detail and links to escalation', async () => {
+    const api = baseApi();
+    const onOpenEscalation = jest.fn();
+    await render(
+      <CoordinationTaskDetailScreen
+        api={api}
+        taskId={22}
+        getToken={getToken}
+        onBack={jest.fn()}
+        onOpenEscalation={onOpenEscalation}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('coordination-task-description')).toBeTruthy(),
+    );
+    expect(screen.getByTestId('coordination-task-creator').props.children).toEqual([
+      'Created by ',
+      'Head One',
+      ' (',
+      'Head',
+      ')',
+    ]);
+    expect(screen.getByTestId('coordination-task-approval').props.children).toBe(
+      'Approval not required',
+    );
+    expect(screen.getByTestId('coordination-task-counts')).toBeTruthy();
+    await fireEvent.press(
+      screen.getByTestId('coordination-task-open-escalation'),
+    );
+    expect(onOpenEscalation).toHaveBeenCalledWith(9);
+  });
+
+  it('confirms before overriding a denied request in tracking and links to task detail', async () => {
+    const api = baseApi({
+      tracking: jest.fn(async () => ({
+        ...tracking,
+        decided_requests: [
+          {
+            ...tracking.decided_requests[0],
+            decision: 'DENIED',
+          },
+        ],
+      })),
+    });
+    const onOpenTaskDetail = jest.fn();
+    await render(
+      <CoordinationScreen
+        api={api}
+        getToken={getToken}
+        onOpenTaskDetail={onOpenTaskDetail}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('coordination-override-start-6')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('coordination-view-task-pending-5'));
+    expect(onOpenTaskDetail).toHaveBeenCalledWith(22);
+
+    await fireEvent.press(screen.getByTestId('coordination-override-start-6'));
+    expect(api.overrideApproval).not.toHaveBeenCalled();
+    await fireEvent.changeText(
+      screen.getByTestId('coordination-override-note-6'),
+      'Approved after alignment',
+    );
+    await fireEvent.press(screen.getByTestId('coordination-override-confirm-6'));
+    await waitFor(() =>
+      expect(api.overrideApproval).toHaveBeenCalledWith(
+        'token',
+        6,
+        { decision: 'APPROVED', message: 'Approved after alignment' },
+        expect.any(String),
+      ),
+    );
+  });
+
+  it('requires a resolution note when resolving an escalation without prior notes and supports heads contact/nudge/override', async () => {
+    const deniedCoordination: Escalation = {
+      ...escalation,
+      status: 'COORDINATION_IN_PROGRESS',
+      approval_request_id: 6,
+      task: { ...escalation.task!, approval_state: 'DENIED' },
+      history: [],
+    };
+    const api = baseApi({
+      escalation: jest.fn(async () => ({ escalation: deniedCoordination })),
+    });
+    const onOpenHeadsContacts = jest.fn();
+    const onOpenTaskDetail = jest.fn();
+    await render(
+      <EscalationDetailScreen
+        api={api}
+        escalationId={9}
+        getToken={getToken}
+        onBack={jest.fn()}
+        onOpenTaskDetail={onOpenTaskDetail}
+        onOpenHeadsContacts={onOpenHeadsContacts}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-advance')).toBeTruthy(),
+    );
+    expect(screen.getByTestId('escalation-advance').props.accessibilityState?.disabled).toBe(true);
+
+    await fireEvent.press(screen.getByTestId('escalation-heads-contacts'));
+    expect(onOpenHeadsContacts).toHaveBeenCalledWith([1, 2]);
+    await fireEvent.press(screen.getByTestId('escalation-view-task'));
+    expect(onOpenTaskDetail).toHaveBeenCalledWith(22);
+
+    await fireEvent.press(screen.getByTestId('escalation-override-start'));
+    await fireEvent.press(screen.getByTestId('escalation-override-confirm'));
+    await waitFor(() => expect(api.overrideApproval).toHaveBeenCalledTimes(1));
+
+    await fireEvent.changeText(
+      screen.getByTestId('escalation-resolve-note'),
+      'Both verticals confirmed schedule',
+    );
+    await fireEvent.press(screen.getByTestId('escalation-advance'));
+    await waitFor(() =>
+      expect(api.updateEscalationStatus).toHaveBeenCalledWith(
+        'token',
+        9,
+        { status: 'RESOLVED', note: 'Both verticals confirmed schedule' },
+        expect.any(String),
+      ),
+    );
   });
 });

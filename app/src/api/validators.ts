@@ -1,6 +1,8 @@
 import {
   AhContactsResponse,
   ApprovalDecisionResponse,
+  CoordinationTaskDetail,
+  CoordinationTaskDetailResponse,
   CoordinationTrackingResponse,
   Escalation,
   EscalationListResponse,
@@ -197,6 +199,30 @@ export function isApprovalDecisionResponse(
     isBoolean(value.changed) &&
     isNumber(value.notified)
   );
+}
+
+function isCoordinationTaskDetail(value: unknown): value is CoordinationTaskDetail {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isString(value.description) &&
+    isNumber(value.source_vertical_id) &&
+    isString(value.source_vertical_name) &&
+    isNumber(value.responsible_vertical_id) &&
+    isString(value.responsible_vertical_name) &&
+    isRecord(value.creator) &&
+    isString(value.creator.name) &&
+    isString(value.creator.role) &&
+    isString(value.approval_state) &&
+    isRecord(value.work_status_counts) &&
+    Array.isArray(value.state_history)
+  );
+}
+
+export function isCoordinationTaskDetailResponse(
+  value: unknown,
+): value is CoordinationTaskDetailResponse {
+  return isRecord(value) && isCoordinationTaskDetail(value.task);
 }
 
 export function isCoordinationTrackingResponse(

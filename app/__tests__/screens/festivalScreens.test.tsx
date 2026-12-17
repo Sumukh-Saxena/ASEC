@@ -192,6 +192,80 @@ describe('S5b festival screens', () => {
     ));
   });
 
+  it('calls onPublished after compose success and reloads sent announcements when refreshKey changes', async () => {
+    const api = baseApi();
+    const onPublished = jest.fn();
+    await render(
+      <FestivalAnnouncementsScreen
+        api={api}
+        mode="compose"
+        verticals={verticals}
+        getToken={getToken}
+        canManage
+        onPublished={onPublished}
+      />,
+    );
+    await fireEvent.changeText(
+      screen.getByTestId('announcement-content'),
+      'FCO Logistics update',
+    );
+    await fireEvent.press(screen.getByText('Logistics'));
+    await fireEvent.press(screen.getByTestId('announcement-publish'));
+    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1));
+
+    const sentRender = await render(
+      <FestivalAnnouncementsScreen
+        api={api}
+        mode="sent"
+        verticals={verticals}
+        getToken={getToken}
+        canManage
+        refreshKey={0}
+      />,
+    );
+    await waitFor(() => expect(api.sentAnnouncements).toHaveBeenCalledTimes(1));
+    await sentRender.rerender(
+      <FestivalAnnouncementsScreen
+        api={api}
+        mode="sent"
+        verticals={verticals}
+        getToken={getToken}
+        canManage
+        refreshKey={1}
+      />,
+    );
+    await waitFor(() => expect(api.sentAnnouncements).toHaveBeenCalledTimes(2));
+  });
+
+  it('opens a Head vertical AH contacts only on explicit tap', async () => {
+    const api = baseApi({
+      heads: jest.fn(async () => ({
+        heads: [
+          {
+            person_id: 12,
+            name: 'Head One',
+            phone: '+910000000001',
+            verticals: [{ vertical_id: 4, name: 'Logistics' }],
+          },
+        ],
+      })),
+    });
+    const onSelectVerticalAhContacts = jest.fn();
+    await render(
+      <FestivalHeadsDirectoryScreen
+        api={api}
+        getToken={getToken}
+        onSelectVerticalAhContacts={onSelectVerticalAhContacts}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('head-ah-contacts-12-4')).toBeTruthy(),
+    );
+    expect(onSelectVerticalAhContacts).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('head-ah-contacts-12-4'));
+    expect(onSelectVerticalAhContacts).toHaveBeenCalledWith(4);
+  });
+
   it('lets FC cancel assigned tasks without exposing reassignment', async () => {
     const api = baseApi();
     await render(

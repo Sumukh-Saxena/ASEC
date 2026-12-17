@@ -12,6 +12,7 @@ import {
   CoordinationDecidedRequest,
   CoordinationOutstandingTask,
   CoordinationPendingRequest,
+  CoordinationTaskDetail,
   CoordinationTrackingResponse,
   Escalation,
   EscalationStatus,
@@ -189,9 +190,11 @@ function trackingStatusKind(
 export function CoordinationScreen({
   api,
   getToken,
+  onOpenTaskDetail,
 }: {
   api: CoordinationApi;
   getToken: GetToken;
+  onOpenTaskDetail?: (taskId: number) => void;
 }) {
   const [tracking, setTracking] = useState<CoordinationTrackingResponse | null>(
     null,
@@ -199,6 +202,11 @@ export function CoordinationScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [message, setMessage] = useState('');
+  const [overrideRequestId, setOverrideRequestId] = useState<number | null>(
+    null,
+  );
+  const [overrideNote, setOverrideNote] = useState('');
+  const [overrideBusy, setOverrideBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -235,6 +243,38 @@ export function CoordinationScreen({
       }
     },
     [api, getToken],
+  );
+
+  const confirmOverride = useCallback(
+    async (requestId: number) => {
+      if (overrideBusy) {
+        return;
+      }
+      setOverrideBusy(true);
+      setMessage('');
+      try {
+        const token = await requireToken(getToken);
+        const trimmed = overrideNote.trim();
+        await api.overrideApproval(
+          token,
+          requestId,
+          {
+            decision: 'APPROVED',
+            ...(trimmed ? { message: trimmed } : {}),
+          },
+          newIdempotencyKey(),
+        );
+        setOverrideRequestId(null);
+        setOverrideNote('');
+        setMessage('Request override approved.');
+        await load();
+      } catch (caught) {
+        setMessage(errorText(caught, 'Could not override the denial.'));
+      } finally {
+        setOverrideBusy(false);
+      }
+    },
+    [api, getToken, load, overrideBusy, overrideNote],
   );
 
   if (loading) {
@@ -317,11 +357,22 @@ export function CoordinationScreen({
                     );
                   }}
                 />
+                {onOpenTaskDetail ? (
+                  <Button
+                    variant="secondary"
+                    label="View task"
+                    testID={`coordination-view-task-pending-${item.request_id}`}
+                    onPress={() => onOpenTaskDetail(item.task_id)}
+                  />
+                ) : null}
               </View>
             );
           }
           if (entry.kind === 'decided') {
             const item = entry.item;
+            const isDenied =
+              item.decision.trim().toUpperCase() === 'DENIED';
+            const confirmingOverride = overrideRequestId === item.request_id;
             return (
               <View
                 key={entry.key}
@@ -341,6 +392,62 @@ export function CoordinationScreen({
                 <Text style={styles.meta}>{item.decided_at}</Text>
                 {item.decision_message ? (
                   <Text style={styles.meta}>{item.decision_message}</Text>
+                ) : null}
+                {onOpenTaskDetail ? (
+                  <Button
+                    variant="secondary"
+                    label="View task"
+                    testID={`coordination-view-task-decided-${item.request_id}`}
+                    onPress={() => onOpenTaskDetail(item.task_id)}
+                  />
+                ) : null}
+                {isDenied && !confirmingOverride ? (
+                  <Button
+                    variant="secondary"
+                    label="Override denial"
+                    testID={`coordination-override-start-${item.request_id}`}
+                    onPress={() => {
+                      setOverrideRequestId(item.request_id);
+                      setOverrideNote('');
+                    }}
+                  />
+                ) : null}
+                {isDenied && confirmingOverride ? (
+                  <View
+                    testID={`coordination-override-panel-${item.request_id}`}
+                    style={styles.actionForm}
+                  >
+                    <Text style={styles.meta}>
+                      Confirm overriding this denied request to Approved?
+                    </Text>
+                    <TextInput
+                      testID={`coordination-override-note-${item.request_id}`}
+                      value={overrideNote}
+                      onChangeText={setOverrideNote}
+                      placeholder="Override reason (optional)"
+                      style={styles.input}
+                    />
+                    <Button
+                      label="Confirm approve override"
+                      testID={`coordination-override-confirm-${item.request_id}`}
+                      disabled={overrideBusy}
+                      onPress={() => {
+                        confirmOverride(item.request_id).catch(
+                          () => undefined,
+                        );
+                      }}
+                    />
+                    <Button
+                      variant="secondary"
+                      label="Cancel"
+                      testID={`coordination-override-cancel-${item.request_id}`}
+                      disabled={overrideBusy}
+                      onPress={() => {
+                        setOverrideRequestId(null);
+                        setOverrideNote('');
+                      }}
+                    />
+                  </View>
                 ) : null}
               </View>
             );
@@ -380,6 +487,14 @@ export function CoordinationScreen({
                   nudge('TASK', item.task_id).catch(() => undefined);
                 }}
               />
+              {onOpenTaskDetail ? (
+                <Button
+                  variant="secondary"
+                  label="View task"
+                  testID={`coordination-view-task-outstanding-${item.task_id}`}
+                  onPress={() => onOpenTaskDetail(item.task_id)}
+                />
+              ) : null}
             </View>
           );
         })
@@ -513,16 +628,23 @@ export function EscalationDetailScreen({
   escalationId,
   getToken,
   onBack,
+  onOpenTaskDetail,
+  onOpenHeadsContacts,
 }: {
   api: CoordinationApi;
   escalationId: number;
   getToken: GetToken;
   onBack: () => void;
+  onOpenTaskDetail?: (taskId: number) => void;
+  onOpenHeadsContacts?: (verticalIds: number[]) => void;
 }) {
   const [escalation, setEscalation] = useState<Escalation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [details, setDetails] = useState('');
+  const [resolveNote, setResolveNote] = useState('');
+  const [confirmingOverride, setConfirmingOverride] = useState(false);
+  const [overrideNote, setOverrideNote] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -545,7 +667,10 @@ export function EscalationDetailScreen({
   }, [load]);
 
   const advance = useCallback(
-    async (status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>) => {
+    async (
+      status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>,
+      note?: string,
+    ) => {
       setBusy(true);
       setMessage('');
       try {
@@ -553,9 +678,12 @@ export function EscalationDetailScreen({
         await api.updateEscalationStatus(
           token,
           escalationId,
-          { status },
+          note ? { status, note } : { status },
           newIdempotencyKey(),
         );
+        if (note) {
+          setResolveNote('');
+        }
         await load();
       } catch (caught) {
         setMessage(errorText(caught, 'Could not update the escalation.'));
@@ -565,6 +693,66 @@ export function EscalationDetailScreen({
     },
     [api, escalationId, getToken, load],
   );
+
+  const nudgeEscalation = useCallback(async () => {
+    if (!escalation?.task || busy) {
+      return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const token = await requireToken(getToken);
+      const useApproval =
+        Boolean(escalation.approval_request_id) &&
+        escalation.task.approval_state === 'PENDING';
+      const result = await api.nudge(
+        token,
+        {
+          item_type: useApproval ? 'APPROVAL_REQUEST' : 'TASK',
+          item_id: useApproval
+            ? Number(escalation.approval_request_id)
+            : escalation.task.id,
+        },
+        newIdempotencyKey(),
+      );
+      setMessage(
+        `Nudged ${result.notified}, skipped ${result.skipped_person_ids.length}`,
+      );
+    } catch (caught) {
+      setMessage(errorText(caught, 'Could not send the nudge.'));
+    } finally {
+      setBusy(false);
+    }
+  }, [api, busy, escalation, getToken]);
+
+  const confirmEscalationOverride = useCallback(async () => {
+    if (!escalation?.approval_request_id || busy) {
+      return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const token = await requireToken(getToken);
+      const trimmed = overrideNote.trim();
+      await api.overrideApproval(
+        token,
+        escalation.approval_request_id,
+        {
+          decision: 'APPROVED',
+          ...(trimmed ? { message: trimmed } : {}),
+        },
+        newIdempotencyKey(),
+      );
+      setConfirmingOverride(false);
+      setOverrideNote('');
+      setMessage('Request override approved.');
+      await load();
+    } catch (caught) {
+      setMessage(errorText(caught, 'Could not override the denial.'));
+    } finally {
+      setBusy(false);
+    }
+  }, [api, busy, escalation, getToken, load, overrideNote]);
 
   const saveAction = useCallback(async () => {
     const trimmed = details.trim();
@@ -688,6 +876,93 @@ export function EscalationDetailScreen({
               {escalation.task.request_message}
             </Text>
           ) : null}
+          {fullView && escalation.task && onOpenTaskDetail ? (
+            <Button
+              variant="secondary"
+              label="View task"
+              testID="escalation-view-task"
+              onPress={() => onOpenTaskDetail(escalation.task!.id)}
+            />
+          ) : null}
+          {fullView && escalation.task && onOpenHeadsContacts ? (
+            <Button
+              variant="secondary"
+              label="Involved Heads' contacts"
+              testID="escalation-heads-contacts"
+              onPress={() =>
+                onOpenHeadsContacts([
+                  escalation.task!.source_vertical_id,
+                  escalation.task!.responsible_vertical_id,
+                ])
+              }
+            />
+          ) : null}
+          {fullView &&
+          escalation.task &&
+          ((escalation.approval_request_id &&
+            escalation.task.approval_state === 'PENDING') ||
+            (escalation.task.cancellation === 'ACTIVE' &&
+              (escalation.task.approval_state === 'APPROVED' ||
+                escalation.task.approval_state === 'NOT_REQUIRED'))) ? (
+            <Button
+              variant="secondary"
+              label="Send nudge"
+              testID="escalation-nudge"
+              disabled={busy}
+              onPress={() => {
+                nudgeEscalation().catch(() => undefined);
+              }}
+            />
+          ) : null}
+          {fullView &&
+          escalation.approval_request_id &&
+          escalation.task?.approval_state === 'DENIED' ? (
+            confirmingOverride ? (
+              <View
+                testID="escalation-override-panel"
+                style={styles.actionForm}
+              >
+                <Text style={styles.meta}>
+                  Confirm overriding this denied request to Approved?
+                </Text>
+                <TextInput
+                  testID="escalation-override-note"
+                  value={overrideNote}
+                  onChangeText={setOverrideNote}
+                  placeholder="Override reason (optional)"
+                  style={styles.input}
+                />
+                <Button
+                  label="Confirm approve override"
+                  testID="escalation-override-confirm"
+                  disabled={busy}
+                  onPress={() => {
+                    confirmEscalationOverride().catch(() => undefined);
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  label="Cancel"
+                  testID="escalation-override-cancel"
+                  disabled={busy}
+                  onPress={() => {
+                    setConfirmingOverride(false);
+                    setOverrideNote('');
+                  }}
+                />
+              </View>
+            ) : (
+              <Button
+                variant="secondary"
+                label="Override denial"
+                testID="escalation-override-start"
+                onPress={() => {
+                  setConfirmingOverride(true);
+                  setOverrideNote('');
+                }}
+              />
+            )
+          ) : null}
 
           {fullView ? (
             <>
@@ -741,14 +1016,55 @@ export function EscalationDetailScreen({
               ) : null}
               {message ? <Text style={styles.meta}>{message}</Text> : null}
               {next ? (
-                <Button
-                  label={next.label}
-                  testID="escalation-advance"
-                  disabled={busy}
-                  onPress={() => {
-                    advance(next.status).catch(() => undefined);
-                  }}
-                />
+                next.status === 'RESOLVED' ? (
+                  (() => {
+                    const hasNote = (escalation.history ?? []).some(
+                      (item) =>
+                        item.action_type === 'COORDINATION_NOTE' &&
+                        Boolean(item.details),
+                    );
+                    const trimmedNote = resolveNote.trim();
+                    const needsNote = !hasNote;
+                    return (
+                      <View style={styles.actionForm}>
+                        <TextInput
+                          testID="escalation-resolve-note"
+                          value={resolveNote}
+                          onChangeText={setResolveNote}
+                          placeholder={
+                            needsNote
+                              ? 'Resolution note (required)'
+                              : 'Resolution note (optional)'
+                          }
+                          style={styles.input}
+                          multiline
+                        />
+                        <Button
+                          label={
+                            needsNote ? 'Resolve with note' : next.label
+                          }
+                          testID="escalation-advance"
+                          disabled={busy || (needsNote && !trimmedNote)}
+                          onPress={() => {
+                            advance(
+                              'RESOLVED',
+                              trimmedNote || undefined,
+                            ).catch(() => undefined);
+                          }}
+                        />
+                      </View>
+                    );
+                  })()
+                ) : (
+                  <Button
+                    label={next.label}
+                    testID="escalation-advance"
+                    disabled={busy}
+                    onPress={() => {
+                      advance(next.status).catch(() => undefined);
+                    }}
+                  />
+                )
               ) : null}
               {escalation.status !== 'RESOLVED' ? (
                 <View testID="escalation-action-form" style={styles.actionForm}>
@@ -773,6 +1089,126 @@ export function EscalationDetailScreen({
               ) : null}
             </>
           ) : null}
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+/**
+ * Read-only FCO cross-vertical task detail: shows task metadata, creator,
+ * approval state, aggregate work-status counts, state history and any linked
+ * escalation, with zero volunteer names or sub-AH contacts.
+ */
+export function CoordinationTaskDetailScreen({
+  api,
+  taskId,
+  getToken,
+  onBack,
+  onOpenEscalation,
+}: {
+  api: CoordinationApi;
+  taskId: number;
+  getToken: GetToken;
+  onBack: () => void;
+  onOpenEscalation?: (escalationId: number) => void;
+}) {
+  const [task, setTask] = useState<CoordinationTaskDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const token = await requireToken(getToken);
+      const response = await api.taskDetail(token, taskId);
+      setTask(response.task);
+    } catch (caught) {
+      setError(caught);
+    } finally {
+      setLoading(false);
+    }
+  }, [api, getToken, taskId]);
+
+  useEffect(() => {
+    load().catch(() => undefined);
+  }, [load]);
+
+  return (
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.container}
+      keyboardShouldPersistTaps="handled"
+    >
+      <Button variant="secondary" label="‹ Back" onPress={onBack} />
+      {loading ? (
+        <ScreenState status="loading" />
+      ) : error ? (
+        <ScreenState status="error" error={error} />
+      ) : !task ? (
+        <ScreenState status="empty" emptyMessage="Task not found." />
+      ) : (
+        <>
+          <Text style={styles.heading}>Cross-vertical task</Text>
+          <Text testID="coordination-task-description" style={styles.title}>
+            {task.description}
+          </Text>
+          <Text testID="coordination-task-verticals" style={styles.meta}>
+            {task.source_vertical_name} → {task.responsible_vertical_name}
+          </Text>
+          <Text testID="coordination-task-creator" style={styles.meta}>
+            Created by {task.creator.name} ({task.creator.role})
+          </Text>
+          <Text testID="coordination-task-approval" style={styles.meta}>
+            {task.approval_state === 'NOT_REQUIRED'
+              ? 'Approval not required'
+              : `Approval: ${task.approval_state}`}
+          </Text>
+          {task.approval_request?.decision_message ? (
+            <Text style={styles.meta}>
+              Decision note: {task.approval_request.decision_message}
+            </Text>
+          ) : null}
+          <Text style={styles.section}>Work-status counts</Text>
+          <Text testID="coordination-task-counts" style={styles.meta}>
+            Accepted {task.work_status_counts.accepted} · Not started{' '}
+            {task.work_status_counts.not_started} · In progress{' '}
+            {task.work_status_counts.in_progress} · Completed{' '}
+            {task.work_status_counts.completed}
+          </Text>
+          {task.escalation ? (
+            <View style={styles.row}>
+              <Text style={styles.section}>Linked escalation</Text>
+              <Text style={styles.title}>{task.escalation.title}</Text>
+              <StatusChip
+                kind={escalationStatusKind(task.escalation.status)}
+                testID="coordination-task-escalation-status"
+              />
+              {onOpenEscalation ? (
+                <Button
+                  variant="secondary"
+                  label="Open escalation"
+                  testID="coordination-task-open-escalation"
+                  onPress={() => onOpenEscalation(task.escalation!.id)}
+                />
+              ) : null}
+            </View>
+          ) : null}
+          <Text style={styles.section}>State history</Text>
+          {task.state_history.length === 0 ? (
+            <Text style={styles.meta}>No state changes yet.</Text>
+          ) : (
+            task.state_history.map((entry) => (
+              <View key={entry.id} style={styles.row}>
+                <Text style={styles.meta}>
+                  {entry.field_name}: {entry.old_value ?? '—'} →{' '}
+                  {entry.new_value ?? '—'}
+                </Text>
+                <Text style={styles.meta}>{entry.changed_at}</Text>
+              </View>
+            ))
+          )}
         </>
       )}
     </ScrollView>

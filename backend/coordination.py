@@ -40,8 +40,10 @@ from backend.notification_events import (
 )
 
 OPERATION_COORDINATION_TRACKING = "COORDINATION_TRACKING"
+OPERATION_COORDINATION_TASK_READ = "COORDINATION_TASK_READ"
 OPERATION_COORDINATION_NUDGE = "COORDINATION_NUDGE"
 SUBJECT_TYPE_COORDINATION = "NONE"
+SUBJECT_TYPE_TASK = "TASK"
 
 ITEM_TYPE_APPROVAL_REQUEST = "APPROVAL_REQUEST"
 ITEM_TYPE_TASK = "TASK"
@@ -134,6 +136,84 @@ class OutstandingTaskView:
 
 
 @dataclass(frozen=True)
+class CoordinationTaskCreator:
+    """Task creator identity (name and role only, never volunteer contacts)."""
+
+    person_id: int
+    name: str
+    role: str
+
+
+@dataclass(frozen=True)
+class CoordinationTaskWorkCounts:
+    """Aggregate accepted-assignee work counts; zero volunteer names."""
+
+    accepted: int
+    not_started: int
+    in_progress: int
+    completed: int
+
+
+@dataclass(frozen=True)
+class CoordinationTaskStateHistoryEntry:
+    """One append-only task_history entry for FCO read-only context."""
+
+    id: int
+    field_name: str
+    old_value: str | None
+    new_value: str | None
+    reason: str | None
+    changed_at: str
+
+
+@dataclass(frozen=True)
+class CoordinationTaskApprovalSummary:
+    """Latest cross-vertical approval request summary for the task."""
+
+    request_id: int
+    decision: str | None
+    decision_message: str | None
+    decider_name: str | None
+    decider_role: str | None
+    decided_at: str | None
+    created_at: str
+    stale: bool
+
+
+@dataclass(frozen=True)
+class CoordinationTaskEscalationSummary:
+    """Linked escalation summary for the task, if any."""
+
+    id: int
+    title: str
+    status: str
+    raised_at: str
+
+
+@dataclass(frozen=True)
+class CoordinationTaskDetail:
+    """Read-only FCO cross-vertical task detail (no volunteer data)."""
+
+    task_id: int
+    description: str
+    source_vertical_id: int
+    source_vertical_name: str
+    responsible_vertical_id: int
+    responsible_vertical_name: str
+    creator: CoordinationTaskCreator
+    approval_state: str
+    cancellation: str
+    assignment_mode: str
+    people_needed: int | None
+    people_needed_unlimited: bool
+    created_at: str
+    approval_request: CoordinationTaskApprovalSummary | None
+    work_status_counts: CoordinationTaskWorkCounts
+    state_history: tuple[CoordinationTaskStateHistoryEntry, ...]
+    escalation: CoordinationTaskEscalationSummary | None
+
+
+@dataclass(frozen=True)
 class CoordinationTracking:
     """The FCO tracking read model (SPEC §5.2 items 8-10)."""
 
@@ -171,6 +251,7 @@ def _require_fco(
     *,
     operation: str,
     subject_id: int | None,
+    subject_type: str = SUBJECT_TYPE_COORDINATION,
 ) -> sqlite3.Row:
     """Authenticate the caller and require the current FCO roster role."""
     try:
@@ -178,7 +259,7 @@ def _require_fco(
             connection,
             actor_person_id,
             operation=operation,
-            subject_type=SUBJECT_TYPE_COORDINATION,
+            subject_type=subject_type,
             subject_id=subject_id,
         )
     except AuthorizationError as exc:
@@ -604,3 +685,165 @@ def send_nudge(
             skipped_person_ids=tuple(skipped),
             notified=notified,
         )
+
+
+def get_task_detail(
+    connection: sqlite3.Connection,
+    task_id: int,
+    *,
+    actor_person_id: int,
+    now: str,
+    stale_after_seconds: int = DEFAULT_FCO_PENDING_STALE_SECONDS,
+) -> CoordinationTaskDetail:
+    """Return read-only FCO detail for one cross-vertical task in tracking or escalation."""
+    _require_fco(
+        connection,
+        actor_person_id,
+        operation=OPERATION_COORDINATION_TASK_READ,
+        subject_id=task_id,
+        subject_type=SUBJECT_TYPE_TASK,
+    )
+    row = connection.execute(
+        "SELECT t.id AS task_id, t.description, t.task_type,"
+        " t.source_vertical_id, source.name AS source_vertical_name,"
+        " t.responsible_vertical_id,"
+        " responsible.name AS responsible_vertical_name,"
+        " t.creator_id, creator.name AS creator_name, creator.role AS creator_role,"
+        " t.approval_state, t.cancellation, t.assignment_mode,"
+        " t.people_needed, t.people_needed_unlimited, t.created_at"
+        " FROM task AS t"
+        " JOIN vertical AS source ON source.id = t.source_vertical_id"
+        " JOIN vertical AS responsible ON responsible.id = t.responsible_vertical_id"
+        " JOIN person AS creator ON creator.id = t.creator_id"
+        " WHERE t.id = ?",
+        (task_id,),
+    ).fetchone()
+    if row is None:
+        raise CoordinationNotFoundError(f"task {task_id} not found")
+    if str(row["task_type"]) != "CROSS_VERTICAL":
+        raise CoordinationIneligibleError(REASON_ITEM_NOT_ELIGIBLE)
+
+    req_row = connection.execute(
+        "SELECT r.id AS request_id, r.created_at, d.decision,"
+        " d.decision_message, d.decided_at, decider.name AS decider_name,"
+        " decider.role AS decider_role"
+        " FROM approval_request AS r"
+        " LEFT JOIN approval_decision AS d ON d.request_id = r.id"
+        " LEFT JOIN person AS decider ON decider.id = d.decided_by"
+        " WHERE r.task_id = ?"
+        " ORDER BY r.id DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    esc_row = connection.execute(
+        "SELECT id, title, status, raised_at"
+        " FROM task_escalation WHERE task_id = ?"
+        " ORDER BY raised_at DESC, id DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    counts_row = connection.execute(
+        "SELECT"
+        " SUM(CASE WHEN agreement = 'ACCEPTED' AND cancelled = 0"
+        "     THEN 1 ELSE 0 END) AS accepted,"
+        " SUM(CASE WHEN agreement = 'ACCEPTED' AND cancelled = 0"
+        "     AND work_status = 'NOT_STARTED' THEN 1 ELSE 0 END) AS not_started,"
+        " SUM(CASE WHEN agreement = 'ACCEPTED' AND cancelled = 0"
+        "     AND work_status = 'IN_PROGRESS' THEN 1 ELSE 0 END) AS in_progress,"
+        " SUM(CASE WHEN agreement = 'ACCEPTED' AND cancelled = 0"
+        "     AND work_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed"
+        " FROM task_assignee WHERE task_id = ?",
+        (task_id,),
+    ).fetchone()
+    accepted = int(counts_row["accepted"] or 0)
+    completed = int(counts_row["completed"] or 0)
+    people_needed = (
+        None if row["people_needed"] is None else int(row["people_needed"])
+    )
+    in_outstanding = (
+        str(row["cancellation"]) == "ACTIVE"
+        and str(row["approval_state"]) in LIVE_APPROVAL_STATES
+        and _is_outstanding(
+            accepted_count=accepted,
+            completed_count=completed,
+            assignment_mode=str(row["assignment_mode"]),
+            people_needed=people_needed,
+            people_needed_unlimited=bool(int(row["people_needed_unlimited"])),
+        )
+    )
+    if req_row is None and esc_row is None and not in_outstanding:
+        raise CoordinationIneligibleError(REASON_ITEM_NOT_ELIGIBLE)
+
+    history_rows = connection.execute(
+        "SELECT id, field_name, old_value, new_value, reason, changed_at"
+        " FROM task_history WHERE task_id = ?"
+        " ORDER BY changed_at, id",
+        (task_id,),
+    ).fetchall()
+
+    approval_summary: CoordinationTaskApprovalSummary | None = None
+    if req_row is not None:
+        decision = None if req_row["decision"] is None else str(req_row["decision"])
+        elapsed = _elapsed_seconds(now, str(req_row["created_at"]))
+        approval_summary = CoordinationTaskApprovalSummary(
+            request_id=int(req_row["request_id"]),
+            decision=decision,
+            decision_message=req_row["decision_message"],
+            decider_name=(
+                None if req_row["decider_name"] is None else str(req_row["decider_name"])
+            ),
+            decider_role=(
+                None if req_row["decider_role"] is None else str(req_row["decider_role"])
+            ),
+            decided_at=(
+                None if req_row["decided_at"] is None else str(req_row["decided_at"])
+            ),
+            created_at=str(req_row["created_at"]),
+            stale=decision is None and elapsed > stale_after_seconds,
+        )
+
+    escalation_summary: CoordinationTaskEscalationSummary | None = None
+    if esc_row is not None:
+        escalation_summary = CoordinationTaskEscalationSummary(
+            id=int(esc_row["id"]),
+            title=str(esc_row["title"]),
+            status=str(esc_row["status"]),
+            raised_at=str(esc_row["raised_at"]),
+        )
+
+    return CoordinationTaskDetail(
+        task_id=int(row["task_id"]),
+        description=str(row["description"]),
+        source_vertical_id=int(row["source_vertical_id"]),
+        source_vertical_name=str(row["source_vertical_name"]),
+        responsible_vertical_id=int(row["responsible_vertical_id"]),
+        responsible_vertical_name=str(row["responsible_vertical_name"]),
+        creator=CoordinationTaskCreator(
+            person_id=int(row["creator_id"]),
+            name=str(row["creator_name"]),
+            role=str(row["creator_role"]),
+        ),
+        approval_state=str(row["approval_state"]),
+        cancellation=str(row["cancellation"]),
+        assignment_mode=str(row["assignment_mode"]),
+        people_needed=people_needed,
+        people_needed_unlimited=bool(int(row["people_needed_unlimited"])),
+        created_at=str(row["created_at"]),
+        approval_request=approval_summary,
+        work_status_counts=CoordinationTaskWorkCounts(
+            accepted=accepted,
+            not_started=int(counts_row["not_started"] or 0),
+            in_progress=int(counts_row["in_progress"] or 0),
+            completed=completed,
+        ),
+        state_history=tuple(
+            CoordinationTaskStateHistoryEntry(
+                id=int(item["id"]),
+                field_name=str(item["field_name"]),
+                old_value=item["old_value"],
+                new_value=item["new_value"],
+                reason=item["reason"],
+                changed_at=str(item["changed_at"]),
+            )
+            for item in history_rows
+        ),
+        escalation=escalation_summary,
+    )

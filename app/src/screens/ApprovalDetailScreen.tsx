@@ -20,6 +20,7 @@ export interface ApprovalDetailScreenProps {
   me?: Person | null;
   coordinationApi?: CoordinationApi;
   onDecisionSaved?: (changed: boolean) => void;
+  onOpenHeadsContacts?: (verticalIds: number[]) => void;
 }
 
 export function ApprovalDetailScreen({
@@ -29,6 +30,7 @@ export function ApprovalDetailScreen({
   me = null,
   coordinationApi,
   onDecisionSaved,
+  onOpenHeadsContacts,
 }: ApprovalDetailScreenProps) {
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,6 +39,7 @@ export function ApprovalDetailScreen({
   const [confirmingDeny, setConfirmingDeny] = useState(false);
   const [busy, setBusy] = useState(false);
   const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [nudgeMessage, setNudgeMessage] = useState<string | null>(null);
   const decisionInFlightRef = useRef(false);
   const decisionKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
@@ -157,6 +160,61 @@ export function ApprovalDetailScreen({
         getToken={getToken}
         onChanged={load}
       />
+      {onOpenHeadsContacts ? (
+        <Button
+          variant="secondary"
+          label="Involved Heads' contacts"
+          testID="approval-heads-contacts"
+          onPress={() =>
+            onOpenHeadsContacts([
+              approval.source_vertical_id,
+              approval.responsible_vertical_id,
+            ])
+          }
+        />
+      ) : null}
+      {coordinationApi &&
+      me?.role.trim().toLowerCase() === 'fco' &&
+      !decided ? (
+        <>
+          <Button
+            variant="secondary"
+            label="Send nudge"
+            testID="approval-nudge"
+            disabled={busy}
+            onPress={() => {
+              (async () => {
+                setBusy(true);
+                setNudgeMessage(null);
+                try {
+                  const token = await getToken();
+                  if (!token) return;
+                  const result = await coordinationApi.nudge(
+                    token,
+                    {
+                      item_type: 'APPROVAL_REQUEST',
+                      item_id: approval.request_id,
+                    },
+                    newIdempotencyKey(),
+                  );
+                  setNudgeMessage(
+                    `Nudged ${result.notified}, skipped ${result.skipped_person_ids.length}`,
+                  );
+                } catch (caught) {
+                  setNudgeMessage(
+                    caught instanceof ApiError && caught.code
+                      ? caught.code
+                      : 'Could not send the nudge.',
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              })().catch(() => undefined);
+            }}
+          />
+          {nudgeMessage ? <Text style={styles.detail}>{nudgeMessage}</Text> : null}
+        </>
+      ) : null}
 
       {!decided ? (
         <>

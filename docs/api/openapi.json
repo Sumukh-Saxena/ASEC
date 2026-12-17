@@ -522,6 +522,17 @@
         "additionalProperties": false,
         "description": "One forward status transition handled by an FCO.",
         "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "status": {
             "enum": [
               "RECEIVED",
@@ -1902,6 +1913,44 @@
           }
         },
         "summary": "Send Coordination Nudge"
+      }
+    },
+    "/coordination/tasks/{task_id}": {
+      "get": {
+        "description": "FCO-only read-only cross-vertical task detail without volunteer details.",
+        "operationId": "get_coordination_task_detail_coordination_tasks__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Coordination Task Detail"
       }
     },
     "/coordination/tracking": {

@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from backend.approvals import ApprovalView, DecisionResult
 from backend.auth import AuthenticatedPerson, Session
 from backend.coordination import (
+    CoordinationTaskDetail,
     CoordinationTracking,
     DecidedRequestView,
     NudgeResult,
@@ -622,6 +623,72 @@ def coordination_tracking_payload(
         "outstanding_tasks": [
             _outstanding_task_payload(item) for item in view.outstanding_tasks
         ],
+    }
+
+
+def coordination_task_detail_payload(
+    detail: CoordinationTaskDetail,
+) -> dict[str, object]:
+    """Read-only FCO cross-vertical task detail; zero volunteer names or contacts."""
+    return {
+        "task_id": detail.task_id,
+        "description": detail.description,
+        "source_vertical_id": detail.source_vertical_id,
+        "source_vertical_name": detail.source_vertical_name,
+        "responsible_vertical_id": detail.responsible_vertical_id,
+        "responsible_vertical_name": detail.responsible_vertical_name,
+        "creator": {
+            "person_id": detail.creator.person_id,
+            "name": detail.creator.name,
+            "role": detail.creator.role,
+        },
+        "approval_state": detail.approval_state,
+        "cancellation": detail.cancellation,
+        "assignment_mode": detail.assignment_mode,
+        "people_needed": detail.people_needed,
+        "people_needed_unlimited": detail.people_needed_unlimited,
+        "created_at": detail.created_at,
+        "approval_request": (
+            None
+            if detail.approval_request is None
+            else {
+                "request_id": detail.approval_request.request_id,
+                "decision": detail.approval_request.decision,
+                "decision_message": detail.approval_request.decision_message,
+                "decider_name": detail.approval_request.decider_name,
+                "decider_role": detail.approval_request.decider_role,
+                "decided_at": detail.approval_request.decided_at,
+                "created_at": detail.approval_request.created_at,
+                "stale": detail.approval_request.stale,
+            }
+        ),
+        "work_status_counts": {
+            "accepted": detail.work_status_counts.accepted,
+            "not_started": detail.work_status_counts.not_started,
+            "in_progress": detail.work_status_counts.in_progress,
+            "completed": detail.work_status_counts.completed,
+        },
+        "state_history": [
+            {
+                "id": item.id,
+                "field_name": item.field_name,
+                "old_value": item.old_value,
+                "new_value": item.new_value,
+                "reason": item.reason,
+                "changed_at": item.changed_at,
+            }
+            for item in detail.state_history
+        ],
+        "escalation": (
+            None
+            if detail.escalation is None
+            else {
+                "id": detail.escalation.id,
+                "title": detail.escalation.title,
+                "status": detail.escalation.status,
+                "raised_at": detail.escalation.raised_at,
+            }
+        ),
     }
 
 

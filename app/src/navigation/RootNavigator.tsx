@@ -34,6 +34,7 @@ import { CoordinationApi } from '../coordination/coordinationApi';
 import { VerticalSummary } from '../api/contract';
 import {
   CoordinationScreen,
+  CoordinationTaskDetailScreen,
   EscalationDetailScreen,
   EscalationInboxScreen,
 } from '../screens/CoordinationScreens';
@@ -67,8 +68,8 @@ export type RootStackParamList = {
   PrivacyConsent: undefined;
   PrivacyConsentError: undefined;
   FestivalOverview: undefined;
-  FestivalHeads: undefined;
-  AhContacts: undefined;
+  FestivalHeads: { verticalIds?: number[] } | undefined;
+  AhContacts: { verticalId?: number } | undefined;
   Announcements: undefined;
   AnnouncementCompose: undefined;
   AnnouncementSent: undefined;
@@ -80,6 +81,7 @@ export type RootStackParamList = {
   };
   AssignedFestivalTasks: undefined;
   Coordination: undefined;
+  CoordinationTaskDetail: { taskId: number };
   Escalations: undefined;
   EscalationDetail: { escalationId: number };
 };
@@ -113,6 +115,7 @@ export function RootNavigator({
   const [unreadCount, setUnreadCount] = useState(0);
   const [approvalCount, setApprovalCount] = useState(0);
   const [escalationCount, setEscalationCount] = useState(0);
+  const [sentAnnouncementsVersion, setSentAnnouncementsVersion] = useState(0);
   const [verticals, setVerticals] = useState<VerticalSummary[]>([]);
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
@@ -462,13 +465,21 @@ export function RootNavigator({
                       name="ApprovalDetail"
                       options={{ headerShown: true, title: 'Approval' }}
                     >
-                      {({ route }) => (
+                      {({ navigation, route }) => (
                         <ApprovalDetailScreen
                           requestId={route.params.requestId}
                           api={dashboardApi}
                           getToken={controller.getToken}
                           me={state.me}
                           coordinationApi={coordinationApi}
+                          onOpenHeadsContacts={
+                            state.me.role.trim().toLowerCase() === 'fco'
+                              ? (verticalIds) =>
+                                  navigation.navigate('FestivalHeads', {
+                                    verticalIds,
+                                  })
+                              : undefined
+                          }
                           onDecisionSaved={(changed) => {
                             if (changed) {
                               setApprovalCount((count) => Math.max(0, count - 1));
@@ -528,10 +539,19 @@ export function RootNavigator({
                         title: 'Heads directory',
                       }}
                     >
-                      {() => (
+                      {({ navigation, route }) => (
                         <FestivalHeadsDirectoryScreen
                           api={festivalApi}
                           getToken={controller.getToken}
+                          verticalIds={route.params?.verticalIds}
+                          onSelectVerticalAhContacts={
+                            state.me.role.trim().toLowerCase() === 'fco'
+                              ? (verticalId) =>
+                                  navigation.navigate('AhContacts', {
+                                    verticalId,
+                                  })
+                              : undefined
+                          }
                         />
                       )}
                     </Stack.Screen>
@@ -542,11 +562,12 @@ export function RootNavigator({
                     name="AhContacts"
                     options={{ headerShown: true, title: 'AH contacts' }}
                   >
-                    {() => (
+                    {({ route }) => (
                       <AhContactLookupScreen
                         api={festivalApi}
                         verticals={verticals}
                         getToken={controller.getToken}
+                        initialVerticalId={route.params?.verticalId}
                       />
                     )}
                   </Stack.Screen>
@@ -593,6 +614,9 @@ export function RootNavigator({
                           verticals={verticals}
                           getToken={controller.getToken}
                           canManage
+                          onPublished={() =>
+                            setSentAnnouncementsVersion((version) => version + 1)
+                          }
                         />
                       )}
                     </Stack.Screen>
@@ -610,6 +634,7 @@ export function RootNavigator({
                           verticals={verticals}
                           getToken={controller.getToken}
                           canManage
+                          refreshKey={sentAnnouncementsVersion}
                         />
                       )}
                     </Stack.Screen>
@@ -808,10 +833,31 @@ export function RootNavigator({
                   name="Coordination"
                   options={{ headerShown: true, title: 'Coordination' }}
                 >
-                  {() => (
+                  {({ navigation }) => (
                     <CoordinationScreen
                       api={coordinationApi}
                       getToken={controller.getToken}
+                      onOpenTaskDetail={(taskId) =>
+                        navigation.navigate('CoordinationTaskDetail', { taskId })
+                      }
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen
+                  name="CoordinationTaskDetail"
+                  options={{ headerShown: true, title: 'Cross-vertical task' }}
+                >
+                  {({ navigation, route }) => (
+                    <CoordinationTaskDetailScreen
+                      api={coordinationApi}
+                      taskId={route.params.taskId}
+                      getToken={controller.getToken}
+                      onBack={() => navigation.goBack()}
+                      onOpenEscalation={(escalationId) =>
+                        navigation.navigate('EscalationDetail', {
+                          escalationId,
+                        })
+                      }
                     />
                   )}
                 </Stack.Screen>
@@ -841,6 +887,12 @@ export function RootNavigator({
                       escalationId={route.params.escalationId}
                       getToken={controller.getToken}
                       onBack={() => navigation.goBack()}
+                      onOpenTaskDetail={(taskId) =>
+                        navigation.navigate('CoordinationTaskDetail', { taskId })
+                      }
+                      onOpenHeadsContacts={(verticalIds) =>
+                        navigation.navigate('FestivalHeads', { verticalIds })
+                      }
                     />
                   )}
                 </Stack.Screen>

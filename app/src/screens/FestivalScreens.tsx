@@ -124,9 +124,13 @@ export function FestivalOverviewScreen({
 export function FestivalHeadsDirectoryScreen({
   api,
   getToken,
+  verticalIds,
+  onSelectVerticalAhContacts,
 }: {
   api: FestivalApi;
   getToken: GetToken;
+  verticalIds?: number[];
+  onSelectVerticalAhContacts?: (verticalId: number) => void;
 }) {
   const load = useCallback(async () => {
     const token = await requireToken(getToken);
@@ -134,6 +138,14 @@ export function FestivalHeadsDirectoryScreen({
     return response.heads;
   }, [api, getToken]);
   const { value: heads, loading, error, reload } = useLoad(load);
+  const visibleHeads =
+    heads && verticalIds && verticalIds.length > 0
+      ? heads.filter((head) =>
+          head.verticals.some((vertical) =>
+            verticalIds.includes(vertical.vertical_id),
+          ),
+        )
+      : heads;
 
   return (
     <ScrollView
@@ -152,10 +164,10 @@ export function FestivalHeadsDirectoryScreen({
             reload().catch(() => undefined);
           }}
         />
-      ) : !heads || heads.length === 0 ? (
+      ) : !visibleHeads || visibleHeads.length === 0 ? (
         <ScreenState status="empty" emptyMessage="No active Heads." />
       ) : (
-        heads.map((head: FestivalHeadDirectoryEntry) => (
+        visibleHeads.map((head: FestivalHeadDirectoryEntry) => (
           <View key={head.person_id} style={styles.row}>
             <Text style={styles.title}>{head.name}</Text>
             <Text style={styles.meta}>{head.phone}</Text>
@@ -165,6 +177,23 @@ export function FestivalHeadsDirectoryScreen({
                 ? 'none'
                 : head.verticals.map((vertical) => vertical.name).join(', ')}
             </Text>
+            {onSelectVerticalAhContacts
+              ? head.verticals.map((vertical) => (
+                  <Button
+                    key={vertical.vertical_id}
+                    variant="secondary"
+                    label={
+                      head.verticals.length > 1
+                        ? `View ${vertical.name} AH contacts`
+                        : 'View AH contacts'
+                    }
+                    testID={`head-ah-contacts-${head.person_id}-${vertical.vertical_id}`}
+                    onPress={() =>
+                      onSelectVerticalAhContacts(vertical.vertical_id)
+                    }
+                  />
+                ))
+              : null}
           </View>
         ))
       )}
@@ -180,10 +209,12 @@ export function AhContactLookupScreen({
   api,
   verticals,
   getToken,
+  initialVerticalId,
 }: {
   api: FestivalApi;
   verticals: Vertical[];
   getToken: GetToken;
+  initialVerticalId?: number;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [contacts, setContacts] = useState<AhContact[]>([]);
@@ -208,6 +239,12 @@ export function AhContactLookupScreen({
     },
     [api, getToken],
   );
+
+  useEffect(() => {
+    if (initialVerticalId !== undefined) {
+      choose(initialVerticalId).catch(() => undefined);
+    }
+  }, [choose, initialVerticalId]);
 
   return (
     <ScrollView
@@ -257,6 +294,8 @@ export function FestivalAnnouncementsScreen({
   canManage = false,
   onOpenCompose,
   onOpenSent,
+  onPublished,
+  refreshKey = 0,
 }: {
   api: FestivalApi;
   mode: FestivalAnnouncementMode;
@@ -265,6 +304,8 @@ export function FestivalAnnouncementsScreen({
   canManage?: boolean;
   onOpenCompose?: () => void;
   onOpenSent?: () => void;
+  onPublished?: () => void;
+  refreshKey?: number;
 }) {
   const [announcements, setAnnouncements] = useState<FestivalAnnouncement[]>(
     [],
@@ -299,7 +340,7 @@ export function FestivalAnnouncementsScreen({
       return;
     }
     load().catch(() => undefined);
-  }, [load, mode, canManage]);
+  }, [load, mode, canManage, refreshKey]);
 
   const publish = useCallback(async () => {
     if (!canManage || !content.trim()) {
@@ -324,6 +365,7 @@ export function FestivalAnnouncementsScreen({
       setContent('');
       setSelected([]);
       setAllVerticals(false);
+      onPublished?.();
     } catch (caught) {
       setMessage(
         caught instanceof ApiError && caught.code
@@ -331,7 +373,7 @@ export function FestivalAnnouncementsScreen({
           : 'Could not publish the announcement.',
       );
     }
-  }, [allVerticals, api, canManage, content, getToken, selected]);
+  }, [allVerticals, api, canManage, content, getToken, onPublished, selected]);
 
   const heading =
     mode === 'compose'

@@ -680,10 +680,18 @@ def advance_escalation(
     actor_person_id: int,
     new_status: str,
     now: str,
+    note: str | None = None,
 ) -> dict[str, object]:
     """Advance one escalation exactly one step and audit its FCO actor."""
     actor = _actor(connection, actor_person_id)
     _require_fco(actor)
+    cleaned_note: str | None = None
+    if note is not None:
+        cleaned_note = note.strip()
+        if not cleaned_note or len(cleaned_note) > 1000:
+            raise InvalidFestivalEscalationError(
+                "action details must be nonblank and at most 1000 characters"
+            )
     with transaction(connection):
         row = connection.execute(
             "SELECT status, handler_person_id FROM task_escalation WHERE id = ?",
@@ -694,6 +702,17 @@ def advance_escalation(
         old_status = str(row["status"])
         if NEXT_STATUS.get(old_status) != new_status:
             raise FestivalEscalationIneligibleError("status is not the next forward state")
+        if cleaned_note is not None:
+            _append_action(
+                connection,
+                escalation_id=escalation_id,
+                action_type="COORDINATION_NOTE",
+                old_status=old_status,
+                new_status=old_status,
+                details=cleaned_note,
+                actor=actor,
+                acted_at=now,
+            )
         _append_action(
             connection,
             escalation_id=escalation_id,

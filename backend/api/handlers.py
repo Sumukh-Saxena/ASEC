@@ -66,6 +66,7 @@ from backend.api.serializers import (
     ah_contacts_payload,
     approval_payload,
     backlog_payload,
+    coordination_task_detail_payload,
     coordination_tracking_payload,
     dashboard_admin_payload,
     dashboard_ah_payload,
@@ -336,6 +337,7 @@ class FestivalEscalationStatusBody(BaseModel):
     status: Literal[
         "RECEIVED", "UNDER_REVIEW", "COORDINATION_IN_PROGRESS", "RESOLVED"
     ]
+    note: str | None = None
 
 
 class FestivalEscalationActionBody(BaseModel):
@@ -1064,6 +1066,36 @@ def coordination_tracking(
     return coordination_tracking_payload(view)
 
 
+@router.get("/coordination/tasks/{task_id}")
+def get_coordination_task_detail(
+    task_id: int,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FCO-only read-only cross-vertical task detail without volunteer details."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_TASK_READ", task_id)
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "task": coordination_task_detail_payload(
+                        coordination.get_task_detail(
+                            state.connection,
+                            task_id,
+                            actor_person_id=person.person_id,
+                            now=state.now,
+                            stale_after_seconds=(
+                                request.app.state.fco_settings.pending_stale_seconds
+                            ),
+                        )
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
 @router.post("/coordination/nudges")
 def send_coordination_nudge(
     body: NudgeBody,
@@ -1191,6 +1223,7 @@ def update_coordination_escalation_status(
                 actor_person_id=person.person_id,
                 new_status=body.status,
                 now=state.now,
+                note=body.note,
             )
             escalation = festival_escalations.read_escalation(
                 state.connection,
