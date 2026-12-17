@@ -3561,6 +3561,48 @@
         },
         "summary": "Vertical Ah List"
       }
+    },
+    "/verticals/{vertical_id}/heads": {
+      "get": {
+        "description": "Active Head id/name selection for one vertical (no contacts).",
+        "operationId": "vertical_head_list_verticals__vertical_id__heads_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Vertical Head List Verticals  Vertical Id  Heads Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Vertical Head List"
+      }
     }
   },
   "x-asec-error-codes": {
