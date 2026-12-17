@@ -513,3 +513,37 @@ def test_cr3_route_is_a_non_matrix_operation(harness: ApiHarness) -> None:
     assert name == "TEAM_PERSON_TASKS_READ"
     assert name in NON_MATRIX_ROUTE_OPERATIONS
     assert OPERATIONS[name].allowed_roles == frozenset({"Head", "AH"})
+
+
+def test_head_team_and_ah_tasks_payloads_contain_no_volunteer_data(
+    harness: ApiHarness,
+) -> None:
+    _create_task(
+        harness,
+        HEAD_ROLL,
+        _task_body(description="Check stage rig", assignee_person_ids=(3, 4)),
+    )
+
+    head_headers = _headers(harness, HEAD_ROLL)
+    ah_list = harness.call("GET", "/team", headers=head_headers)
+    assert ah_list.status == 200
+    assert "Volunteer" not in str(ah_list.json())
+    for item in ah_list.json()["members"]:
+        assert item["role"] == "AH"
+        assert set(item) == {"person_id", "name", "role"}
+
+    ah_tasks = harness.call("GET", "/team/3/tasks", headers=head_headers)
+    assert ah_tasks.status == 200
+    tasks = ah_tasks.json()["tasks"]
+    assert len(tasks) == 1
+    assert set(tasks[0]) == {
+        "id",
+        "description",
+        "status",
+        "vertical",
+        "task_state",
+        "assignment_status",
+    }
+    assert "Volunteer" not in str(ah_tasks.json())
+    assert "assignees" not in tasks[0]
+    assert "volunteers" not in tasks[0]
