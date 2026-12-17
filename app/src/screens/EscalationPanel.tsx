@@ -11,12 +11,22 @@ import { ApiError, isApiError } from '../api/errors';
 import { Button } from '../components/Button';
 import { CoordinationApi } from '../coordination/coordinationApi';
 import {
+  colors,
+  fontSizes,
+  fontWeights,
+  radii,
+  spacing,
+} from '../theme/tokens';
+import {
   ESCALATION_CONFLICT_MESSAGE,
-  ESCALATION_REASON_TOO_LONG,
+  ESCALATION_DESCRIPTION_TOO_LONG,
+  ESCALATION_TITLE_REQUIRED,
+  ESCALATION_TITLE_TOO_LONG,
   messageForApiError,
 } from './messages';
 
-const MAX_REASON_LENGTH = 1000;
+const MAX_TITLE_LENGTH = 120;
+const MAX_DESCRIPTION_LENGTH = 1000;
 
 export interface EscalationPanelProps {
   me?: Person | null;
@@ -48,7 +58,8 @@ export function EscalationPanel({
   onChanged,
 }: EscalationPanelProps) {
   const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlightRef = useRef(false);
@@ -66,9 +77,18 @@ export function EscalationPanel({
     if (inFlightRef.current || !coordinationApi) {
       return;
     }
-    const trimmed = reason.trim();
-    if (trimmed.length > MAX_REASON_LENGTH) {
-      setError(ESCALATION_REASON_TOO_LONG);
+    const trimmedTitle = title.trim();
+    const trimmedDescription = description.trim();
+    if (!trimmedTitle) {
+      setError(ESCALATION_TITLE_REQUIRED);
+      return;
+    }
+    if (trimmedTitle.length > MAX_TITLE_LENGTH) {
+      setError(ESCALATION_TITLE_TOO_LONG);
+      return;
+    }
+    if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
+      setError(ESCALATION_DESCRIPTION_TOO_LONG);
       return;
     }
     inFlightRef.current = true;
@@ -77,7 +97,8 @@ export function EscalationPanel({
     const body: EscalationRaiseRequest = {
       item_type: itemType,
       item_id: itemId,
-      ...(trimmed ? { reason: trimmed } : {}),
+      title: trimmedTitle,
+      ...(trimmedDescription ? { description: trimmedDescription } : {}),
     };
     const signature = JSON.stringify(body);
     if (keyRef.current?.signature !== signature) {
@@ -95,7 +116,8 @@ export function EscalationPanel({
       );
       keyRef.current = null;
       setOpen(false);
-      setReason('');
+      setTitle('');
+      setDescription('');
       await onChanged();
     } catch (cause) {
       if (
@@ -122,12 +144,25 @@ export function EscalationPanel({
     return null;
   }
 
+  const trimmedTitle = title.trim();
+  const trimmedDescription = description.trim();
+
   return (
     <View style={styles.container}>
       {escalation ? (
-        <Text testID="escalation-status" style={styles.status}>
-          Escalated to FCO: {escalation.status}
-        </Text>
+        <View style={styles.escalation}>
+          <Text testID="escalation-title" style={styles.escalationTitle}>
+            {escalation.title}
+          </Text>
+          {escalation.description ? (
+            <Text testID="escalation-description" style={styles.meta}>
+              {escalation.description}
+            </Text>
+          ) : null}
+          <Text testID="escalation-status" style={styles.status}>
+            Escalated to FCO: {escalation.status}
+          </Text>
+        </View>
       ) : null}
 
       {error ? (
@@ -151,18 +186,30 @@ export function EscalationPanel({
 
       {canRaise && open ? (
         <View style={styles.form}>
-          <Text style={styles.label}>Reason (optional)</Text>
+          <Text style={styles.label}>Title (required)</Text>
           <TextInput
-            testID="escalate-reason"
-            accessibilityLabel="Escalation reason"
-            value={reason}
-            onChangeText={setReason}
-            maxLength={MAX_REASON_LENGTH}
-            multiline
+            testID="escalate-title"
+            accessibilityLabel="Escalation title"
+            value={title}
+            onChangeText={setTitle}
+            maxLength={MAX_TITLE_LENGTH}
             style={styles.input}
           />
-          <Text style={styles.counter}>
-            {reason.trim().length}/{MAX_REASON_LENGTH}
+          <Text testID="escalate-title-counter" style={styles.counter}>
+            {trimmedTitle.length}/{MAX_TITLE_LENGTH}
+          </Text>
+          <Text style={styles.label}>Description (optional)</Text>
+          <TextInput
+            testID="escalate-description"
+            accessibilityLabel="Escalation description"
+            value={description}
+            onChangeText={setDescription}
+            maxLength={MAX_DESCRIPTION_LENGTH}
+            multiline
+            style={[styles.input, styles.multilineInput]}
+          />
+          <Text testID="escalate-description-counter" style={styles.counter}>
+            {trimmedDescription.length}/{MAX_DESCRIPTION_LENGTH}
           </Text>
           <Button
             testID="escalate-submit"
@@ -190,40 +237,55 @@ export function EscalationPanel({
 
 const styles = StyleSheet.create({
   container: {
-    backgroundColor: '#f9fafb',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 16,
-    gap: 8,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.md,
+    padding: spacing.xl,
+    marginBottom: spacing['3xl'],
+    gap: spacing.md,
+  },
+  escalation: {
+    gap: spacing.xs,
+  },
+  escalationTitle: {
+    color: colors.textPrimary,
+    fontSize: fontSizes.lg,
+    fontWeight: fontWeights.bold,
   },
   status: {
-    color: '#1d4ed8',
-    fontSize: 14,
-    fontWeight: '700',
+    color: colors.primary,
+    fontSize: fontSizes.md,
+    fontWeight: fontWeights.bold,
+  },
+  meta: {
+    color: colors.textMuted,
+    fontSize: fontSizes.sm,
   },
   label: {
-    color: '#374151',
-    fontSize: 13,
-    fontWeight: '600',
+    color: colors.textSecondary,
+    fontSize: fontSizes.sm,
+    fontWeight: fontWeights.semibold,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#d1d5db',
-    borderRadius: 8,
-    padding: 10,
-    backgroundColor: '#ffffff',
+    borderColor: colors.border,
+    borderRadius: radii.md,
+    padding: spacing.lg,
+    backgroundColor: colors.surface,
+    fontSize: fontSizes.base,
+    color: colors.textPrimary,
+  },
+  multilineInput: {
     minHeight: 72,
-    fontSize: 15,
   },
   counter: {
-    color: '#6b7280',
-    fontSize: 12,
+    color: colors.textSubtle,
+    fontSize: fontSizes.xs,
     alignSelf: 'flex-end',
   },
   form: {
-    gap: 8,
+    gap: spacing.md,
   },
   error: {
-    color: '#b91c1c',
+    color: colors.destructive,
   },
 });

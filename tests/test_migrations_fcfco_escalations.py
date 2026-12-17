@@ -57,8 +57,9 @@ def test_0035_adds_task_escalation_and_append_only_actions(tmp_path: Path) -> No
         with pytest.raises(sqlite3.IntegrityError, match="task_escalation_status_known"):
             connection.execute(
                 "INSERT INTO task_escalation"
-                " (task_id, raised_by_person_id, status, raised_at, updated_at)"
-                " VALUES (1, 1, 'UNKNOWN', 'now', 'now')"
+                " (task_id, title, raised_by_person_id, status, raised_at,"
+                " updated_at)"
+                " VALUES (1, 'Valid title', 1, 'UNKNOWN', 'now', 'now')"
             )
         connection.execute(
             "INSERT INTO task_escalation_action"

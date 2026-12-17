@@ -317,13 +317,15 @@ class NudgeBody(BaseModel):
 
 
 class FestivalEscalationRaiseBody(BaseModel):
-    """One eligible cross-vertical task/request and an optional reason."""
+    """One eligible cross-vertical task/request, a required title and an
+    optional description."""
 
     model_config = ConfigDict(extra="forbid")
 
     item_type: Literal["APPROVAL_REQUEST", "TASK"]
     item_id: int = Field(ge=1)
-    reason: str | None = Field(default=None, max_length=1000)
+    title: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
 
 
 class FestivalEscalationStatusBody(BaseModel):
@@ -1106,7 +1108,8 @@ def raise_coordination_escalation(
                 actor_person_id=person.person_id,
                 item_type=body.item_type,
                 item_id=body.item_id,
-                reason=body.reason,
+                title=body.title,
+                description=body.description,
                 now=state.now,
             )
             return 201, {"escalation": escalation, "notified": notified}
@@ -1182,14 +1185,19 @@ def update_coordination_escalation_status(
         )
 
         def work() -> tuple[int, dict[str, Any]]:
-            result = festival_escalations.advance_escalation(
+            festival_escalations.advance_escalation(
                 state.connection,
                 escalation_id,
                 actor_person_id=person.person_id,
                 new_status=body.status,
                 now=state.now,
             )
-            return 200, {"escalation": result}
+            escalation = festival_escalations.read_escalation(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+            )
+            return 200, {"escalation": escalation}
 
         return _run_mutation(
             request, state, person, "COORDINATION_ESCALATION_STATUS", work
@@ -1210,14 +1218,19 @@ def add_coordination_escalation_action(
         )
 
         def work() -> tuple[int, dict[str, Any]]:
-            result = festival_escalations.record_coordination_action(
+            festival_escalations.record_coordination_action(
                 state.connection,
                 escalation_id,
                 actor_person_id=person.person_id,
                 details=body.details,
                 now=state.now,
             )
-            return 201, {"action": result}
+            escalation = festival_escalations.read_escalation(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+            )
+            return 201, {"escalation": escalation}
 
         return _run_mutation(
             request, state, person, "COORDINATION_ESCALATION_ACTION", work

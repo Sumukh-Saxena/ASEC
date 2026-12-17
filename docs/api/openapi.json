@@ -476,8 +476,20 @@
       },
       "FestivalEscalationRaiseBody": {
         "additionalProperties": false,
-        "description": "One eligible cross-vertical task/request and an optional reason.",
+        "description": "One eligible cross-vertical task/request, a required title and an\noptional description.",
         "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "item_id": {
             "minimum": 1.0,
             "title": "Item Id",
@@ -491,22 +503,17 @@
             "title": "Item Type",
             "type": "string"
           },
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 1000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
           }
         },
         "required": [
           "item_type",
-          "item_id"
+          "item_id",
+          "title"
         ],
         "title": "FestivalEscalationRaiseBody",
         "type": "object"

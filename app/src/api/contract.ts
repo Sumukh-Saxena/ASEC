@@ -509,6 +509,8 @@ export type EscalationStatus =
 
 export interface EscalationSummary {
   id: number;
+  title: string;
+  description: string | null;
   status: EscalationStatus;
   raised_at: string;
   updated_at: string;
@@ -517,7 +519,8 @@ export interface EscalationSummary {
 export interface EscalationRaiseRequest {
   item_type: CoordinationItemType;
   item_id: number;
-  reason?: string;
+  title: string;
+  description?: string;
 }
 
 export interface EscalationRaiseResponse {
@@ -564,7 +567,8 @@ export interface Escalation {
   id: number;
   task_id?: number;
   approval_request_id?: number | null;
-  reason: string | null;
+  title: string;
+  description: string | null;
   status: EscalationStatus;
   raised_at: string;
   updated_at: string;

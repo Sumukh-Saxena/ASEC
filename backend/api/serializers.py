@@ -100,6 +100,8 @@ def _escalation_summary_payload(
         return None
     return {
         "id": escalation.id,
+        "title": escalation.title,
+        "description": escalation.description,
         "status": escalation.status,
         "raised_at": escalation.raised_at,
         "updated_at": escalation.updated_at,

@@ -32,7 +32,8 @@ const escalation: Escalation = {
   id: 9,
   task_id: 22,
   approval_request_id: 5,
-  reason: 'Conflicting instructions',
+  title: 'Stage access blocked',
+  description: 'Conflicting instructions',
   status: 'ESCALATED_TO_FCO',
   raised_at: '2026-12-14T10:00:00+00:00',
   updated_at: '2026-12-14T10:00:00+00:00',
@@ -238,9 +239,41 @@ describe('S5c coordination screens', () => {
     await waitFor(() =>
       expect(screen.getByText('Raised by AH One (AH)')).toBeTruthy(),
     );
+    expect(screen.getByText('Stage access blocked')).toBeTruthy();
+    expect(screen.getByText('Conflicting instructions')).toBeTruthy();
     expect(screen.getByText('ESCALATED_TO_FCO')).toBeTruthy();
+    expect(screen.getByText('Decor → Logistics')).toBeTruthy();
+    expect(screen.getByTestId('escalation-card-9-age')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('escalation-row-9'));
     expect(onOpenEscalation).toHaveBeenCalledWith(9);
+  });
+
+  it('renders escalation cards in title, description, status, raiser, verticals, age order', async () => {
+    const api = baseApi();
+    await render(
+      <EscalationInboxScreen
+        api={api}
+        getToken={getToken}
+        onOpenEscalation={jest.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-card-9-title')).toBeTruthy(),
+    );
+    const card = screen.getByTestId('escalation-row-9');
+    const ids = card.children
+      .map((child) =>
+        typeof child === 'string' ? undefined : child.props?.testID,
+      )
+      .filter(Boolean);
+    expect(ids).toEqual([
+      'escalation-card-9-title',
+      'escalation-card-9-description',
+      'escalation-card-9-status',
+      'escalation-card-9-raiser',
+      'escalation-card-9-verticals',
+      'escalation-card-9-age',
+    ]);
   });
 
   it('shows FCO detail, advances status and records a coordination action', async () => {
@@ -254,10 +287,13 @@ describe('S5c coordination screens', () => {
       />,
     );
     await waitFor(() =>
-      expect(screen.getByText('Conflicting instructions')).toBeTruthy(),
+      expect(screen.getByTestId('escalation-detail-title')).toBeTruthy(),
     );
+    expect(screen.getByText('Stage access blocked')).toBeTruthy();
+    expect(screen.getByText('Conflicting instructions')).toBeTruthy();
     expect(screen.getByText('Status: ESCALATED_TO_FCO')).toBeTruthy();
     expect(screen.getByText('Raised by AH One (AH)')).toBeTruthy();
+    expect(screen.getByTestId('escalation-detail-age')).toBeTruthy();
     expect(screen.getByText('Called the Head')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('escalation-advance'));
     await waitFor(() =>
@@ -287,7 +323,8 @@ describe('S5c coordination screens', () => {
   it('shows a raiser status-only escalation without FCO controls', async () => {
     const raiser: Escalation = {
       id: 9,
-      reason: 'Conflicting instructions',
+      title: 'Stage access blocked',
+      description: null,
       status: 'UNDER_REVIEW',
       raised_at: '2026-12-14T10:00:00+00:00',
       updated_at: '2026-12-14T11:00:00+00:00',

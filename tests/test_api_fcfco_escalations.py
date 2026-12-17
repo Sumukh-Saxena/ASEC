@@ -102,13 +102,21 @@ def _live_task(harness: ApiHarness, **overrides: object) -> int:
 
 def _raise(
     harness: ApiHarness, roll: str, *, item_type: str, item_id: int,
-    reason: str | None = "Need clarification on handoff",
+    title: str = "Need clarification on handoff",
+    description: str | None = "Need clarification on handoff",
     headers: dict[str, str] | None = None,
 ):
+    body: dict[str, object] = {
+        "item_type": item_type,
+        "item_id": item_id,
+        "title": title,
+    }
+    if description is not None:
+        body["description"] = description
     return harness.call(
         "POST", "/coordination/escalations",
         headers=headers or _headers(harness, roll),
-        json_body={"item_type": item_type, "item_id": item_id, "reason": reason},
+        json_body=body,
     )
 
 
@@ -154,7 +162,9 @@ def test_task_and_approval_reads_expose_escalation_summary(tmp_path: Path) -> No
     task_escalation = after_task.json()["task"]["escalation"]
     assert task_escalation["id"] == task_summary["id"]
     assert task_escalation["status"] == "ESCALATED_TO_FCO"
-    assert set(task_escalation) == {"id", "status", "raised_at", "updated_at"}
+    assert set(task_escalation) == {
+        "id", "title", "description", "status", "raised_at", "updated_at",
+    }
 
     raised = _raise(
         harness, TARGET_AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id
@@ -169,7 +179,9 @@ def test_task_and_approval_reads_expose_escalation_summary(tmp_path: Path) -> No
     summary = after_request.json()["approval"]["escalation"]
     assert summary["id"] == escalation_id
     assert summary["status"] == "ESCALATED_TO_FCO"
-    assert set(summary) == {"id", "status", "raised_at", "updated_at"}
+    assert set(summary) == {
+        "id", "title", "description", "status", "raised_at", "updated_at",
+    }
 
 
 def test_involved_people_can_escalate_pending_request_without_mutating_it(
@@ -185,7 +197,8 @@ def test_involved_people_can_escalate_pending_request_without_mutating_it(
     assert escalation["task_id"] == task_id
     assert escalation["approval_request_id"] == request_id
     assert escalation["status"] == "ESCALATED_TO_FCO"
-    assert escalation["reason"] == "Need clarification on handoff"
+    assert escalation["title"] == "Need clarification on handoff"
+    assert escalation["description"] == "Need clarification on handoff"
     assert count(harness.database, "task_escalation_action") == 1
     assert query(
         harness.database,
@@ -277,7 +290,8 @@ def test_fco_reads_task_and_history_raiser_reads_status_only(tmp_path: Path) -> 
     assert inbox.status == 200, inbox.body
     detail = inbox.json()["escalations"][0]
     assert detail["task"]["id"] == task_id
-    assert detail["reason"] == "Need clarification on handoff"
+    assert detail["title"] == "Need clarification on handoff"
+    assert detail["description"] == "Need clarification on handoff"
     assert detail["history"][0]["action_type"] == "RAISED"
     assert "phone" not in inbox.body.decode("utf-8").lower()
     assert b"synthetic-phone" not in inbox.body

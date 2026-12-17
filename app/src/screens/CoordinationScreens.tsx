@@ -61,6 +61,18 @@ export function formatElapsed(seconds: number): string {
  * Present stale pending requests first, then the longest-waiting. Staleness is
  * decided by the backend; this only chooses display order.
  */
+/** Elapsed seconds since an ISO timestamp; never negative or invented. */
+export function escalationAgeSeconds(
+  raisedAt: string,
+  nowMs: number = Date.now(),
+): number {
+  const parsed = Date.parse(raisedAt);
+  if (Number.isNaN(parsed)) {
+    return 0;
+  }
+  return Math.max(0, Math.floor((nowMs - parsed) / 1000));
+}
+
 export function orderPendingRequests(
   items: readonly CoordinationPendingRequest[],
 ): CoordinationPendingRequest[] {
@@ -325,25 +337,59 @@ export function EscalationInboxScreen({
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.heading}>Escalations</Text>
-      {escalations.map((item) => (
-        <Pressable
-          key={item.id}
-          testID={`escalation-row-${item.id}`}
-          accessibilityRole="button"
-          onPress={() => onOpenEscalation(item.id)}
-          style={styles.row}
-        >
-          <Text style={styles.title}>
-            {item.task?.description ?? `Escalation ${item.id}`}
-          </Text>
-          <Text style={styles.meta}>
-            Raised by {item.raised_by?.name ?? 'unknown'} (
-            {item.raised_by?.role ?? 'unknown'})
-          </Text>
-          <Text style={styles.meta}>{item.status}</Text>
-          {item.reason ? <Text style={styles.meta}>{item.reason}</Text> : null}
-        </Pressable>
-      ))}
+      {escalations.map((item) => {
+        const verticals = item.task
+          ? `${item.task.source_vertical_name} → ${item.task.responsible_vertical_name}`
+          : null;
+        return (
+          <Pressable
+            key={item.id}
+            testID={`escalation-row-${item.id}`}
+            accessibilityRole="button"
+            onPress={() => onOpenEscalation(item.id)}
+            style={styles.row}
+          >
+            <Text
+              testID={`escalation-card-${item.id}-title`}
+              style={styles.title}
+            >
+              {item.title}
+            </Text>
+            {item.description ? (
+              <Text
+                testID={`escalation-card-${item.id}-description`}
+                style={styles.meta}
+              >
+                {item.description}
+              </Text>
+            ) : null}
+            <Text
+              testID={`escalation-card-${item.id}-status`}
+              style={styles.statusChip}
+            >
+              {item.status}
+            </Text>
+            <Text
+              testID={`escalation-card-${item.id}-raiser`}
+              style={styles.meta}
+            >
+              Raised by {item.raised_by?.name ?? 'unknown'} (
+              {item.raised_by?.role ?? 'unknown'})
+            </Text>
+            {verticals ? (
+              <Text
+                testID={`escalation-card-${item.id}-verticals`}
+                style={styles.meta}
+              >
+                {verticals}
+              </Text>
+            ) : null}
+            <Text testID={`escalation-card-${item.id}-age`} style={styles.meta}>
+              Age {formatElapsed(escalationAgeSeconds(item.raised_at))}
+            </Text>
+          </Pressable>
+        );
+      })}
     </ScrollView>
   );
 }
@@ -455,10 +501,20 @@ export function EscalationDetailScreen({
       ) : (
         <>
           <Text style={styles.heading}>Escalation</Text>
-          <Text style={styles.title}>
-            {escalation.task?.description ?? `Escalation ${escalation.id}`}
+          <Text testID="escalation-detail-title" style={styles.title}>
+            {escalation.title}
           </Text>
-          <Text style={styles.meta}>Status: {escalation.status}</Text>
+          {escalation.description ? (
+            <Text
+              testID="escalation-detail-description"
+              style={styles.meta}
+            >
+              {escalation.description}
+            </Text>
+          ) : null}
+          <Text testID="escalation-detail-status" style={styles.statusChip}>
+            Status: {escalation.status}
+          </Text>
           {escalation.raised_by ? (
             <Text style={styles.meta}>
               Raised by {escalation.raised_by.name} (
@@ -471,8 +527,11 @@ export function EscalationDetailScreen({
               {escalation.task.responsible_vertical_name}
             </Text>
           ) : null}
-          {escalation.reason ? (
-            <Text style={styles.meta}>{escalation.reason}</Text>
+          <Text testID="escalation-detail-age" style={styles.meta}>
+            Age {formatElapsed(escalationAgeSeconds(escalation.raised_at))}
+          </Text>
+          {escalation.task ? (
+            <Text style={styles.meta}>{escalation.task.description}</Text>
           ) : null}
           {escalation.task?.request_message ? (
             <Text style={styles.meta}>
@@ -591,6 +650,18 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#b45309',
     marginTop: 2,
+  },
+  statusChip: {
+    alignSelf: 'flex-start',
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1d4ed8',
+    backgroundColor: '#eff6ff',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    marginTop: 4,
+    overflow: 'hidden',
   },
   row: {
     paddingVertical: 12,

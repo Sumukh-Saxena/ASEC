@@ -47,7 +47,11 @@ class FestivalEscalationConflictError(FestivalEscalationError):
 
 
 class InvalidFestivalEscalationError(FestivalEscalationError):
-    """The escalation item type or reason is invalid."""
+    """The escalation item type, title or description is invalid."""
+
+
+MAX_TITLE_LENGTH = 120
+MAX_DESCRIPTION_LENGTH = 1000
 
 
 @dataclass(frozen=True)
@@ -60,12 +64,34 @@ class Actor:
 
 @dataclass(frozen=True)
 class EscalationSummary:
-    """Status-only escalation metadata attached to task/approval reads."""
+    """Escalation metadata attached to task/approval reads."""
 
     id: int
+    title: str
+    description: str | None
     status: str
     raised_at: str
     updated_at: str
+
+
+def _clean_title(title: str | None) -> str:
+    cleaned = "" if title is None else title.strip()
+    if not cleaned or len(cleaned) > MAX_TITLE_LENGTH:
+        raise InvalidFestivalEscalationError(
+            "title must be nonblank and at most 120 characters"
+        )
+    return cleaned
+
+
+def _clean_description(description: str | None) -> str | None:
+    if description is None:
+        return None
+    cleaned = description.strip()
+    if not cleaned or len(cleaned) > MAX_DESCRIPTION_LENGTH:
+        raise InvalidFestivalEscalationError(
+            "description must be nonblank and at most 1000 characters"
+        )
+    return cleaned
 
 
 def _actor(connection: sqlite3.Connection, person_id: int) -> Actor:
@@ -251,7 +277,8 @@ def _insert_escalation(
     *,
     task_id: int,
     approval_request_id: int | None,
-    reason: str | None,
+    title: str,
+    description: str | None,
     actor: Actor,
     now: str,
 ) -> tuple[int, int]:
@@ -262,13 +289,14 @@ def _insert_escalation(
     """
     cursor = connection.execute(
         "INSERT INTO task_escalation"
-        " (task_id, approval_request_id, reason, raised_by_person_id,"
+        " (task_id, approval_request_id, title, reason, raised_by_person_id,"
         " status, raised_at, updated_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             task_id,
             approval_request_id,
-            reason,
+            title,
+            description,
             actor.person_id,
             INITIAL_STATUS,
             now,
@@ -285,7 +313,7 @@ def _insert_escalation(
         action_type="RAISED",
         old_status=None,
         new_status=INITIAL_STATUS,
-        details=reason,
+        details=description,
         actor=actor,
         acted_at=now,
     )
@@ -354,7 +382,8 @@ def raise_declined_task_escalation(
         connection,
         task_id=task_id,
         approval_request_id=None,
-        reason=cleaned_reason,
+        title=cleaned_reason[:MAX_TITLE_LENGTH],
+        description=cleaned_reason,
         actor=actor,
         now=now,
     )
@@ -367,7 +396,8 @@ def raise_escalation(
     actor_person_id: int,
     item_type: str,
     item_id: int,
-    reason: str | None,
+    title: str | None,
+    description: str | None,
     now: str,
 ) -> tuple[dict[str, object], int]:
     """Create an escalation without changing the original task/request state."""
@@ -376,9 +406,8 @@ def raise_escalation(
         raise FestivalEscalationAuthorizationError("NOT_HEAD_OR_AH")
     if item_type not in ITEM_TYPES:
         raise InvalidFestivalEscalationError("unknown escalation item type")
-    cleaned_reason = None if reason is None else reason.strip()
-    if reason is not None and (not cleaned_reason or len(cleaned_reason) > 1000):
-        raise InvalidFestivalEscalationError("reason must be nonblank and at most 1000 characters")
+    cleaned_title = _clean_title(title)
+    cleaned_description = _clean_description(description)
 
     with transaction(connection):
         if item_type == "APPROVAL_REQUEST":
@@ -409,7 +438,8 @@ def raise_escalation(
             connection,
             task_id=task_id,
             approval_request_id=request_id,
-            reason=cleaned_reason,
+            title=cleaned_title,
+            description=cleaned_description,
             actor=actor,
             now=now,
         )
@@ -417,7 +447,8 @@ def raise_escalation(
             "id": escalation_id,
             "task_id": task_id,
             "approval_request_id": request_id,
-            "reason": cleaned_reason,
+            "title": cleaned_title,
+            "description": cleaned_description,
             "raised_by_person_id": actor.person_id,
             "status": INITIAL_STATUS,
             "raised_at": now,
@@ -427,7 +458,7 @@ def raise_escalation(
 
 def _detail(connection: sqlite3.Connection, escalation_id: int) -> dict[str, object]:
     row = connection.execute(
-        "SELECT e.id, e.task_id, e.approval_request_id, e.reason,"
+        "SELECT e.id, e.task_id, e.approval_request_id, e.title, e.reason,"
         " e.raised_by_person_id, e.status, e.raised_at, e.updated_at,"
         " e.handler_person_id, raiser.name AS raiser_name, raiser.role AS raiser_role,"
         " t.description, t.task_type, t.approval_state, t.cancellation, t.created_at,"
@@ -466,7 +497,8 @@ def _detail(connection: sqlite3.Connection, escalation_id: int) -> dict[str, obj
         "approval_request_id": (
             None if row["approval_request_id"] is None else int(row["approval_request_id"])
         ),
-        "reason": row["reason"],
+        "title": str(row["title"]),
+        "description": row["reason"],
         "status": str(row["status"]),
         "raised_at": str(row["raised_at"]),
         "updated_at": str(row["updated_at"]),
@@ -539,8 +571,8 @@ def read_escalation(
 ) -> dict[str, object]:
     actor = _actor(connection, actor_person_id)
     row = connection.execute(
-        "SELECT id, raised_by_person_id, status, reason, raised_at, updated_at"
-        " FROM task_escalation WHERE id = ?",
+        "SELECT id, raised_by_person_id, status, title, reason, raised_at,"
+        " updated_at FROM task_escalation WHERE id = ?",
         (escalation_id,),
     ).fetchone()
     if row is None:
@@ -562,7 +594,8 @@ def read_escalation(
         raise FestivalEscalationAuthorizationError("NOT_OWNER")
     return {
         "id": int(row["id"]),
-        "reason": row["reason"],
+        "title": str(row["title"]),
+        "description": row["reason"],
         "status": str(row["status"]),
         "raised_at": str(row["raised_at"]),
         "updated_at": str(row["updated_at"]),

@@ -284,6 +284,8 @@ export function isEscalationSummary(
   return (
     isRecord(value) &&
     isNumber(value.id) &&
+    isString(value.title) &&
+    isNullableString(value.description) &&
     ESCALATION_STATUSES.includes(String(value.status)) &&
     isString(value.raised_at) &&
     isString(value.updated_at)
@@ -338,7 +340,8 @@ export function isEscalation(value: unknown): value is Escalation {
   return (
     isRecord(value) &&
     isNumber(value.id) &&
-    (value.reason === null || isString(value.reason)) &&
+    isString(value.title) &&
+    isNullableString(value.description) &&
     ESCALATION_STATUSES.includes(String(value.status)) &&
     isString(value.raised_at) &&
     isString(value.updated_at) &&

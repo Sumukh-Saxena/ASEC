@@ -481,11 +481,13 @@ def test_decline_validates_the_reason_body_and_boundary(
     boundary = _decline(harness, task_id, body={"reason": "z" * 1000})
     assert boundary.status == 200, boundary.body
     escalation_id = boundary.json()["escalation_id"]
-    assert query(
+    stored = query(
         harness.database,
-        "SELECT reason FROM task_escalation WHERE id = ?",
+        "SELECT title, reason FROM task_escalation WHERE id = ?",
         (escalation_id,),
-    )[0]["reason"] == "z" * 1000
+    )[0]
+    assert stored["title"] == "z" * 120
+    assert stored["reason"] == "z" * 1000
 
 
 def test_decline_is_idempotent_for_a_replayed_key(harness: ApiHarness) -> None:
@@ -535,7 +537,8 @@ def test_decline_appends_to_an_existing_escalation_without_duplicate_receipt(
         json_body={
             "item_type": "TASK",
             "item_id": task_id,
-            "reason": "Need coordination",
+            "title": "Need coordination",
+            "description": "Need coordination",
         },
     )
     assert raised.status == 201, raised.body
@@ -581,7 +584,8 @@ def test_decline_appends_to_an_existing_escalation_without_duplicate_receipt(
     assert detail.status == 200, detail.body
     view = detail.json()["escalation"]
     assert view["status"] == "RECEIVED"
-    assert view["reason"] == "Need coordination"
+    assert view["title"] == "Need coordination"
+    assert view["description"] == "Need coordination"
     assert view["task"]["cancellation"] == "CANCELLED"
     assert [item["action_type"] for item in view["history"]] == [
         "RAISED",
