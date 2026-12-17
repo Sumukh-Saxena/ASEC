@@ -1,0 +1,18 @@
+[Unit]
+Description=ASEC online SQLite backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=asec
+Group=asec
+EnvironmentFile=/etc/asec/asec.env
+ExecStart=/opt/asec/.venv/bin/python -m backend backup --dest /var/backups/asec --keep 14
+StateDirectory=asec
+StateDirectoryMode=0750
+ReadWritePaths=/var/lib/asec /var/backups/asec
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077

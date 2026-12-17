@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily check for ASEC end-of-festival cleanup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

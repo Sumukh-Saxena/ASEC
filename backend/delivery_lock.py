@@ -29,9 +29,13 @@ from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "CleanupAlreadyRunning",
     "DeliveryAlreadyRunning",
+    "WorkerAlreadyRunning",
+    "cleanup_lock",
     "delivery_lock",
     "lock_path",
+    "worker_lock",
 ]
 
 #: Paths locked by this process, so a second acquisition is refused even before
@@ -45,15 +49,30 @@ class DeliveryAlreadyRunning(Exception):
     """Another delivery process already owns the database lock."""
 
 
-def lock_path(database: str | os.PathLike[str]) -> Path:
-    """Return ``<database>.deliver.lock`` beside the resolved database."""
+class WorkerAlreadyRunning(Exception):
+    """Another live worker process already owns the database lock."""
+
+
+class CleanupAlreadyRunning(Exception):
+    """Another cleanup process already owns the database lock."""
+
+
+def lock_path(
+    database: str | os.PathLike[str], *, suffix: str = ".deliver.lock"
+) -> Path:
+    """Return ``<database><suffix>`` beside the resolved database."""
     resolved = Path(database).resolve()
-    return resolved.with_name(resolved.name + ".deliver.lock")
+    return resolved.with_name(resolved.name + suffix)
 
 
 if sys.platform == "win32":
 
-    def _acquire(path: Path) -> Any:
+    def _acquire(
+        path: Path,
+        *,
+        mutex_prefix: str = "ASEC-deliver",
+        error_cls: type[Exception] = DeliveryAlreadyRunning,
+    ) -> Any:
         import ctypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -68,13 +87,13 @@ if sys.platform == "win32":
         digest = hashlib.sha256(
             os.path.normcase(str(path)).encode("utf-8")
         ).hexdigest()
-        name = f"Local\\ASEC-deliver-{digest}"
+        name = f"Local\\{mutex_prefix}-{digest}"
         handle = kernel32.CreateMutexW(None, 0, name)
         if not handle:
-            raise DeliveryAlreadyRunning("delivery is already running")
+            raise error_cls("process is already running")
         if ctypes.get_last_error() == _ERROR_ALREADY_EXISTS:
             kernel32.CloseHandle(handle)
-            raise DeliveryAlreadyRunning("delivery is already running")
+            raise error_cls("process is already running")
         return (kernel32, handle)
 
 
@@ -84,15 +103,21 @@ if sys.platform == "win32":
 
 else:
 
-    def _acquire(path: Path) -> Any:
+    def _acquire(
+        path: Path,
+        *,
+        mutex_prefix: str = "ASEC-deliver",
+        error_cls: type[Exception] = DeliveryAlreadyRunning,
+    ) -> Any:
         import fcntl
 
+        del mutex_prefix
         handle = open(path, "a+b")
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             handle.close()
-            raise DeliveryAlreadyRunning("delivery is already running") from None
+            raise error_cls("process is already running") from None
         return handle
 
 
@@ -109,23 +134,58 @@ else:
 
 
 @contextmanager
-def delivery_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
-    """Hold the process-wide delivery lock for ``database``.
-
-    Raises :class:`DeliveryAlreadyRunning` when another process owns the lock
-    or this process already holds it. The marker file is created empty and is
-    left in place; release happens on context exit, including Ctrl+C, and on
-    process exit if the context never runs its ``finally``.
-    """
-    path = lock_path(database)
+def _process_lock(
+    database: str | os.PathLike[str],
+    *,
+    suffix: str,
+    mutex_prefix: str,
+    error_cls: type[Exception],
+) -> Iterator[Path]:
+    path = lock_path(database, suffix=suffix)
     if path in _HELD:
-        raise DeliveryAlreadyRunning("delivery is already running")
+        raise error_cls("process is already running")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.touch(exist_ok=True)
-    resource = _acquire(path)
+    resource = _acquire(path, mutex_prefix=mutex_prefix, error_cls=error_cls)
     _HELD.add(path)
     try:
         yield path
     finally:
         _HELD.discard(path)
         _release(resource)
+
+
+@contextmanager
+def delivery_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
+    """Hold the process-wide delivery lock for ``database``."""
+    with _process_lock(
+        database,
+        suffix=".deliver.lock",
+        mutex_prefix="ASEC-deliver",
+        error_cls=DeliveryAlreadyRunning,
+    ) as path:
+        yield path
+
+
+@contextmanager
+def worker_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
+    """Hold the process-wide live-worker lock for ``database``."""
+    with _process_lock(
+        database,
+        suffix=".worker.lock",
+        mutex_prefix="ASEC-worker",
+        error_cls=WorkerAlreadyRunning,
+    ) as path:
+        yield path
+
+
+@contextmanager
+def cleanup_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
+    """Hold the process-wide cleanup lock for ``database``."""
+    with _process_lock(
+        database,
+        suffix=".cleanup.lock",
+        mutex_prefix="ASEC-cleanup",
+        error_cls=CleanupAlreadyRunning,
+    ) as path:
+        yield path

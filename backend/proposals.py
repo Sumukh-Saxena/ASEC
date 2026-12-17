@@ -62,6 +62,7 @@ from backend.bucketing import parse_event_time
 from backend.config import DEFAULT_PROPOSAL_MAX_CANDIDATES_PER_CALL
 from backend.db.connection import transaction
 from backend.masking import mask_pii
+from backend.privacy import ConsentPolicy
 from backend.relevance import (
     MASKING_RULESET_VERSION,
     STAGE_RELEVANCE_CLASSIFICATION,
@@ -740,7 +741,10 @@ def _eligible_candidate_ids(
 
 
 def _bucket_entries(
-    connection: sqlite3.Connection, bucket_id: int
+    connection: sqlite3.Connection,
+    bucket_id: int,
+    *,
+    consent_policy: ConsentPolicy | None = None,
 ) -> tuple[tuple[ProposalMessage, ...], dict[str, str]]:
     """Whole-bucket context entries + the C1 handle map.
 
@@ -751,7 +755,9 @@ def _bucket_entries(
     suite stays byte-identical. Stored content is never touched (DR-03,
     AC-21).
     """
-    entries, mapping = bucket_message_entries(connection, bucket_id)
+    entries, mapping = bucket_message_entries(
+        connection, bucket_id, consent_policy=consent_policy
+    )
     return (
         tuple(
             ProposalMessage(
@@ -772,6 +778,8 @@ def _proposal_request(
     connection: sqlite3.Connection,
     bucket_id: int,
     policy: ProposalPolicy | None = None,
+    *,
+    consent_policy: ConsentPolicy | None = None,
 ) -> ProposalRequestContext:
     """Compose the whole per-bucket request (FR-PRP-03, EIR-03, C1, DC-12).
 
@@ -782,12 +790,14 @@ def _proposal_request(
     """
     policy = policy if policy is not None else ProposalPolicy()
     _bucket_id, group_id, vertical_name = _bucket_group(connection, bucket_id)
-    entries, handle_map = _bucket_entries(connection, bucket_id)
+    entries, handle_map = _bucket_entries(
+        connection, bucket_id, consent_policy=consent_policy
+    )
     candidate_ids = _eligible_candidate_ids(
         connection, bucket_id, group_id, policy
     )
     by_id = {entry.message_id: entry for entry in entries}
-    candidates = tuple(by_id[cid] for cid in sorted(candidate_ids))
+    candidates = tuple(by_id[cid] for cid in sorted(candidate_ids) if cid in by_id)
     req = ProposalGenerationRequest(
         bucket_id=bucket_id,
         vertical_name=vertical_name,
@@ -806,6 +816,8 @@ def _proposal_requests(
     bucket_id: int,
     policy: ProposalPolicy | None,
     max_candidates_per_call: int,
+    *,
+    consent_policy: ConsentPolicy | None = None,
 ) -> tuple[ProposalRequestContext, ...]:
     """Split the candidate set into contiguous parts (FR-BKT-11, plan §4.8).
 
@@ -815,7 +827,9 @@ def _proposal_requests(
     appears in exactly one part. An empty candidate set still yields one part
     with no candidates (the zero-proposal attempt shape).
     """
-    whole = _proposal_request(connection, bucket_id, policy)
+    whole = _proposal_request(
+        connection, bucket_id, policy, consent_policy=consent_policy
+    )
     chunks = _partition_candidates(
         whole.request.candidate_messages, max_candidates_per_call
     )
@@ -1436,6 +1450,7 @@ def _attempt_inputs(
     budget: int,
     policy: ProposalPolicy,
     max_candidates_per_call: int,
+    consent_policy: ConsentPolicy | None = None,
 ) -> _AttemptInputs:
     """Compose the request parts and read the pre-call state (one read pass)."""
     _bucket_id, group_id, vertical_name = _bucket_group(connection, bucket_id)
@@ -1450,7 +1465,11 @@ def _attempt_inputs(
         )
     source_vertical_id = int(row["vertical_id"])
     contexts = _proposal_requests(
-        connection, bucket_id, policy, max_candidates_per_call
+        connection,
+        bucket_id,
+        policy,
+        max_candidates_per_call,
+        consent_policy=consent_policy,
     )
     return _AttemptInputs(
         bucket_id=bucket_id,
@@ -1661,6 +1680,7 @@ def _process_bucket(
     budget: int,
     policy: ProposalPolicy,
     max_candidates_per_call: int,
+    consent_policy: ConsentPolicy | None = None,
 ) -> ProposalBucketOutcome | None:
     """All attempts for one bucket in one pass (primary, then fallback).
 
@@ -1677,6 +1697,7 @@ def _process_bucket(
         budget=budget,
         policy=policy,
         max_candidates_per_call=max_candidates_per_call,
+        consent_policy=consent_policy,
     )
     if inputs.attempt_count >= budget:
         return ProposalBucketOutcome(
@@ -1766,6 +1787,7 @@ def run_proposal_pass(
     budget_overrides: Mapping[int, int] | None = None,
     policy: ProposalPolicy | None = None,
     max_candidates_per_call: int = DEFAULT_PROPOSAL_MAX_CANDIDATES_PER_CALL,
+    consent_policy: ConsentPolicy | None = None,
 ) -> ProposalPassResult:
     """Run one deterministic proposal pass over pending buckets (FR-PRP-01).
 
@@ -1814,6 +1836,7 @@ def run_proposal_pass(
                 budget=budget,
                 policy=active_policy,
                 max_candidates_per_call=max_candidates_per_call,
+                consent_policy=consent_policy,
             )
             if outcome is None:
                 continue  # first-writer-wins: another writer already succeeded

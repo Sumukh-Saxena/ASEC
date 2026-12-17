@@ -504,3 +504,99 @@ def test_notification_settings_reject_invalid_values(
 ) -> None:
     with pytest.raises(ConfigError):
         load_notification_settings(Config(values))
+
+
+def test_unregistered_token_error_deactivates_endpoint_and_skips_future_sends(
+    conn: sqlite3.Connection,
+) -> None:
+    _register(conn)
+    first_id = _notification(conn, created_at=_T0)
+    sender = FakePushSender(
+        [
+            PushDeliveryError(
+                permanent=True,
+                status_code=404,
+                provider_code="UNREGISTERED",
+            )
+        ]
+    )
+
+    first_batch = deliver_pending(conn, push=sender, now=_T0, settings=_settings())
+    assert first_batch.exhausted == 1
+    assert _state(conn, first_id) == "EXHAUSTED"
+
+    active_row = conn.execute(
+        "SELECT active FROM push_endpoint WHERE person_id = 3 AND token = ?",
+        (TOKEN,),
+    ).fetchone()
+    assert active_row is not None
+    assert int(active_row["active"]) == 0
+
+    second_id = _notification(conn, created_at="2026-11-01T10:01:00+00:00")
+    second_batch = deliver_pending(
+        conn, push=sender, now="2026-11-01T10:01:00+00:00", settings=_settings()
+    )
+    assert second_batch.exhausted == 1
+    assert _state(conn, second_id) == "EXHAUSTED"
+    assert len(sender.calls) == 1
+    assert _attempts(conn, second_id)[0]["error"] == "NO_ACTIVE_ENDPOINT"
+
+
+def test_server_auth_permanent_error_keeps_endpoint_active(
+    conn: sqlite3.Connection,
+) -> None:
+    _register(conn)
+    nid = _notification(conn, created_at=_T0)
+    sender = FakePushSender(
+        [
+            PushDeliveryError(
+                permanent=True,
+                status_code=403,
+                provider_code="PERMISSION_DENIED",
+            )
+        ]
+    )
+
+    batch = deliver_pending(conn, push=sender, now=_T0, settings=_settings())
+    assert batch.exhausted == 1
+    assert _state(conn, nid) == "EXHAUSTED"
+
+    active_row = conn.execute(
+        "SELECT active FROM push_endpoint WHERE person_id = 3 AND token = ?",
+        (TOKEN,),
+    ).fetchone()
+    assert active_row is not None
+    assert int(active_row["active"]) == 1
+
+
+def test_unregistered_token_only_deactivates_the_failing_token(
+    conn: sqlite3.Connection,
+) -> None:
+    _register(conn, person_id=3)
+    # Simulate another active endpoint row (e.g. a second device or another user)
+    register_endpoint(conn, person_id=2, token="other-user-token", now=_T0)
+    nid = _notification(conn, created_at=_T0)
+    sender = FakePushSender(
+        [
+            PushDeliveryError(
+                permanent=True,
+                status_code=400,
+                provider_code="INVALID_ARGUMENT",
+            )
+        ]
+    )
+
+    batch = deliver_pending(conn, push=sender, now=_T0, settings=_settings())
+    assert batch.exhausted == 1
+    assert _state(conn, nid) == "EXHAUSTED"
+
+    failing_row = conn.execute(
+        "SELECT active FROM push_endpoint WHERE person_id = 3 AND token = ?",
+        (TOKEN,),
+    ).fetchone()
+    other_row = conn.execute(
+        "SELECT active FROM push_endpoint WHERE person_id = 2 AND token = ?",
+        ("other-user-token",),
+    ).fetchone()
+    assert failing_row is not None and int(failing_row["active"]) == 0
+    assert other_row is not None and int(other_row["active"]) == 1

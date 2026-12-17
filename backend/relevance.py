@@ -143,6 +143,7 @@ from backend.config import DEFAULT_RELEVANCE_MAX_MESSAGES_PER_CALL
 from backend.db.connection import transaction
 from backend.masking import mask_pii
 from backend.orchestration import processing_queue
+from backend.privacy import ConsentPolicy
 
 #: FR-REL-02 verbatim: the only decisions; there is no UNCERTAIN state.
 DECISION_VOCABULARY: tuple[str, str] = ("RELEVANT", "IRRELEVANT")
@@ -453,7 +454,10 @@ def _request_sha256(serialized: str) -> str:
 
 
 def _bucket_request(
-    connection: sqlite3.Connection, bucket_id: int
+    connection: sqlite3.Connection,
+    bucket_id: int,
+    *,
+    consent_policy: ConsentPolicy | None = None,
 ) -> RelevanceRequest:
     """Compose the whole-bucket request for ``bucket_id`` (FR-REL-01, EIR-03).
 
@@ -477,7 +481,9 @@ def _bucket_request(
     ).fetchone()
     if context is None:
         raise UnknownBucketError(f"no bucket with id {bucket_id}")
-    entries, _handle_mapping = bucket_message_entries(connection, bucket_id)
+    entries, _handle_mapping = bucket_message_entries(
+        connection, bucket_id, consent_policy=consent_policy
+    )
     return RelevanceRequest(
         bucket_id=bucket_id,
         group_handle=f"g{int(context['group_id'])}",
@@ -518,7 +524,11 @@ def _partition_messages(
 
 
 def _bucket_requests(
-    connection: sqlite3.Connection, bucket_id: int, max_messages_per_call: int
+    connection: sqlite3.Connection,
+    bucket_id: int,
+    max_messages_per_call: int,
+    *,
+    consent_policy: ConsentPolicy | None = None,
 ) -> tuple[RelevanceRequest, ...]:
     """Split the whole-bucket request into contiguous parts (FR-BKT-11).
 
@@ -526,7 +536,7 @@ def _bucket_requests(
     part carries the same group/vertical context and instructions and only its
     own messages. Every member appears in exactly one part.
     """
-    full = _bucket_request(connection, bucket_id)
+    full = _bucket_request(connection, bucket_id, consent_policy=consent_policy)
     return tuple(
         replace(full, messages=part)
         for part in _partition_messages(full.messages, max_messages_per_call)
@@ -721,6 +731,8 @@ def _run_attempt(
     stage: str,
     budget: int,
     max_messages_per_call: int,
+    *,
+    consent_policy: ConsentPolicy | None = None,
 ) -> _AttemptResult:
     """Run one attempt against ``classifier`` and persist its full record.
 
@@ -739,7 +751,12 @@ def _run_attempt(
     """
     if _attempt_count(connection, bucket_id) >= budget:
         return _AttemptResult(attempt_id=None, classified=False, decision_count=0)
-    requests = _bucket_requests(connection, bucket_id, max_messages_per_call)
+    requests = _bucket_requests(
+        connection,
+        bucket_id,
+        max_messages_per_call,
+        consent_policy=consent_policy,
+    )
     started_at = _utc_now()
     failure: Exception | None = None
     sent: list[RelevanceRequest] = []
@@ -944,6 +961,7 @@ def _process_bucket(
     *,
     budget: int,
     max_messages_per_call: int,
+    consent_policy: ConsentPolicy | None = None,
 ) -> BucketOutcome | None:
     """Classify one bucket: primary attempt, then fallback only on failure.
 
@@ -965,6 +983,7 @@ def _process_bucket(
         STAGE_RELEVANCE_CLASSIFICATION,
         budget,
         max_messages_per_call,
+        consent_policy=consent_policy,
     )
     if primary_result.attempt_id is None:
         if primary_result.superseded:
@@ -992,6 +1011,7 @@ def _process_bucket(
         STAGE_RELEVANCE_FALLBACK_CLASSIFICATION,
         budget,
         max_messages_per_call,
+        consent_policy=consent_policy,
     )
     if fallback_result.attempt_id is None:
         if fallback_result.superseded:
@@ -1050,6 +1070,7 @@ def run_relevance_pass(
     max_attempts_per_bucket: int = DEFAULT_MAX_ATTEMPTS_PER_BUCKET,
     budget_overrides: Mapping[int, int] | None = None,
     max_messages_per_call: int = DEFAULT_RELEVANCE_MAX_MESSAGES_PER_CALL,
+    consent_policy: ConsentPolicy | None = None,
 ) -> RelevancePassResult:
     """Run one deterministic classification pass over eligible buckets.
 
@@ -1140,6 +1161,7 @@ def run_relevance_pass(
                 fallback,
                 budget=overrides.get(bucket_id, max_attempts_per_bucket),
                 max_messages_per_call=max_messages_per_call,
+                consent_policy=consent_policy,
             )
             if outcome is not None:
                 outcomes.append(outcome)

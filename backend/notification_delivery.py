@@ -1213,6 +1213,17 @@ def _sanitized_push_error(error: BaseException) -> str:
     return " ".join(parts) if parts else "PROVIDER_ERROR"
 
 
+def _is_invalid_token_error(error: BaseException) -> bool:
+    """True when a permanent provider error means the device token is dead."""
+    if not bool(getattr(error, "permanent", False)):
+        return False
+    status = getattr(error, "status_code", None)
+    code = getattr(error, "provider_code", None)
+    if status == 404 or code in ("UNREGISTERED", "SENDER_ID_MISMATCH"):
+        return True
+    return status == 400 and code == "INVALID_ARGUMENT"
+
+
 def _finish(
     connection: sqlite3.Connection,
     *,
@@ -1222,6 +1233,7 @@ def _finish(
     state: str,
     error: str | None,
     now: str,
+    deactivate_token: tuple[int, str] | None = None,
 ) -> None:
     with transaction(connection):
         _insert_attempt(
@@ -1233,6 +1245,13 @@ def _finish(
             recorded_at=now,
         )
         _set_delivery_state(connection, notification_id, state)
+        if deactivate_token is not None:
+            person_id, token = deactivate_token
+            connection.execute(
+                "UPDATE push_endpoint SET active = 0"
+                " WHERE person_id = ? AND token = ? AND provider = 'FCM' AND active = 1",
+                (person_id, token),
+            )
 
 
 def deliver_pending(
@@ -1324,6 +1343,9 @@ def deliver_pending(
         except Exception as error:
             permanent = bool(getattr(error, "permanent", False))
             terminal = permanent or attempt_number >= effective.max_attempts
+            deactivate = (
+                (recipient_id, token) if _is_invalid_token_error(error) else None
+            )
             _finish(
                 connection,
                 notification_id=notification_id,
@@ -1332,6 +1354,7 @@ def deliver_pending(
                 state="EXHAUSTED" if terminal else "FAILED",
                 error=_sanitized_push_error(error),
                 now=current,
+                deactivate_token=deactivate,
             )
             if terminal:
                 exhausted += 1

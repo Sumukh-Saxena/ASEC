@@ -31,6 +31,7 @@ from backend import __version__
 from backend.ai.factory import build_ai_adapters, log_ai_status
 from backend.alerts import AlertMemo, LogAlertSender
 from backend.backup import BackupError, backup_database, restore_database
+from backend.cleanup import CleanupError, CleanupNotDueError, run_festival_cleanup
 from backend.config import (
     API_ALLOW_NON_LOOPBACK_KEY,
     DISCORD_BOT_TOKEN_KEY,
@@ -42,15 +43,23 @@ from backend.config import (
     load_auth_settings,
     load_config,
     load_discord_settings,
+    load_festival_id,
     load_idempotency_settings,
     load_notification_settings,
     load_production_flag,
+    load_retention_settings,
     load_sqlite_settings,
     load_worker_settings,
 )
 from backend.db.connection import connect, connect_readonly
 from backend.db.migrations import MigrationError, apply_migrations, pending_migrations
-from backend.delivery_lock import DeliveryAlreadyRunning, delivery_lock
+from backend.delivery_lock import (
+    CleanupAlreadyRunning,
+    DeliveryAlreadyRunning,
+    WorkerAlreadyRunning,
+    delivery_lock,
+    worker_lock,
+)
 from backend.discord_adapter import (
     DiscordAdapterError,
     DiscordRestSource,
@@ -76,6 +85,11 @@ from backend.notification_delivery import (
     OtpSender,
     OtpSenderNotConfigured,
     run_delivery_tick,
+)
+from backend.privacy import (
+    PRIVACY_NOTICE_REVIEW_MARKER,
+    consent_policy_from_notice,
+    load_privacy_notice,
 )
 from backend.roster import (
     ALLOW_ROUNDED_DISCORD_ID_FLAG,
@@ -641,6 +655,26 @@ def _run_live(
         sqlite_settings = load_sqlite_settings(config)
         idempotency_settings = load_idempotency_settings(config)
         ai = build_ai_adapters(load_ai_settings(config))
+        is_production = load_production_flag(config)
+        festival_id = load_festival_id(config)
+        privacy_notice = load_privacy_notice(config)
+        if is_production and privacy_notice is None:
+            raise ConfigError(
+                "PRIVACY_NOTICE_VERSION and PRIVACY_NOTICE_FILE must be configured"
+                " when ASEC_PRODUCTION is true"
+            )
+        if (
+            is_production
+            and privacy_notice is not None
+            and PRIVACY_NOTICE_REVIEW_MARKER in privacy_notice.text
+        ):
+            raise ConfigError(
+                f"replace the {PRIVACY_NOTICE_REVIEW_MARKER} marker in PRIVACY_NOTICE_FILE"
+                " before starting production run-live"
+            )
+        consent_policy = consent_policy_from_notice(
+            privacy_notice, festival_id=festival_id, required=is_production
+        )
     except ConfigError as error:
         print(str(error), file=sys.stderr)
         return 2
@@ -651,85 +685,102 @@ def _run_live(
     source = DiscordRestSource(
         token=token, transport=transport, settings=discord_settings
     )
-    connection = connect(database, busy_timeout_ms=sqlite_settings.busy_timeout_ms)
     try:
-        apply_migrations(connection)
-        if _has_replay_clock(connection):
-            print(
-                "refusing to run run-live against a database in REPLAY mode",
-                file=sys.stderr,
+        with worker_lock(database):
+            connection = connect(
+                database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
             )
-            return 2
-        mapped = _mapped_channels(connection)
-        if not mapped:
-            print(
-                "warning: source_groups=0; no channels to poll",
-                file=sys.stderr,
-            )
-        for _group_id, channel_id in mapped:
-            check_live_start(source, channel_id=channel_id)
-        failures: dict[int, int] = {}
-        sender = LogAlertSender()
-        # The API package is imported lazily by the composition root (see
-        # tests/test_api_imports.py), exactly once per process.
-        from backend.api.idempotency import CleanupThrottle, cleanup_due
-        from backend.heartbeat import write_heartbeat
+            try:
+                apply_migrations(connection)
+                if _has_replay_clock(connection):
+                    print(
+                        "refusing to run run-live against a database in REPLAY mode",
+                        file=sys.stderr,
+                    )
+                    return 2
+                mapped = _mapped_channels(connection)
+                if not mapped:
+                    print(
+                        "warning: source_groups=0; no channels to poll",
+                        file=sys.stderr,
+                    )
+                for _group_id, channel_id in mapped:
+                    check_live_start(source, channel_id=channel_id)
+                failures: dict[int, int] = {}
+                sender = LogAlertSender()
+                # The API package is imported lazily by the composition root (see
+                # tests/test_api_imports.py), exactly once per process.
+                from backend.api.idempotency import CleanupThrottle, cleanup_due
+                from backend.heartbeat import write_heartbeat
 
-        cleanup_throttle = CleanupThrottle()
-        alert_memo = AlertMemo()
+                cleanup_throttle = CleanupThrottle()
+                alert_memo = AlertMemo()
 
-        def run_cycle() -> LiveTickResult:
-            result = run_live_tick(
-                connection,
-                source=source,
-                now=now,
-                alert_sender=sender,
-                poll_safety_margin_seconds=(
-                    worker_settings.poll_safety_margin_seconds
-                ),
-                poll_alert_after_failures=(
-                    worker_settings.poll_alert_after_failures
-                ),
-                consecutive_failures=failures,
-                classifier=ai.classifier,
-                generator=ai.generator,
-                alert_settings=alert_settings,
-                alert_memo=alert_memo,
-            )
-            # Housekeeping only: bounded and throttled, and it never surfaces
-            # an error into the tick (see backend.api.idempotency.cleanup_due).
-            cleanup_due(
-                connection,
-                now=now(),
-                throttle=cleanup_throttle,
-                batch_limit=idempotency_settings.cleanup_batch,
-            )
-            return result
+                def run_cycle() -> LiveTickResult:
+                    result = run_live_tick(
+                        connection,
+                        source=source,
+                        now=now,
+                        alert_sender=sender,
+                        poll_safety_margin_seconds=(
+                            worker_settings.poll_safety_margin_seconds
+                        ),
+                        poll_alert_after_failures=(
+                            worker_settings.poll_alert_after_failures
+                        ),
+                        consecutive_failures=failures,
+                        classifier=ai.classifier,
+                        generator=ai.generator,
+                        alert_settings=alert_settings,
+                        alert_memo=alert_memo,
+                        consent_policy=consent_policy,
+                    )
+                    # Housekeeping only: bounded and throttled, and it never surfaces
+                    # an error into the tick (see backend.api.idempotency.cleanup_due).
+                    cleanup_due(
+                        connection,
+                        now=now(),
+                        throttle=cleanup_throttle,
+                        batch_limit=idempotency_settings.cleanup_batch,
+                    )
+                    return result
 
-        def run_successful_cycle() -> LiveTickResult:
-            result = run_cycle()
-            if not any(poll.failed for poll in result.polls):
-                write_heartbeat(
-                    database,
-                    process="worker",
-                    timestamp=now(),
+                def run_successful_cycle() -> LiveTickResult:
+                    result = run_cycle()
+                    if not any(poll.failed for poll in result.polls):
+                        write_heartbeat(
+                            database,
+                            process="worker",
+                            timestamp=now(),
+                            interval_seconds=interval,
+                        )
+                    return result
+
+                if once:
+                    _print_live_counts(run_successful_cycle())
+                    return 0
+                run_worker(
+                    connection,
+                    tick=lambda _instant: _print_live_counts(run_successful_cycle()),
+                    stop_event=_SleepingStop(sleep),
                     interval_seconds=interval,
+                    backoff_min_seconds=worker_settings.backoff_min_seconds,
+                    backoff_max_seconds=worker_settings.backoff_max_seconds,
                 )
-            return result
-
-        if once:
-            _print_live_counts(run_successful_cycle())
-            return 0
-        while True:
-            _print_live_counts(run_successful_cycle())
-            sleep(interval)
+                return 0
+            finally:
+                connection.close()
+    except WorkerAlreadyRunning:
+        print(
+            "run-live is already running against this database",
+            file=sys.stderr,
+        )
+        return 2
     except KeyboardInterrupt:
         return 0
     except (DiscordAdapterError, sqlite3.Error) as error:
         print(f"run-live failed: {error}", file=sys.stderr)
         return 2
-    finally:
-        connection.close()
 
 
 class _SleepingStop:
@@ -1304,6 +1355,61 @@ def _run_backup(args: Sequence[str], *, config: Config) -> int:
     if result.path is None and not result.would_prune:
         print("no backup or prune action (dry-run)")
     return 0
+
+
+def _run_cleanup(
+    args: Sequence[str], *, config: Config, now: str
+) -> int:
+    parsed = _parse_cli_options(
+        args,
+        values=frozenset({"--db", "--backup-dir", "--export-dir"}),
+        flags=frozenset({"--confirm-off-host-purged"}),
+    )
+    if parsed is None:
+        print(
+            "usage: python -m backend cleanup [--db <path>] [--backup-dir <dir>]"
+            " [--export-dir <dir>] [--confirm-off-host-purged]",
+            file=sys.stderr,
+        )
+        return 2
+    values, flags = parsed
+    database = values.get("--db") or config.get(PRODUCTION_DB_PATH_KEY)
+    if database is None or not database.strip():
+        print(f"cleanup requires --db or {PRODUCTION_DB_PATH_KEY}", file=sys.stderr)
+        return 2
+    try:
+        setup_logging(config)
+        retention = load_retention_settings(config)
+        sqlite_settings = load_sqlite_settings(config)
+        today = datetime.fromisoformat(now.replace("Z", "+00:00")).date()
+        result = run_festival_cleanup(
+            database.strip(),
+            retention=retention,
+            today=today,
+            backup_dir=values.get("--backup-dir"),
+            export_dir=values.get("--export-dir"),
+            confirm_off_host_purged="--confirm-off-host-purged" in flags,
+            busy_timeout_ms=sqlite_settings.busy_timeout_ms,
+        )
+    except (ConfigError, CleanupNotDueError, CleanupAlreadyRunning, CleanupError) as error:
+        print(f"cleanup failed: {error}", file=sys.stderr)
+        return 2
+    except (OSError, sqlite3.Error, ValueError) as error:
+        print(f"cleanup failed: {error}", file=sys.stderr)
+        return 2
+    unresolved = (
+        ",".join(result.unresolved_locations)
+        if result.unresolved_locations
+        else "none"
+    )
+    print(
+        f"completed={result.completed} deleted_rows={result.deleted_rows}"
+        f" deleted_backups={result.deleted_backups}"
+        f" deleted_exports={result.deleted_exports}"
+        f" deleted_temp_files={result.deleted_temp_files}"
+        f" unresolved={unresolved}"
+    )
+    return 0 if result.completed else 3
 
 
 def _run_restore(args: Sequence[str]) -> int:
@@ -1947,6 +2053,12 @@ def main(
         )
     if args and args[0] == "backup":
         return _run_backup(args[1:], config=load_config() if config is None else config)
+    if args and args[0] == "cleanup":
+        return _run_cleanup(
+            args[1:],
+            config=load_config() if config is None else config,
+            now=(_utc_now if now is None else now)(),
+        )
     if args and args[0] == "restore":
         return _run_restore(args[1:])
     if args and args[0] == "migrate":

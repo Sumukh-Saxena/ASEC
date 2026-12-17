@@ -913,7 +913,9 @@ def me_consent(
     with _request_state(request) as state:
         _authorize(state.connection, person, "ME_CONSENT_READ")
         record = privacy.latest_consent(
-            state.connection, person_id=person.person_id
+            state.connection,
+            person_id=person.person_id,
+            festival_id=request.app.state.festival_id,
         )
     return ConsentStatusResponse(
         **privacy.consent_status_payload(request.app.state.privacy_notice, record)
@@ -949,6 +951,7 @@ def accept_me_consent(
                 notice=notice,
                 notice_version=body.notice_version,
                 accepted_at=state.now,
+                festival_id=request.app.state.festival_id,
             )
         except privacy.StaleNoticeVersionError as error:
             raise ApiError("CONFLICT") from error

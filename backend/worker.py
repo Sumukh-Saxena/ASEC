@@ -65,6 +65,7 @@ from backend.db.connection import transaction
 from backend.discord_adapter import DiscordSource, read_cursor
 from backend.ingest import ingest_message
 from backend.orchestration import run_bucketing_pass
+from backend.privacy import ConsentPolicy
 from backend.proposals import ProposalGenerator, run_proposal_pass
 from backend.relevance import RelevanceClassifier, run_relevance_pass
 from backend.system_control import optional_stages_paused
@@ -144,6 +145,7 @@ def run_pipeline_tick(
     poll_instants: Mapping[int, str] | None = None,
     poll_safety_margin_seconds: float = DEFAULT_POLL_SAFETY_MARGIN_SECONDS,
     processing_paused: bool | None = None,
+    consent_policy: ConsentPolicy | None = None,
 ) -> TickResult:
     """Run one durable pipeline tick; ``now`` is the injected clock instant.
 
@@ -206,6 +208,7 @@ def run_pipeline_tick(
             connection,
             classifier,
             max_messages_per_call=active_parts.relevance_max_messages_per_call,
+            consent_policy=consent_policy,
         )
     )
     proposals = (
@@ -215,6 +218,7 @@ def run_pipeline_tick(
             connection,
             generator,
             max_candidates_per_call=active_parts.proposal_max_candidates_per_call,
+            consent_policy=consent_policy,
         )
     )
     return TickResult(
@@ -283,6 +287,7 @@ def run_live_tick(
     delivery_tick: Callable[[], object] | None = None,
     alert_settings: AlertSettings | None = None,
     alert_memo: AlertMemo | None = None,
+    consent_policy: ConsentPolicy | None = None,
 ) -> LiveTickResult:
     """Poll every mapped group, ingest its page, then run the bounded tick.
 
@@ -408,6 +413,7 @@ def run_live_tick(
         poll_instants=poll_instants,
         poll_safety_margin_seconds=poll_safety_margin_seconds,
         processing_paused=processing_paused,
+        consent_policy=consent_policy,
     )
     if alert_settings is not None and alert_sender is not None:
         try:

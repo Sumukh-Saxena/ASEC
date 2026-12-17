@@ -29,6 +29,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from backend.masking import mask_pii
+from backend.privacy import ConsentPolicy, is_person_consented
 
 _ROLE_MENTION_RE = re.compile(r"<@&(\d+)>")
 _CHANNEL_MENTION_RE = re.compile(r"<#(\d+)>")
@@ -165,15 +166,50 @@ class BucketMessageEntry:
 
 
 def bucket_message_entries(
-    connection: sqlite3.Connection, bucket_id: int
+    connection: sqlite3.Connection,
+    bucket_id: int,
+    *,
+    consent_policy: ConsentPolicy | None = None,
 ) -> tuple[tuple[BucketMessageEntry, ...], tuple[tuple[str, str], ...]]:
     """Build every bucket message's request copy and the handle mapping.
 
-    Messages are ordered by ascending id. Handles are assigned across the
-    whole bucket before content rewriting: stored mentions first (message id,
-    then position, then row id), exactly the Phase 5 algorithm, so both stages
-    number identical buckets identically.
+    Messages are ordered by ascending id. When ``consent_policy`` is given,
+    messages without a consented active registered sender (including unknown
+    Discord senders) are excluded before mention-handle assignment or masking.
+    Handles are assigned across the whole eligible bucket before content
+    rewriting: stored mentions first (message id, then position, then row id),
+    so both stages number identical buckets identically.
     """
+    rows = connection.execute(
+        "SELECT m.id, m.group_id, m.source_message_id, m.sender_person_id,"
+        "       p.name AS sender_name, m.event_timestamp,"
+        "       m.reply_reference, m.content"
+        "  FROM bucket_message AS bm"
+        "  JOIN source_message AS m ON m.id = bm.message_id"
+        "  LEFT JOIN person AS p ON p.id = m.sender_person_id"
+        " WHERE bm.bucket_id = ?"
+        " ORDER BY m.id",
+        (bucket_id,),
+    ).fetchall()
+    if consent_policy is not None:
+        consented_cache: dict[int, bool] = {}
+
+        def _row_consented(row: sqlite3.Row) -> bool:
+            raw_sender = row["sender_person_id"]
+            if raw_sender is None:
+                return False
+            person_id = int(raw_sender)
+            cached = consented_cache.get(person_id)
+            if cached is None:
+                cached = is_person_consented(
+                    connection, person_id=person_id, policy=consent_policy
+                )
+                consented_cache[person_id] = cached
+            return cached
+
+        rows = [row for row in rows if _row_consented(row)]
+
+    bucket_ids = frozenset(int(row["id"]) for row in rows)
     handles = MentionHandles()
     handles_by_message: dict[int, list[str]] = {}
     for row in connection.execute(
@@ -187,21 +223,11 @@ def bucket_message_entries(
         "          (mm.position IS NULL), mm.position, mm.id",
         (bucket_id,),
     ).fetchall():
+        message_id = int(row["message_id"])
+        if message_id not in bucket_ids:
+            continue
         handle = handles.handle(str(row["user_id"]))
-        handles_by_message.setdefault(int(row["message_id"]), []).append(handle)
-
-    rows = connection.execute(
-        "SELECT m.id, m.group_id, m.source_message_id, m.sender_person_id,"
-        "       p.name AS sender_name, m.event_timestamp,"
-        "       m.reply_reference, m.content"
-        "  FROM bucket_message AS bm"
-        "  JOIN source_message AS m ON m.id = bm.message_id"
-        "  LEFT JOIN person AS p ON p.id = m.sender_person_id"
-        " WHERE bm.bucket_id = ?"
-        " ORDER BY m.id",
-        (bucket_id,),
-    ).fetchall()
-    bucket_ids = frozenset(int(row["id"]) for row in rows)
+        handles_by_message.setdefault(message_id, []).append(handle)
 
     entries: list[BucketMessageEntry] = []
     for row in rows:

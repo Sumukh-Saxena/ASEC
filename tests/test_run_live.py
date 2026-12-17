@@ -340,3 +340,79 @@ def test_run_live_warns_once_when_there_are_no_source_groups(
     assert transport.requests == []
     assert "warning" in captured.err.lower()
     assert "source_groups=0" in captured.err
+
+
+def test_continuous_run_live_survives_transient_tick_error_and_recovers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import sqlite3
+
+    import backend.__main__ as cli_main
+
+    database = _seeded_database(tmp_path)
+    body = _json([_entry("1", "hello from the channel")])
+    transport = FakeTransport([_http(body), _http(body)])
+    real_run_live_tick = cli_main.run_live_tick
+    calls = 0
+
+    def flaky_tick(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real_run_live_tick(*args, **kwargs)
+
+    monkeypatch.setattr(cli_main, "run_live_tick", flaky_tick)
+
+    sleep_calls: list[float] = []
+
+    def two_tick_sleep(seconds: float) -> None:
+        sleep_calls.append(seconds)
+        if len(sleep_calls) >= 2:
+            raise KeyboardInterrupt
+
+    code = main(
+        ["run-live", "--interval-seconds", "5"],
+        config=Config(
+            {
+                "DISCORD_BOT_TOKEN": TOKEN,
+                PRODUCTION_DB_PATH_KEY: str(database),
+                "WORKER_BACKOFF_MIN_SECONDS": "1.5",
+                "WORKER_BACKOFF_MAX_SECONDS": "10",
+            }
+        ),
+        transport=transport,
+        sleep=two_tick_sleep,
+        now=lambda: TS,
+    )
+
+    assert code == 0
+    assert calls == 2
+    assert sleep_calls == [1.5, 5.0]
+    assert read_heartbeat(database, process="worker").timestamp == TS
+    capsys.readouterr()
+
+
+def test_run_live_refuses_when_worker_lock_already_held(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from backend.delivery_lock import worker_lock
+
+    database = _seeded_database(tmp_path)
+    transport = FakeTransport([])
+
+    with worker_lock(database):
+        code = main(
+            ["run-live", "--once"],
+            config=_config(database),
+            transport=transport,
+            now=lambda: TS,
+        )
+
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "already running" in captured.err.lower()
+    assert transport.requests == []

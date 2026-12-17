@@ -1236,9 +1236,24 @@ def load_logging_settings(config: Config) -> LoggingSettings:
 
 #: W9 H6 (SRS DR-07): retention runs from the festival end date the Admin
 #: records. This is configuration only; no purge code exists yet.
+FESTIVAL_ID_KEY = "FESTIVAL_ID"
+DEFAULT_FESTIVAL_ID = "default"
 FESTIVAL_END_DATE_KEY = "FESTIVAL_END_DATE"
 RETENTION_MONTHS_KEY = "RETENTION_MONTHS"
 DEFAULT_RETENTION_MONTHS = 3
+
+
+def load_festival_id(config: Config) -> str:
+    """Return the validated active festival identifier (default ``'default'``)."""
+    raw = config.get(FESTIVAL_ID_KEY)
+    if raw is None or raw == "":
+        return DEFAULT_FESTIVAL_ID
+    stripped = raw.strip()
+    if stripped == "":
+        raise ConfigError(f"{FESTIVAL_ID_KEY} must not be blank whitespace")
+    if len(stripped) > 128:
+        raise ConfigError(f"{FESTIVAL_ID_KEY} must be at most 128 characters")
+    return stripped
 
 
 @dataclass(frozen=True)

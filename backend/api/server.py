@@ -35,6 +35,7 @@ from backend.config import (
     load_api_read_settings,
     load_auth_settings,
     load_fco_settings,
+    load_festival_id,
     load_idempotency_settings,
     load_production_flag,
     load_readiness_settings,
@@ -127,6 +128,7 @@ def create_app(
                 " before starting production serve-api"
             )
     app.state.privacy_notice = privacy_notice
+    app.state.festival_id = load_festival_id(config)
     app.state.otp_sender = (
         _UnconfiguredOtpSender() if otp_sender is None else otp_sender
     )

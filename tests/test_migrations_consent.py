@@ -33,6 +33,7 @@ def test_0028_applies_once_and_only_adds_the_approved_consent_fields(
     assert apply_migrations(conn) == list(range(1, LATEST_MIGRATION_VERSION + 1))
     assert _columns(conn) == {
         "person_id",
+        "festival_id",
         "notice_version",
         "accepted_at",
         "text_sha256",
@@ -63,6 +64,12 @@ def test_person_and_notice_version_are_a_unique_pair(conn: sqlite3.Connection) -
             " VALUES (?, ?, ?, ?)",
             row,
         )
+    conn.execute(
+        "INSERT INTO consent_record"
+        " (person_id, festival_id, notice_version, accepted_at, text_sha256)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (1, "fest-2027", "notice-v1", "2026-12-10T09:00:00+00:00", "a" * 64),
+    )
 
 
 def test_consent_record_references_the_roster_person(conn: sqlite3.Connection) -> None:
