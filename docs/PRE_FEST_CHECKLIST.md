@@ -9,7 +9,8 @@
 - [ ] `/etc/asec/firebase-service-account.json` provisioned as root-owned mode `0600` (matching the Android app's `google-services.json` Firebase project).
 - [ ] Legal/institute-reviewed privacy notice placed at `PRIVACY_NOTICE_FILE` with `LEGAL REVIEW REQUIRED` removed and `PRIVACY_NOTICE_VERSION` set.
 - [ ] Caddy reverse proxy configured from `deploy/Caddyfile.example` with the real API domain, automatic HTTPS enabled, and `API_TRUSTED_PROXY_CIDRS` restricted to the proxy's loopback/peer CIDR.
-- [ ] Systemd units (`asec-api.service`, `asec-worker.service`, `asec-deliver.service`, `asec-backup.service`, `asec-backup.timer`, `asec-cleanup.service`, `asec-cleanup.timer`) installed and enabled.
+- [ ] Systemd units (`asec-api.service`, `asec-worker.service`, `asec-deliver.service`, `asec-backup.service`, `asec-backup.timer`) installed and enabled.
+- [ ] Keep `asec-cleanup.timer` disabled. Off-host backup deletion is not implemented, so cleanup must remain fail-closed and must not run automatically.
 
 ## 2. Database Migration
 - [ ] All services using `ASEC_DB_PATH` (`asec-api`, `asec-worker`, `asec-deliver`) confirmed stopped before migrating.
@@ -68,5 +69,5 @@
 
 ## 11. Post-Festival Data Cleanup (DR-07)
 - [ ] After `FESTIVAL_END_DATE` + `RETENTION_MONTHS`, stop `asec-api`, `asec-worker`, and `asec-deliver`.
-- [ ] Purge off-host backups and export storage.
-- [ ] Run `python -m backend cleanup --backup-dir /var/backups/asec --confirm-off-host-purged` and verify `completed=True unresolved=none` (exit code `0`).
+- [ ] Keep the cleanup timer disabled. The current cleanup command deliberately reports incomplete and leaves all data untouched because off-host cleanup is not implemented.
+- [ ] Do not claim DR-07 cleanup complete until local backups, configured exports, and off-host copies can all be validated and deleted; retain data until the three-month post-end date has passed.

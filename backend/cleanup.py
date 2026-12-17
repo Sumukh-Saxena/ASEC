@@ -1,11 +1,9 @@
-"""Automatic, repeatable end-of-fest data cleanup (DR-07).
+"""Fail-closed end-of-fest data cleanup (DR-07).
 
-Purges all festival-scoped database tables, WAL/freed pages, local backup
-archives, and optional export artifacts once the configured retention date
-(``FESTIVAL_END_DATE`` + ``RETENTION_MONTHS``) has been reached. Preserves
-application code, ``schema_migrations``, ``system_control``, ``vertical``, and
-``source_group``. Never reports completion while any required storage location
-still contains festival data or remains unverified.
+Cleanup is gated on the configured retention date
+(``FESTIVAL_END_DATE`` + ``RETENTION_MONTHS``) and remains disabled until local
+storage and off-host cleanup can all be validated. The current implementation
+reports unresolved prerequisites without deleting database or local data.
 """
 
 from __future__ import annotations
@@ -26,6 +24,7 @@ logger = logging.getLogger("asec.cleanup")
 
 _BACKUP_FILE_RE = re.compile(r"^asec-backup-\d{8}T\d{12}Z-[0-9a-f]{8}\.sqlite3$")
 _BACKUP_TMP_RE = re.compile(r"^\..+\.tmp$")
+OFF_HOST_CLEANUP_IMPLEMENTED = False
 
 #: Ordered leaf-to-root so ``PRAGMA foreign_keys = ON`` holds throughout.
 FESTIVAL_TABLES: tuple[str, ...] = (
@@ -209,6 +208,18 @@ def _purge_temp_files(database: Path) -> int:
     return deleted
 
 
+def _storage_symlink_status(directory: Path) -> str | None:
+    """Return a problem marker if a required storage directory is unsafe."""
+    location = directory.absolute()
+    if any(path.is_symlink() for path in (location, *location.parents)):
+        return "symlink"
+    if not location.is_dir():
+        return "unavailable"
+    if any(path.is_symlink() for path in location.rglob("*")):
+        return "symlink"
+    return None
+
+
 def run_festival_cleanup(
     database: str | Path,
     *,
@@ -219,7 +230,7 @@ def run_festival_cleanup(
     confirm_off_host_purged: bool = False,
     busy_timeout_ms: int | None = None,
 ) -> CleanupResult:
-    """Execute idempotent end-of-fest cleanup once retention is due."""
+    """Return incomplete without deleting while cleanup prerequisites are unresolved."""
     if not retention_due(today, retention.festival_end_date, retention.retention_months):
         raise CleanupNotDueError(
             "festival cleanup is not due before the configured retention date"
@@ -229,6 +240,43 @@ def run_festival_cleanup(
         raise CleanupError("database file does not exist")
 
     unresolved: list[str] = []
+    if backup_dir is None:
+        unresolved.append("local_backups_unchecked")
+    else:
+        backup_status = _storage_symlink_status(Path(backup_dir))
+        if backup_status == "symlink":
+            unresolved.append("local_backup_symlinks_unresolved")
+        elif backup_status == "unavailable":
+            unresolved.append("local_backups_unresolved")
+
+    if export_dir is None:
+        unresolved.append("exports_unchecked")
+    else:
+        export_status = _storage_symlink_status(Path(export_dir))
+        if export_status == "symlink":
+            unresolved.append("export_symlinks_unresolved")
+        elif export_status == "unavailable":
+            unresolved.append("exports_unresolved")
+
+    # A caller's confirmation flag cannot replace cleanup/verification support.
+    if not OFF_HOST_CLEANUP_IMPLEMENTED:
+        unresolved.append("off_host_cleanup_unimplemented")
+    if unresolved:
+        locations = tuple(unresolved)
+        logger.info(
+            "cleanup completed=False deleted_rows=0 deleted_backups=0 "
+            "deleted_exports=0 deleted_temp_files=0 unresolved=%s",
+            ",".join(locations),
+        )
+        return CleanupResult(
+            completed=False,
+            deleted_rows=0,
+            deleted_backups=0,
+            deleted_exports=0,
+            deleted_temp_files=0,
+            unresolved_locations=locations,
+        )
+
     deleted_rows = 0
     deleted_backups = 0
     deleted_exports = 0

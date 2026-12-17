@@ -11,13 +11,11 @@ import pytest
 from backend.__main__ import PRODUCTION_DB_PATH_KEY, main
 from backend.backup import backup_database
 from backend.cleanup import (
-    FESTIVAL_TABLES,
     CleanupNotDueError,
     run_festival_cleanup,
 )
 from backend.config import RetentionSettings
 from backend.db.connection import connect
-from backend.delivery_lock import CleanupAlreadyRunning, cleanup_lock
 from backend.roster import seed_fake
 
 
@@ -114,8 +112,17 @@ def test_cleanup_refuses_before_retention_date(tmp_path: Path) -> None:
             confirm_off_host_purged=True,
         )
 
+    connection = connect(db_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM source_message").fetchone()[0] == 1
+    finally:
+        connection.close()
+    assert list(backup_dir.glob("asec-backup-*.sqlite3"))
+    assert (export_dir / "asec-export-test" / "tasks.json").is_file()
+    assert (tmp_path / "fest.db.worker.heartbeat").is_file()
 
-def test_cleanup_purges_all_festival_data_and_backups_and_preserves_config(
+
+def test_cleanup_stays_incomplete_without_off_host_cleanup_and_preserves_data(
     tmp_path: Path,
 ) -> None:
     db_path, backup_dir, export_dir = _seed_full_fest_db(tmp_path)
@@ -132,27 +139,28 @@ def test_cleanup_purges_all_festival_data_and_backups_and_preserves_config(
         export_dir=export_dir,
         confirm_off_host_purged=True,
     )
-    assert result.completed is True
-    assert result.deleted_rows > 0
-    assert result.deleted_backups == 1
-    assert result.deleted_exports == 1
-    assert result.deleted_temp_files == 1
-    assert result.unresolved_locations == ()
-    assert list(backup_dir.glob("asec-backup-*.sqlite3")) == []
-    assert list(export_dir.iterdir()) == []
+    assert result.completed is False
+    assert result.deleted_rows == 0
+    assert result.deleted_backups == 0
+    assert result.deleted_exports == 0
+    assert result.deleted_temp_files == 0
+    assert "off_host_cleanup_unimplemented" in result.unresolved_locations
+    assert list(backup_dir.glob("asec-backup-*.sqlite3"))
+    assert (export_dir / "asec-export-test" / "tasks.json").is_file()
+    assert (tmp_path / "fest.db.worker.heartbeat").is_file()
 
-    # Verify all festival tables are empty while schema_migrations, vertical, source_group remain
+    # Incomplete cleanup must not modify the database or preserved configuration.
     conn = sqlite3.connect(db_path)
     try:
-        for table in FESTIVAL_TABLES:
-            assert conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM source_message").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM consent_record").fetchone()[0] == 1
         assert conn.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] > 0
         assert conn.execute("SELECT COUNT(*) FROM vertical").fetchone()[0] > 0
         assert conn.execute("SELECT COUNT(*) FROM source_group").fetchone()[0] == 1
     finally:
         conn.close()
 
-    # Idempotent second run succeeds cleanly
+    # Repeating the incomplete attempt remains non-destructive.
     second = run_festival_cleanup(
         db_path,
         retention=retention,
@@ -161,12 +169,12 @@ def test_cleanup_purges_all_festival_data_and_backups_and_preserves_config(
         export_dir=export_dir,
         confirm_off_host_purged=True,
     )
-    assert second.completed is True
+    assert second.completed is False
     assert second.deleted_rows == 0
     assert second.deleted_backups == 0
 
 
-def test_cleanup_resumes_after_interrupted_run_and_blocks_concurrent_runs(
+def test_cleanup_requires_backup_and_export_locations_before_any_purge(
     tmp_path: Path,
 ) -> None:
     db_path, backup_dir, _export_dir = _seed_full_fest_db(tmp_path)
@@ -175,17 +183,6 @@ def test_cleanup_resumes_after_interrupted_run_and_blocks_concurrent_runs(
         retention_months=3,
     )
 
-    with cleanup_lock(db_path):
-        with pytest.raises(CleanupAlreadyRunning):
-            run_festival_cleanup(
-                db_path,
-                retention=retention,
-                today=date(2027, 1, 15),
-                backup_dir=backup_dir,
-                confirm_off_host_purged=True,
-            )
-
-    # Simulate an interrupted run: first call omits backup_dir and off-host confirmation
     partial = run_festival_cleanup(
         db_path,
         retention=retention,
@@ -193,18 +190,65 @@ def test_cleanup_resumes_after_interrupted_run_and_blocks_concurrent_runs(
     )
     assert partial.completed is False
     assert "local_backups_unchecked" in partial.unresolved_locations
-    assert "off_host_backups_unverified" in partial.unresolved_locations
+    assert "exports_unchecked" in partial.unresolved_locations
+    assert "off_host_cleanup_unimplemented" in partial.unresolved_locations
+    assert partial.deleted_rows == 0
 
-    # Resuming with backup_dir and off-host confirmation completes cleanly
-    resumed = run_festival_cleanup(
+    missing_exports = run_festival_cleanup(
         db_path,
         retention=retention,
         today=date(2027, 1, 15),
         backup_dir=backup_dir,
         confirm_off_host_purged=True,
     )
-    assert resumed.completed is True
-    assert resumed.deleted_backups == 1
+    assert missing_exports.completed is False
+    assert "exports_unchecked" in missing_exports.unresolved_locations
+    assert missing_exports.deleted_rows == 0
+    assert missing_exports.deleted_backups == 0
+
+    connection = connect(db_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM source_message").fetchone()[0] == 1
+    finally:
+        connection.close()
+    assert list(backup_dir.glob("asec-backup-*.sqlite3"))
+
+
+def test_cleanup_does_not_claim_completion_or_purge_with_unresolved_symlinks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path, backup_dir, export_dir = _seed_full_fest_db(tmp_path)
+    suspect = backup_dir / "asec-backup-symlink.sqlite3"
+    suspect.write_text("synthetic backup reference", encoding="utf-8")
+    real_is_symlink = Path.is_symlink
+    monkeypatch.setattr(
+        Path,
+        "is_symlink",
+        lambda path: path == suspect or real_is_symlink(path),
+    )
+
+    result = run_festival_cleanup(
+        db_path,
+        retention=RetentionSettings(
+            festival_end_date=date(2026, 10, 15),
+            retention_months=3,
+        ),
+        today=date(2027, 1, 15),
+        backup_dir=backup_dir,
+        export_dir=export_dir,
+        confirm_off_host_purged=True,
+    )
+
+    assert result.completed is False
+    assert "local_backup_symlinks_unresolved" in result.unresolved_locations
+    assert suspect.is_file()
+    assert (export_dir / "asec-export-test" / "tasks.json").is_file()
+    connection = connect(db_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM source_message").fetchone()[0] == 1
+    finally:
+        connection.close()
 
 
 def test_cli_cleanup_exits_nonzero_until_all_locations_resolved(
@@ -219,7 +263,7 @@ def test_cli_cleanup_exits_nonzero_until_all_locations_resolved(
     }
     from backend.config import Config
 
-    # Incomplete without --confirm-off-host-purged -> exit 3
+    # Missing required locations and unsupported off-host cleanup are incomplete.
     code_incomplete = main(
         ["cleanup", "--backup-dir", str(backup_dir)],
         config=Config(cfg),
@@ -228,15 +272,24 @@ def test_cli_cleanup_exits_nonzero_until_all_locations_resolved(
     assert code_incomplete == 3
     out_incomplete = capsys.readouterr().out
     assert "completed=False" in out_incomplete
-    assert "off_host_backups_unverified" in out_incomplete
+    assert "exports_unchecked" in out_incomplete
+    assert "off_host_cleanup_unimplemented" in out_incomplete
 
-    # Complete with --confirm-off-host-purged -> exit 0
-    code_complete = main(
+    # Confirmation cannot claim off-host deletion that this code does not do.
+    code_still_incomplete = main(
         ["cleanup", "--backup-dir", str(backup_dir), "--confirm-off-host-purged"],
         config=Config(cfg),
         now=lambda: "2027-01-15T00:00:00+00:00",
     )
-    assert code_complete == 0
-    out_complete = capsys.readouterr().out
-    assert "completed=True" in out_complete
-    assert "unresolved=none" in out_complete
+    assert code_still_incomplete == 3
+    out_still_incomplete = capsys.readouterr().out
+    assert "completed=False" in out_still_incomplete
+    assert "off_host_cleanup_unimplemented" in out_still_incomplete
+
+    connection = connect(db_path)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM source_message").fetchone()[0] == 1
+    finally:
+        connection.close()
+    assert list(backup_dir.glob("asec-backup-*.sqlite3"))
+    assert (_export_dir / "asec-export-test" / "tasks.json").is_file()
