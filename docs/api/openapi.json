@@ -476,8 +476,20 @@
       },
       "FestivalEscalationRaiseBody": {
         "additionalProperties": false,
-        "description": "One eligible cross-vertical task/request and an optional reason.",
+        "description": "One eligible cross-vertical task/request, a required title and an\noptional description.",
         "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
           "item_id": {
             "minimum": 1.0,
             "title": "Item Id",
@@ -491,22 +503,17 @@
             "title": "Item Type",
             "type": "string"
           },
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 1000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
+          "title": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
           }
         },
         "required": [
           "item_type",
-          "item_id"
+          "item_id",
+          "title"
         ],
         "title": "FestivalEscalationRaiseBody",
         "type": "object"
@@ -515,6 +522,17 @@
         "additionalProperties": false,
         "description": "One forward status transition handled by an FCO.",
         "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "status": {
             "enum": [
               "RECEIVED",
@@ -1895,6 +1913,44 @@
           }
         },
         "summary": "Send Coordination Nudge"
+      }
+    },
+    "/coordination/tasks/{task_id}": {
+      "get": {
+        "description": "FCO-only read-only cross-vertical task detail without volunteer details.",
+        "operationId": "get_coordination_task_detail_coordination_tasks__task_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Coordination Task Detail"
       }
     },
     "/coordination/tracking": {
@@ -3504,6 +3560,48 @@
           }
         },
         "summary": "Vertical Ah List"
+      }
+    },
+    "/verticals/{vertical_id}/heads": {
+      "get": {
+        "description": "Active Head id/name selection for one vertical (no contacts).",
+        "operationId": "vertical_head_list_verticals__vertical_id__heads_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Vertical Head List Verticals  Vertical Id  Heads Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Vertical Head List"
       }
     }
   },

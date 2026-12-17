@@ -9,6 +9,7 @@ import {
   festivalTaskCancelPath,
   festivalTaskStatusPath,
   verticalAhContactsPath,
+  verticalHeadsPath,
 } from '../../src/api/contract';
 import { isApprovalDecisionResponse } from '../../src/api/validators';
 import { HttpAuthApi } from '../../src/auth/authApi';
@@ -197,6 +198,13 @@ describe('contract endpoints', () => {
     expect(ENDPOINTS.acceptConsent.sessionBearing).toBe(true);
     expect(ENDPOINTS.privacyNotice.sessionBearing).toBe(false);
     expect(ENDPOINTS.verticalAhs.sessionBearing).toBe(true);
+    expect(ENDPOINTS.verticalHeads).toMatchObject({
+      method: 'GET',
+      path: '/verticals/{vertical_id}/heads',
+      operation: 'vertical_head_list_verticals__vertical_id__heads_get',
+      sessionBearing: true,
+    });
+    expect(verticalHeadsPath(2)).toBe('/verticals/2/heads');
     expect(ENDPOINTS.festivalOverview).toMatchObject({
       method: 'GET',
       path: '/festival/overview',

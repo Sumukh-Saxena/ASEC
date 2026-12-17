@@ -12,12 +12,15 @@ import { newIdempotencyKey } from '../api/client';
 import {
   AhSummary,
   CreateTaskRequest,
+  HeadSummary,
   Person,
   VerticalSummary,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { TasksApi } from '../tasks/tasksApi';
+import { spacing } from '../theme/tokens';
 import { messageForApiError } from './messages';
 import { ScreenState } from './ScreenState';
 
@@ -39,6 +42,7 @@ export function CreateTaskScreen({
   const [volunteers, setVolunteers] = useState<Person[]>([]);
   const [ownAhs, setOwnAhs] = useState<Person[]>([]);
   const [verticalAhs, setVerticalAhs] = useState<AhSummary[]>([]);
+  const [verticalHeads, setVerticalHeads] = useState<HeadSummary[]>([]);
   const [verticals, setVerticals] = useState<VerticalSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<unknown>(null);
@@ -115,11 +119,13 @@ export function CreateTaskScreen({
   useEffect(() => {
     if (taskType !== 'CROSS_VERTICAL' || responsibleVerticalId === null) {
       setVerticalAhs([]);
+      setVerticalHeads([]);
       setAhError(null);
       setAhLoading(false);
       return;
     }
     let cancelled = false;
+    const isHeadRole = me.role.trim().toLowerCase() === 'head';
     setAhLoading(true);
     setAhError(null);
     (async () => {
@@ -128,13 +134,23 @@ export function CreateTaskScreen({
         if (!token) {
           throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
         }
-        const response = await dashboardApi.ahs(token, responsibleVerticalId);
-        if (!cancelled) {
-          setVerticalAhs(response.ahs);
+        if (isHeadRole) {
+          const response = await dashboardApi.heads(token, responsibleVerticalId);
+          if (!cancelled) {
+            setVerticalAhs([]);
+            setVerticalHeads(response.heads);
+          }
+        } else {
+          const response = await dashboardApi.ahs(token, responsibleVerticalId);
+          if (!cancelled) {
+            setVerticalHeads([]);
+            setVerticalAhs(response.ahs);
+          }
         }
       } catch (error) {
         if (!cancelled) {
           setVerticalAhs([]);
+          setVerticalHeads([]);
           setAhError(messageForApiError(error));
         }
       } finally {
@@ -146,7 +162,7 @@ export function CreateTaskScreen({
     return () => {
       cancelled = true;
     };
-  }, [dashboardApi, getToken, responsibleVerticalId, taskType, ahRetry]);
+  }, [dashboardApi, getToken, me.role, responsibleVerticalId, taskType, ahRetry]);
 
   const toggleVolunteer = (id: number) => {
     setSelectedIds((prev) =>
@@ -203,10 +219,13 @@ export function CreateTaskScreen({
       return;
     }
     if (assignmentMode === 'EXPLICIT' && selectedIds.length === 0) {
+      const isHeadRole = me.role.trim().toLowerCase() === 'head';
       setValidationError(
         isCrossVertical
-          ? 'Select at least one responsible AH.'
-          : me.role.trim().toLowerCase() === 'head'
+          ? isHeadRole
+            ? 'Select at least one relevant Head.'
+            : 'Select at least one responsible AH.'
+          : isHeadRole
             ? 'Select at least one assignee.'
             : 'Select at least one volunteer.',
       );
@@ -422,18 +441,20 @@ export function CreateTaskScreen({
 
       {isCrossVertical ? (
         <>
-          <Text style={styles.label}>Responsible AHs</Text>
+          <Text style={styles.label}>
+            {isHead ? 'Assign to Relevant Heads' : 'Responsible AHs'}
+          </Text>
           {ahLoading ? (
             <ActivityIndicator color="#1f2937" />
           ) : (
             <View style={styles.chipRow}>
-              {verticalAhs.map((ah) => {
-                const selected = selectedIds.includes(ah.person_id);
+              {(isHead ? verticalHeads : verticalAhs).map((target) => {
+                const selected = selectedIds.includes(target.person_id);
                 return (
                   <Pressable
-                    key={ah.person_id}
+                    key={target.person_id}
                     accessibilityRole="button"
-                    onPress={() => toggleVolunteer(ah.person_id)}
+                    onPress={() => toggleVolunteer(target.person_id)}
                     style={[styles.chip, selected ? styles.chipSelected : null]}
                   >
                     <Text
@@ -442,14 +463,17 @@ export function CreateTaskScreen({
                         selected ? styles.chipTextSelected : null,
                       ]}
                     >
-                      {ah.name}
+                      {target.name}
                     </Text>
                   </Pressable>
                 );
               })}
-              {!ahLoading && verticalAhs.length === 0 ? (
+              {!ahLoading &&
+              (isHead ? verticalHeads : verticalAhs).length === 0 ? (
                 <Text style={styles.errorText}>
-                  No active AHs in the responsible vertical.
+                  {isHead
+                    ? 'No active Heads in the responsible vertical.'
+                    : 'No active AHs in the responsible vertical.'}
                 </Text>
               ) : null}
             </View>
@@ -461,7 +485,9 @@ export function CreateTaskScreen({
                 accessibilityRole="button"
                 onPress={() => setAhRetry((count) => count + 1)}
               >
-                <Text style={styles.retryText}>Retry AH list</Text>
+                <Text style={styles.retryText}>
+                  {isHead ? 'Retry Head list' : 'Retry AH list'}
+                </Text>
               </Pressable>
             </>
           ) : null}
@@ -538,22 +564,15 @@ export function CreateTaskScreen({
       {submitError ? <Text style={styles.errorText}>{submitError}</Text> : null}
       {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
 
-      <Pressable
+      <Button
         testID="create-task-submit"
-        accessibilityRole="button"
-        accessibilityState={{ disabled: submitting }}
-        disabled={submitting}
+        label="Create task"
+        loading={submitting}
         onPress={() => {
           handleSubmit().catch(() => undefined);
         }}
-        style={[styles.submitButton, submitting ? styles.disabled : null]}
-      >
-        {submitting ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.submitText}>Create task</Text>
-        )}
-      </Pressable>
+        style={styles.submitButton}
+      />
     </ScrollView>
   );
 }
@@ -622,18 +641,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   submitButton: {
-    backgroundColor: '#1f2937',
-    borderRadius: 8,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 24,
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  submitText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
+    marginTop: spacing['5xl'],
   },
 });

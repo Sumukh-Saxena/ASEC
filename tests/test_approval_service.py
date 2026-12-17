@@ -1160,7 +1160,8 @@ def test_fco_override_reopens_denied_request_with_audit_and_notifications(
         actor_person_id=AH,
         item_type="APPROVAL_REQUEST",
         item_id=request_id,
-        reason="Please reconsider",
+        title="Please reconsider",
+        description="Please reconsider",
         now="2026-01-01T10:05:00+00:00",
     )
     before_decision = _decision_rows(conn)[0]

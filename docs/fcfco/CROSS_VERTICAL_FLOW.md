@@ -20,7 +20,9 @@ without changing the Admin → Heads → AHs → Volunteers reporting structure.
   vertical task, and may never approve, decline, decide, reassign or edit one.
 - FCO may never assign any task, including to Heads. FCO authority is limited to
   festival tasks assigned to them, cross-vertical approvals/escalations, the
-  organisation-wide directories and FCO read models.
+  organisation-wide directories and FCO read models (including read-only
+  cross-vertical task detail at `GET /coordination/tasks/{task_id}`, with no
+  volunteer names or sub-AH contacts).
 
 ## Approval order for an AH-created cross-vertical request
 
@@ -67,19 +69,37 @@ a task owned by another vertical.
 
 ## Escalation lifecycle
 
+```
+[ESCALATED_TO_FCO] ──▶ [RECEIVED] ──▶ [UNDER_REVIEW] ──▶ [COORDINATION_IN_PROGRESS] ──▶ [RESOLVED]
+                                                                                          (requires note)
+```
+
 1. An involved Head or AH may escalate a pending cross-vertical approval
-   request or a live, not-completed cross-vertical task. A reason is optional.
-2. One escalation exists per task or request. FCOs are notified when it is
-   raised; the raiser and coordination history are preserved.
+   request or a live, not-completed cross-vertical task. A title (1–120 chars)
+   is required; description (up to 1000 chars) is optional.
+2. One escalation exists per task or request. FCOs are notified (using the
+   title) when it is raised; the raiser and coordination history are preserved.
 3. FCOs move the escalation through `ESCALATED_TO_FCO` → `RECEIVED` →
-   `UNDER_REVIEW` → `COORDINATION_IN_PROGRESS` → `RESOLVED`. Every transition
-   and coordination note is append-only with actor and time.
+   `UNDER_REVIEW` → `COORDINATION_IN_PROGRESS` → `RESOLVED`. Resolving without
+   a prior coordination note requires a resolution note ("Resolve with note").
+   Every transition and coordination note is append-only with actor and time.
 4. A decline of a Head-created task reuses the same records: it creates the
    escalation when none exists, otherwise appends a coordination note without
    duplicating the FCO receipt.
 5. Escalation records coordinate only. The task and approval tables remain the
    authority for task state and decisions; overriding a denied request is a
    separate audited approval decision, not an escalation status change.
+
+## Progressive-disclosure team browsing
+
+- **Heads** (`GET /team`): first open lists only directly assigned AHs. Tapping
+  an AH opens that AH's tasks (`GET /team/{person_id}/tasks`); volunteer rosters
+  (`GET /team/{person_id}/members`) load only on explicit tap of **View volunteers**.
+  Neither the AH list nor the AH task response contains volunteer data.
+- **AHs** (`GET /team`): unchanged; lists direct volunteer reports and their tasks.
+- **FCOs**: see the Heads directory (`GET /festival/heads`) first, and look up a
+  vertical's AH contacts (`GET /verticals/{vertical_id}/ah-contacts`) only on
+  explicit tap. FCOs never see volunteer names or contacts below the AH tier.
 
 ## Stale pending requests
 

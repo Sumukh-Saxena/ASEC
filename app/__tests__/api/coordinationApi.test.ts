@@ -55,7 +55,8 @@ const escalation = {
   id: 9,
   task_id: 22,
   approval_request_id: 5,
-  reason: 'Conflicting instructions',
+  title: 'Stage access blocked',
+  description: 'Conflicting instructions',
   status: 'ESCALATED_TO_FCO',
   raised_at: '2026-12-14T10:00:00+00:00',
   updated_at: '2026-12-14T10:00:00+00:00',
@@ -192,7 +193,8 @@ describe('FCO coordination API contracts', () => {
       id: 9,
       task_id: 22,
       approval_request_id: 5,
-      reason: 'Need clarification',
+      title: 'Need clarification',
+      description: 'Please review',
       raised_by_person_id: 4,
       status: 'ESCALATED_TO_FCO',
       raised_at: '2026-12-14T10:00:00+00:00',
@@ -205,7 +207,8 @@ describe('FCO coordination API contracts', () => {
         {
           item_type: 'APPROVAL_REQUEST',
           item_id: 5,
-          reason: 'Need clarification',
+          title: 'Need clarification',
+          description: 'Please review',
         },
         'escalation-raise-key-0001',
       ),
@@ -217,7 +220,8 @@ describe('FCO coordination API contracts', () => {
     expect(JSON.parse(String(client.requests[0].init?.body))).toEqual({
       item_type: 'APPROVAL_REQUEST',
       item_id: 5,
-      reason: 'Need clarification',
+      title: 'Need clarification',
+      description: 'Please review',
     });
     expect(
       (client.requests[0].init?.headers as Record<string, string>)[
@@ -225,11 +229,23 @@ describe('FCO coordination API contracts', () => {
       ],
     ).toBe('escalation-raise-key-0001');
 
+    const missingTitle = apiFor({
+      escalation: { ...raised, title: undefined },
+      notified: 1,
+    });
+    await expect(
+      missingTitle.api.raiseEscalation(
+        'token',
+        { item_type: 'APPROVAL_REQUEST', item_id: 5, title: 'x' },
+        'escalation-raise-key-0003',
+      ),
+    ).rejects.toMatchObject({ kind: 'unexpected_body' });
+
     const malformed = apiFor({ escalation: raised, notified: 'one' });
     await expect(
       malformed.api.raiseEscalation(
         'token',
-        { item_type: 'APPROVAL_REQUEST', item_id: 5 },
+        { item_type: 'APPROVAL_REQUEST', item_id: 5, title: 'x' },
         'escalation-raise-key-0002',
       ),
     ).rejects.toMatchObject({ kind: 'unexpected_body' });
@@ -238,7 +254,8 @@ describe('FCO coordination API contracts', () => {
   it('accepts the raiser status-only escalation shape', async () => {
     const raiser = {
       id: 9,
-      reason: null,
+      title: 'Stage access blocked',
+      description: null,
       status: 'UNDER_REVIEW',
       raised_at: '2026-12-14T10:00:00+00:00',
       updated_at: '2026-12-14T11:00:00+00:00',

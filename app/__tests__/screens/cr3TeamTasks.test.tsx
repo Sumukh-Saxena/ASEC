@@ -71,13 +71,32 @@ describe('CR3 My Team current tasks', () => {
     );
 
     await waitFor(() => expect(screen.getByText('AH One')).toBeTruthy());
-    await fireEvent.press(screen.getByText('AH One'));
+    expect(api.members).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('view-volunteers-3'));
     await waitFor(() => expect(screen.getByText('Volunteer One')).toBeTruthy());
     expect(api.members).toHaveBeenCalledWith('token', 3);
 
     await fireEvent.press(screen.getByText('Volunteer One'));
     await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
     expect(api.tasks).toHaveBeenCalledWith('token', 7);
+  });
+
+  it('opens an AH’s tasks when a Head taps the AH without loading volunteers', async () => {
+    const api = makeTeamApi({
+      overview: jest.fn(async () => ({
+        members: [{ person_id: 3, name: 'AH One', role: 'AH' }],
+      })),
+    });
+
+    await render(
+      <TeamScreen api={api} getToken={async () => 'token'} role="Head" />,
+    );
+
+    await waitFor(() => expect(screen.getByText('AH One')).toBeTruthy());
+    await fireEvent.press(screen.getByText('AH One'));
+    await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
+    expect(api.tasks).toHaveBeenCalledWith('token', 3);
+    expect(api.members).not.toHaveBeenCalled();
   });
 
   it('shows the empty state when a person has no current tasks', async () => {

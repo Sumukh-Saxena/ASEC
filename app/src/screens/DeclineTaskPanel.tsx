@@ -1,15 +1,9 @@
 import React, { useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
 import { DeclineTaskRequest, Person, TaskItem } from '../api/contract';
 import { ApiError, isApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { canDeclineHeadTask, TasksApi } from '../tasks/tasksApi';
 import {
   DECLINE_CONFLICT_MESSAGE,
@@ -124,18 +118,16 @@ export function DeclineTaskPanel({
       {canDecline && !open ? (
         <>
           <Text style={styles.help}>{DECLINE_HELP_TEXT}</Text>
-          <Pressable
+          <Button
             testID="decline-task-open"
-            accessibilityRole="button"
+            label="Decline task"
+            variant="secondary"
             disabled={busy}
             onPress={() => {
               setError(null);
               setOpen(true);
             }}
-            style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryText}>Decline task</Text>
-          </Pressable>
+          />
         </>
       ) : null}
 
@@ -154,33 +146,25 @@ export function DeclineTaskPanel({
           <Text style={styles.counter}>
             {reason.trim().length}/{MAX_REASON_LENGTH}
           </Text>
-          <Pressable
+          <Button
             testID="decline-task-confirm"
-            accessibilityRole="button"
-            disabled={busy}
+            label="Decline and escalate"
+            variant="destructive"
+            loading={busy}
             onPress={() => {
               submit().catch(() => undefined);
             }}
-            style={[styles.dangerButton, busy ? styles.disabled : null]}
-          >
-            {busy ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.dangerText}>Decline and escalate</Text>
-            )}
-          </Pressable>
-          <Pressable
+          />
+          <Button
             testID="decline-task-keep"
-            accessibilityRole="button"
+            label="Keep task"
+            variant="secondary"
             disabled={busy}
             onPress={() => {
               setOpen(false);
               setError(null);
             }}
-            style={styles.cancelButton}
-          >
-            <Text style={styles.cancelText}>Keep task</Text>
-          </Pressable>
+          />
         </View>
       ) : null}
     </View>
@@ -220,37 +204,6 @@ const styles = StyleSheet.create({
   },
   form: {
     gap: 8,
-  },
-  dangerButton: {
-    backgroundColor: '#b91c1c',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  dangerText: {
-    color: '#ffffff',
-    fontWeight: '700',
-  },
-  secondaryButton: {
-    backgroundColor: '#e5e7eb',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryText: {
-    color: '#111827',
-    fontWeight: '700',
-  },
-  cancelButton: {
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  cancelText: {
-    color: '#374151',
-    fontWeight: '600',
-  },
-  disabled: {
-    opacity: 0.55,
   },
   error: {
     color: '#b91c1c',

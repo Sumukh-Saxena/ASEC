@@ -34,6 +34,8 @@ function summary(
 ): EscalationSummary {
   return {
     id: 9,
+    title: 'Need clarification',
+    description: null,
     status: 'ESCALATED_TO_FCO',
     raised_at: '2026-12-14T10:00:00+00:00',
     updated_at: '2026-12-14T10:00:00+00:00',
@@ -41,12 +43,16 @@ function summary(
   };
 }
 
-function escalationResponse(reason: string | null): EscalationRaiseResponse {
+function escalationResponse(
+  title: string,
+  description: string | null = null,
+): EscalationRaiseResponse {
   const escalation: Escalation = {
     id: 9,
     task_id: 22,
     approval_request_id: 31,
-    reason,
+    title,
+    description,
     status: 'ESCALATED_TO_FCO',
     raised_at: '2026-12-14T10:00:00+00:00',
     updated_at: '2026-12-14T10:00:00+00:00',
@@ -164,7 +170,7 @@ function makeTasksApi(overrides: Partial<TasksApi> = {}): TasksApi {
 }
 
 describe('ApprovalDetailScreen escalation to FCO', () => {
-  it('lets an involved Head escalate a pending cross-vertical request with a reason', async () => {
+  it('lets an involved Head escalate a pending cross-vertical request with a title and description', async () => {
     let escalated = false;
     const approvalMock = jest.fn(async () => ({
       approval: approval(
@@ -173,7 +179,7 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
     }));
     const raiseEscalation = jest.fn(async () => {
       escalated = true;
-      return escalationResponse('Need clarification');
+      return escalationResponse('Need clarification', 'Please review');
     });
     const api = makeDashboard({ approval: approvalMock });
     const coordinationApi = makeCoordinationApi(raiseEscalation);
@@ -191,9 +197,21 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
     await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
     await fireEvent.changeText(
-      screen.getByTestId('escalate-reason'),
-      'Need clarification',
+      screen.getByTestId('escalate-title'),
+      '  Need clarification  ',
     );
+    await fireEvent.changeText(
+      screen.getByTestId('escalate-description'),
+      '  Please review  ',
+    );
+    expect(screen.getByTestId('escalate-title-counter').props.children).toEqual([
+      18,
+      '/',
+      120,
+    ]);
+    expect(
+      screen.getByTestId('escalate-description-counter').props.children,
+    ).toEqual([13, '/', 1000]);
     await fireEvent.press(screen.getByTestId('escalate-submit'));
 
     await waitFor(() =>
@@ -202,7 +220,8 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
         {
           item_type: 'APPROVAL_REQUEST',
           item_id: 31,
-          reason: 'Need clarification',
+          title: 'Need clarification',
+          description: 'Please review',
         },
         expect.any(String),
       ),
@@ -214,8 +233,8 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
     expect(approvalMock).toHaveBeenCalledTimes(2);
   });
 
-  it('allows an AH to escalate without a reason', async () => {
-    const raiseEscalation = jest.fn(async () => escalationResponse(null));
+  it('requires a title but allows an AH to escalate without a description', async () => {
+    const raiseEscalation = jest.fn(async () => escalationResponse('Stage blocked'));
     const api = makeDashboard();
     await render(
       <ApprovalDetailScreen
@@ -229,18 +248,44 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
 
     await waitFor(() => expect(screen.getByTestId('escalate-open')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
+    await fireEvent.changeText(
+      screen.getByTestId('escalate-title'),
+      'Stage blocked',
+    );
     await fireEvent.press(screen.getByTestId('escalate-submit'));
 
     await waitFor(() =>
       expect(raiseEscalation).toHaveBeenCalledWith(
         'token',
-        { item_type: 'APPROVAL_REQUEST', item_id: 31 },
+        { item_type: 'APPROVAL_REQUEST', item_id: 31, title: 'Stage blocked' },
         expect.any(String),
       ),
     );
   });
 
-  it('blocks reasons longer than 1000 characters before sending', async () => {
+  it('blocks a blank title before sending and shows inline validation', async () => {
+    const raiseEscalation = jest.fn();
+    const api = makeDashboard();
+    await render(
+      <ApprovalDetailScreen
+        requestId={31}
+        api={api}
+        getToken={async () => 'token'}
+        me={HEAD}
+        coordinationApi={makeCoordinationApi(raiseEscalation)}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('escalate-open')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('escalate-open'));
+    await fireEvent.changeText(screen.getByTestId('escalate-title'), '   ');
+    await fireEvent.press(screen.getByTestId('escalate-submit'));
+
+    expect(screen.getByText('Enter an escalation title.')).toBeTruthy();
+    expect(raiseEscalation).not.toHaveBeenCalled();
+  });
+
+  it('blocks titles longer than 120 and descriptions longer than 1000 characters before sending', async () => {
     const raiseEscalation = jest.fn();
     const api = makeDashboard();
     await render(
@@ -256,11 +301,19 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
     await waitFor(() => expect(screen.getByTestId('escalate-open')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
     await fireEvent.changeText(
-      screen.getByTestId('escalate-reason'),
-      'x'.repeat(1001),
+      screen.getByTestId('escalate-title'),
+      'x'.repeat(121),
     );
     await fireEvent.press(screen.getByTestId('escalate-submit'));
+    expect(screen.getByText(/120 characters or fewer/)).toBeTruthy();
+    expect(raiseEscalation).not.toHaveBeenCalled();
 
+    await fireEvent.changeText(screen.getByTestId('escalate-title'), 'Valid title');
+    await fireEvent.changeText(
+      screen.getByTestId('escalate-description'),
+      'y'.repeat(1001),
+    );
+    await fireEvent.press(screen.getByTestId('escalate-submit'));
     expect(screen.getByText(/1000 characters or fewer/)).toBeTruthy();
     expect(raiseEscalation).not.toHaveBeenCalled();
   });
@@ -384,6 +437,10 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
 
     await waitFor(() => expect(screen.getByTestId('escalate-open')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
+    await fireEvent.changeText(
+      screen.getByTestId('escalate-title'),
+      'Try again',
+    );
     await fireEvent.press(screen.getByTestId('escalate-submit'));
     await waitFor(() =>
       expect(screen.getByText(/Could not reach the server/)).toBeTruthy(),
@@ -427,6 +484,10 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
 
     await waitFor(() => expect(screen.getByTestId('escalate-open')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
+    await fireEvent.changeText(
+      screen.getByTestId('escalate-title'),
+      'Already approved',
+    );
     await fireEvent.press(screen.getByTestId('escalate-submit'));
 
     await waitFor(() =>
@@ -459,13 +520,13 @@ describe('Task detail screens escalation to FCO', () => {
 
     await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
-    await fireEvent.changeText(screen.getByTestId('escalate-reason'), 'Blocked');
+    await fireEvent.changeText(screen.getByTestId('escalate-title'), 'Blocked');
     await fireEvent.press(screen.getByTestId('escalate-submit'));
 
     await waitFor(() =>
       expect(raiseEscalation).toHaveBeenCalledWith(
         'token',
-        { item_type: 'TASK', item_id: 22, reason: 'Blocked' },
+        { item_type: 'TASK', item_id: 22, title: 'Blocked' },
         expect.any(String),
       ),
     );
@@ -542,7 +603,7 @@ describe('Task detail screens escalation to FCO', () => {
     } as DashboardHeadResponse));
     const raiseEscalation = jest.fn(async () => {
       escalated = true;
-      return escalationResponse(null);
+      return escalationResponse('Generator handoff');
     });
     const api = makeDashboard({ head: headDashboard });
 
@@ -559,12 +620,16 @@ describe('Task detail screens escalation to FCO', () => {
 
     await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
+    await fireEvent.changeText(
+      screen.getByTestId('escalate-title'),
+      'Generator handoff',
+    );
     await fireEvent.press(screen.getByTestId('escalate-submit'));
 
     await waitFor(() =>
       expect(raiseEscalation).toHaveBeenCalledWith(
         'token',
-        { item_type: 'TASK', item_id: 22 },
+        { item_type: 'TASK', item_id: 22, title: 'Generator handoff' },
         expect.any(String),
       ),
     );
@@ -594,7 +659,7 @@ describe('Task detail screens escalation to FCO', () => {
         approvals: false,
       },
     } as AhDashboardResponse));
-    const raiseEscalation = jest.fn(async () => escalationResponse(null));
+    const raiseEscalation = jest.fn(async () => escalationResponse('Generator handoff'));
     const api = makeDashboard({ ah: ahDashboard });
 
     await render(
@@ -610,12 +675,16 @@ describe('Task detail screens escalation to FCO', () => {
 
     await waitFor(() => expect(screen.getByTestId('escalate-open')).toBeTruthy());
     await fireEvent.press(screen.getByTestId('escalate-open'));
+    await fireEvent.changeText(
+      screen.getByTestId('escalate-title'),
+      'Generator handoff',
+    );
     await fireEvent.press(screen.getByTestId('escalate-submit'));
 
     await waitFor(() =>
       expect(raiseEscalation).toHaveBeenCalledWith(
         'token',
-        { item_type: 'TASK', item_id: 22 },
+        { item_type: 'TASK', item_id: 22, title: 'Generator handoff' },
         expect.any(String),
       ),
     );

@@ -30,12 +30,38 @@ export type HomeActionKey =
   | 'escalations'
   | 'adminDashboard';
 
+export interface HomeActionGroup {
+  key: 'needs_action' | 'coordinate' | 'overview';
+  title: string;
+  actions: readonly HomeActionKey[];
+}
+
 export interface RoleHomeConfig {
   roleKey: RoleKey | null;
   label: string;
   actions: readonly HomeActionKey[];
+  /** Optional grouped layout; FCO uses grouped actions on Home. */
+  groups?: readonly HomeActionGroup[];
   unsupportedNote: string | null;
 }
+
+export const FCO_HOME_GROUPS: readonly HomeActionGroup[] = [
+  {
+    key: 'needs_action',
+    title: 'Needs your action',
+    actions: ['approvals', 'escalations'],
+  },
+  {
+    key: 'coordinate',
+    title: 'Coordinate',
+    actions: ['festivalHeads', 'ahContacts', 'announcements', 'coordination'],
+  },
+  {
+    key: 'overview',
+    title: 'Overview',
+    actions: ['festivalOverview', 'assignedFestivalTasks', 'notifications', 'settings'],
+  },
+];
 
 const UNSUPPORTED_ROLE_NOTE =
   'Additional screens for this role are not in this version.';
@@ -96,6 +122,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
       actions: roleKey === 'fc'
         ? ['festivalOverview', 'festivalHeads', 'announcements', 'festivalTasks', 'notifications', 'settings']
         : ['festivalOverview', 'festivalHeads', 'ahContacts', 'coordination', 'approvals', 'escalations', 'announcements', 'assignedFestivalTasks', 'notifications', 'settings'],
+      ...(roleKey === 'fco' ? { groups: FCO_HOME_GROUPS } : {}),
       unsupportedNote: UNSUPPORTED_ROLE_NOTE,
     };
   }

@@ -87,6 +87,13 @@ export const ESCALATION_CONFLICT_MESSAGE =
 export const ESCALATION_REASON_TOO_LONG =
   'Reason must be 1000 characters or fewer.';
 
+export const ESCALATION_TITLE_REQUIRED = 'Enter an escalation title.';
+
+export const ESCALATION_TITLE_TOO_LONG = 'Title must be 120 characters or fewer.';
+
+export const ESCALATION_DESCRIPTION_TOO_LONG =
+  'Description must be 1000 characters or fewer.';
+
 export const DECLINE_REASON_REQUIRED = 'Enter a decline reason.';
 
 export const DECLINE_CONFLICT_MESSAGE =

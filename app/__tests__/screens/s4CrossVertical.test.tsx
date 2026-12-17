@@ -107,6 +107,7 @@ function makeDashboard(overrides: Record<string, unknown> = {}): DashboardApi {
       ],
     })),
     ahs: jest.fn(async () => ({ ahs: [{ person_id: 12, name: 'AH Two' }] })),
+    heads: jest.fn(async () => ({ heads: [{ person_id: 22, name: 'Head Two' }] })),
     approvals: jest.fn(async () => ({ approvals: [approval()] })),
     approval: jest.fn(async () => ({ approval: approval() })),
     decideApproval: jest.fn(async () => ({
@@ -222,7 +223,7 @@ describe('S4 cross-vertical task creation', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('lets a Head create a cross-vertical task that goes live immediately', async () => {
+  it('lets a Head create a cross-vertical task assigned only to relevant Heads without showing other vertical AHs', async () => {
     const head = jest.fn(async () => ({
       review_queue: [],
       tasks: [],
@@ -254,8 +255,13 @@ describe('S4 cross-vertical task creation', () => {
     await waitFor(() => expect(screen.getByText('Volunteer One')).toBeTruthy());
     await fireEvent.press(screen.getByText('Another vertical'));
     await fireEvent.press(screen.getByTestId('responsible-vertical-1'));
-    await waitFor(() => expect(screen.getByText('AH Two')).toBeTruthy());
-    await fireEvent.press(screen.getByText('AH Two'));
+    await waitFor(() => expect(screen.getByText('Assign to Relevant Heads')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Head Two')).toBeTruthy());
+    expect(screen.queryByText('AH Two')).toBeNull();
+    expect(screen.queryByText('Responsible AHs')).toBeNull();
+    expect(dashboardApi.ahs).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText('Head Two'));
     await fireEvent.changeText(screen.getByTestId('create-task-description'), 'Prepare the stage');
     await fireEvent.press(screen.getByTestId('create-task-submit'));
 
@@ -267,10 +273,68 @@ describe('S4 cross-vertical task creation', () => {
         task_type: 'CROSS_VERTICAL',
         responsible_vertical_id: 1,
         assignment_mode: 'EXPLICIT',
-        assignee_person_ids: [12],
+        assignee_person_ids: [22],
       }),
       expect.any(String),
     );
+  });
+
+  it('clears the chosen Head when the responsible vertical changes for a Head', async () => {
+    const head = jest.fn(async () => ({
+      review_queue: [],
+      tasks: [],
+      people: [AH_OWN, VOLUNTEER],
+      approvals: [],
+      cross_vertical_tasks: [],
+      counts: { review_queue: 0, tasks: 0, people: 2, approvals: 0, cross_vertical_tasks: 0 },
+      attention: { pending_review: 0, approvals: 0, active_tasks: 0 },
+      has_more: { review_queue: false, tasks: false, people: false, approvals: false, cross_vertical_tasks: false },
+    } as DashboardHeadResponse));
+    const dashboardApi = makeDashboard({
+      head,
+      verticals: jest.fn(async () => ({
+        verticals: [
+          { id: 1, name: 'Logistics' },
+          { id: 2, name: 'Decor' },
+          { id: 3, name: 'Sound' },
+        ],
+      })),
+      heads: jest.fn(async (_token: string, verticalId: number) => ({
+        heads:
+          verticalId === 1
+            ? [{ person_id: 21, name: 'Head One' }]
+            : [{ person_id: 23, name: 'Head Three' }],
+      })),
+    });
+    const create = jest.fn(async () => ({
+      approval_state: 'NOT_REQUIRED',
+      task: task({ id: 99, creator_id: 2, creator_role: 'Head' }),
+    }));
+    const tasksApi = { create } as unknown as TasksApi;
+
+    await render(
+      <CreateTaskScreen
+        me={HEAD}
+        tasksApi={tasksApi}
+        dashboardApi={dashboardApi}
+        getToken={async () => 'token'}
+        onCreated={jest.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Volunteer One')).toBeTruthy());
+    await fireEvent.press(screen.getByText('Another vertical'));
+    await fireEvent.press(screen.getByTestId('responsible-vertical-1'));
+    await waitFor(() => expect(screen.getByText('Head One')).toBeTruthy());
+    await fireEvent.press(screen.getByText('Head One'));
+
+    await fireEvent.press(screen.getByTestId('responsible-vertical-3'));
+    await waitFor(() => expect(screen.getByText('Head Three')).toBeTruthy());
+    await fireEvent.changeText(screen.getByTestId('create-task-description'), 'Prepare the stage');
+    await fireEvent.press(screen.getByTestId('create-task-submit'));
+
+    expect(screen.getByText('Select at least one relevant Head.')).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('lets a Head create an EXPLICIT internal task for an own-vertical AH', async () => {
@@ -336,6 +400,50 @@ describe('S4 approval controls', () => {
     expect(onSelect).toHaveBeenCalledWith(31);
   });
 
+  it('shows a stale status chip and age on pending approval detail and list', async () => {
+    const staleApproval = approval({
+      elapsed_seconds: 50000,
+      stale: true,
+    });
+    const api = makeDashboard({
+      approvals: jest.fn(async () => ({ approvals: [staleApproval] })),
+      approval: jest.fn(async () => ({ approval: staleApproval })),
+    });
+    const onSelect = jest.fn();
+    await render(
+      <ApprovalsScreen api={api} getToken={async () => 'token'} onSelectApproval={onSelect} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('approval-status-31').props.children).toBe('Stale'),
+    );
+    expect(screen.getByText('Requested by AH One')).toBeTruthy();
+    expect(screen.getByText('Logistics → Decor')).toBeTruthy();
+    expect(screen.getByTestId('approval-age-31')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('approval-row-31'));
+    expect(onSelect).toHaveBeenCalledWith(31);
+
+    const detailApi = makeDashboard({
+      approval: jest.fn(async () => ({ approval: staleApproval })),
+    });
+    const first = await render(
+      <ApprovalDetailScreen
+        requestId={31}
+        api={detailApi}
+        getToken={async () => 'token'}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('approval-status').props.children).toBe('Stale'),
+    );
+    expect(screen.getByText('Requested by AH One')).toBeTruthy();
+    expect(screen.getByText('Logistics → Decor')).toBeTruthy();
+    expect(screen.getByTestId('approval-age')).toBeTruthy();
+    expect(screen.getByText('Approve')).toBeTruthy();
+    expect(screen.getByText('Deny')).toBeTruthy();
+    expect(screen.getByTestId('approval-message')).toBeTruthy();
+    await first.unmount();
+  });
+
   it('hides decision buttons after a decision is already recorded', async () => {
     const api = makeDashboard({
       approval: jest.fn(async () => ({
@@ -350,7 +458,12 @@ describe('S4 approval controls', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('approval-status').props.children).toBe(
+        'Approved',
+      ),
+    );
+    expect(screen.getAllByText('Approved').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('Approve')).toBeNull();
     expect(screen.queryByText('Deny')).toBeNull();
   });
@@ -384,7 +497,8 @@ describe('S4 approval controls', () => {
     await fireEvent.press(screen.getByText('Deny'));
     await fireEvent.press(screen.getByText('Confirm deny'));
 
-    await waitFor(() => expect(screen.getByText('DENIED')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Denied')).toBeTruthy());
+    expect(screen.getByTestId('approval-status').props.children).toBe('Denied');
     expect(api.decideApproval).toHaveBeenCalledWith(
       'token',
       31,

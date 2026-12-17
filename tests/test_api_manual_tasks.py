@@ -521,3 +521,76 @@ def test_assigned_by_follows_a_reassignment(harness: ApiHarness) -> None:
         "name": "AH One",
         "role": "AH",
     }
+
+
+def test_head_lists_active_heads_of_destination_vertical(
+    harness: ApiHarness,
+) -> None:
+    add_person(
+        harness.database,
+        person_id=20,
+        name="Inactive Head",
+        role="Head",
+        roll_number="R-HEADINACT",
+        discord_id="100000000000000020",
+        vertical_id=2,
+        active=0,
+    )
+    response = harness.call(
+        "GET", "/verticals/2/heads", headers=_headers(harness, HEAD_ROLL)
+    )
+    assert response.status == 200, response.body
+    assert response.json()["heads"] == [{"person_id": 8, "name": "Head Two"}]
+
+    missing = harness.call(
+        "GET", "/verticals/99/heads", headers=_headers(harness, HEAD_ROLL)
+    )
+    assert missing.status == 404
+
+    for roll in (AH_ROLL, VOLUNTEER_ROLL):
+        denied = harness.call(
+            "GET", "/verticals/2/heads", headers=_headers(harness, roll)
+        )
+        assert denied.status == 403
+
+
+def test_head_creates_cross_vertical_task_assigned_directly_to_relevant_head(
+    harness: ApiHarness,
+) -> None:
+    response = harness.call(
+        "POST",
+        "/tasks",
+        headers=_headers(harness, HEAD_ROLL),
+        json_body=_body(
+            task_type="CROSS_VERTICAL",
+            responsible_vertical_id=2,
+            assignee_person_ids=[8],
+        ),
+    )
+
+    assert response.status == 201, response.body
+    payload = response.json()
+    assert payload["approval_state"] == "NOT_REQUIRED"
+    assert payload["task"]["task_type"] == "CROSS_VERTICAL"
+    assert payload["task"]["responsible_vertical_id"] == 2
+    assert count(harness.database, "approval_request") == 0
+    notifications = _notifications(harness, payload["task"]["id"])
+    assert ("TASK_ASSIGNED", 8) in notifications
+    assert ("HEAD_CROSS_VERTICAL_TASK", 8) in notifications
+
+
+def test_ah_cannot_assign_cross_vertical_task_to_head(
+    harness: ApiHarness,
+) -> None:
+    response = harness.call(
+        "POST",
+        "/tasks",
+        headers=_headers(harness, AH_ROLL),
+        json_body=_body(
+            task_type="CROSS_VERTICAL",
+            responsible_vertical_id=2,
+            assignee_person_ids=[8],
+        ),
+    )
+    assert response.status == 422, response.body
+    assert response.json()["error"]["code"] == "INVALID_REQUEST"

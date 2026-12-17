@@ -71,8 +71,8 @@ The server runs three processes: `serve-api`, `run-live` (worker) and `deliver`.
 - 🔄 Accept, start, complete and reassign
 - 🤝 Cross-vertical approvals, receiving-Head decline and FCO escalation/override
 - 🔔 Push notifications that open the related item
-- 👥 “My team” view for Heads and Assistant Heads
-- 🎪 Festival Chief festival tasks and Festival Coordinator coordination views
+- 👥 Progressive-disclosure “My team” view for Heads (AHs and AH tasks first; volunteers on explicit tap) and Assistant Heads
+- 🎪 Festival Chief festival tasks and Festival Coordinator coordination views (read-only cross-vertical task detail, escalation state flow, Heads/AH contacts, no volunteer access)
 - 🔐 Server-side, role-based access: Admin, Head, AH, Volunteer, FC, FCO
 
 Incident and emergency management, voice input and attachments are **not** part of the MVP.

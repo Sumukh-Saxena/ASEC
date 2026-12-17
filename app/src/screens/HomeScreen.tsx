@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,9 +9,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Person } from '../api/contract';
+import { Button } from '../components/Button';
 import { PushController } from '../push/pushController';
 import { usePushState } from '../push/usePushState';
 import { getRoleHomeConfig, HomeActionKey } from '../roles/roleConfig';
+import { spacing } from '../theme/tokens';
 import { PUSH_EXPLANATION_MESSAGE, pushStatusLabel } from './messages';
 
 export interface HomeScreenProps {
@@ -23,6 +23,7 @@ export interface HomeScreenProps {
   push?: PushController;
   unreadCount?: number;
   approvalCount?: number;
+  escalationCount?: number;
   onOpenMyTasks?: () => void;
   onOpenOpenTasks?: () => void;
   onOpenCreatedTasks?: () => void;
@@ -53,6 +54,7 @@ export function HomeScreen({
   push,
   unreadCount = 0,
   approvalCount = 0,
+  escalationCount = 0,
   onOpenMyTasks,
   onOpenOpenTasks,
   onOpenCreatedTasks,
@@ -118,7 +120,10 @@ export function HomeScreen({
       case 'festivalTasks': return 'Festival tasks';
       case 'assignedFestivalTasks': return 'Tasks from FC';
       case 'coordination': return 'Coordination';
-      case 'escalations': return 'Escalations';
+      case 'escalations':
+        return escalationCount > 0
+          ? `Escalations (${escalationCount})`
+          : 'Escalations';
       case 'adminDashboard': return 'Admin dashboard';
     }
   };
@@ -180,18 +185,36 @@ export function HomeScreen({
             <Text style={styles.note}>{roleConfig.unsupportedNote}</Text>
           ) : null}
 
-          <View style={styles.actions}>
-            {roleConfig.actions.map((action) => (
-              <Pressable
-                key={action}
-                accessibilityRole="button"
-                onPress={actionHandler(action)}
-                style={styles.actionButton}
+          {roleConfig.groups ? (
+            roleConfig.groups.map((group) => (
+              <View
+                key={group.key}
+                testID={`home-group-${group.key}`}
+                style={styles.group}
               >
-                <Text style={styles.actionText}>{actionLabel(action)}</Text>
-              </Pressable>
-            ))}
-          </View>
+                <Text style={styles.groupTitle}>{group.title}</Text>
+                <View style={styles.actions}>
+                  {group.actions.map((action) => (
+                    <Button
+                      key={action}
+                      label={actionLabel(action)}
+                      onPress={actionHandler(action)}
+                    />
+                  ))}
+                </View>
+              </View>
+            ))
+          ) : (
+            <View style={styles.actions}>
+              {roleConfig.actions.map((action) => (
+                <Button
+                  key={action}
+                  label={actionLabel(action)}
+                  onPress={actionHandler(action)}
+                />
+              ))}
+            </View>
+          )}
 
           {pushState ? (
             <>
@@ -202,19 +225,13 @@ export function HomeScreen({
             </>
           ) : null}
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: busy }}
-            disabled={busy}
+          <Button
+            label="Sign out"
+            variant="destructive"
+            loading={busy}
             onPress={signOut}
-            style={[styles.button, busy ? styles.buttonDisabled : null]}
-          >
-            {busy ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.buttonText}>Sign out</Text>
-            )}
-          </Pressable>
+            style={styles.signOutButton}
+          />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -268,32 +285,18 @@ const styles = StyleSheet.create({
     marginTop: 20,
     gap: 10,
   },
-  actionButton: {
-    backgroundColor: '#1f2937',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
+  group: {
+    marginTop: spacing.xl,
   },
-  actionText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
+  groupTitle: {
+    marginTop: spacing.xl,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#6b7280',
+    textTransform: 'uppercase',
   },
-  button: {
-    backgroundColor: '#b91c1c',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 24,
-  },
-  buttonDisabled: {
-    backgroundColor: '#fca5a5',
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
+  signOutButton: {
+    marginTop: spacing['5xl'],
   },
   pushLine: {
     marginTop: 16,

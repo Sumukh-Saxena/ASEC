@@ -841,7 +841,11 @@ def _validate_eligibility(
         return
     pool_vertical = draft.responsible_vertical_id or source_vertical_id
     if draft.task_type == "CROSS_VERTICAL":
-        allowed_roles = frozenset({"ah"})
+        allowed_roles = (
+            frozenset({"head", "ah"})
+            if sender_role == "Head"
+            else frozenset({"ah"})
+        )
     elif sender_role == "AH":
         allowed_roles = frozenset({"volunteer"})
     else:

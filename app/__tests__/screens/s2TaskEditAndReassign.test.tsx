@@ -125,6 +125,7 @@ function makeFakeDashboardApi(
     volunteer: jest.fn(),
     ah: jest.fn(async () => response),
     verticals: jest.fn(async () => ({ verticals: [] })),
+    heads: jest.fn(async () => ({ heads: [] })),
     approvals: jest.fn(async () => ({ approvals: [] })),
     approval: jest.fn(),
     decideApproval: jest.fn(),
@@ -543,6 +544,7 @@ describe('S2 reassign', () => {
         .mockResolvedValueOnce(makeAhDashboard())
         .mockResolvedValue(updated),
       verticals: jest.fn(async () => ({ verticals: [] })),
+      heads: jest.fn(async () => ({ heads: [] })),
       approvals: jest.fn(async () => ({ approvals: [] })),
       approval: jest.fn(),
       decideApproval: jest.fn(),

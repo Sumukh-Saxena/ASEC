@@ -1,6 +1,8 @@
 import {
   AhContactsResponse,
   ApprovalDecisionResponse,
+  CoordinationTaskDetail,
+  CoordinationTaskDetailResponse,
   CoordinationTrackingResponse,
   Escalation,
   EscalationListResponse,
@@ -199,6 +201,30 @@ export function isApprovalDecisionResponse(
   );
 }
 
+function isCoordinationTaskDetail(value: unknown): value is CoordinationTaskDetail {
+  return (
+    isRecord(value) &&
+    isNumber(value.task_id) &&
+    isString(value.description) &&
+    isNumber(value.source_vertical_id) &&
+    isString(value.source_vertical_name) &&
+    isNumber(value.responsible_vertical_id) &&
+    isString(value.responsible_vertical_name) &&
+    isRecord(value.creator) &&
+    isString(value.creator.name) &&
+    isString(value.creator.role) &&
+    isString(value.approval_state) &&
+    isRecord(value.work_status_counts) &&
+    Array.isArray(value.state_history)
+  );
+}
+
+export function isCoordinationTaskDetailResponse(
+  value: unknown,
+): value is CoordinationTaskDetailResponse {
+  return isRecord(value) && isCoordinationTaskDetail(value.task);
+}
+
 export function isCoordinationTrackingResponse(
   value: unknown,
 ): value is CoordinationTrackingResponse {
@@ -284,6 +310,8 @@ export function isEscalationSummary(
   return (
     isRecord(value) &&
     isNumber(value.id) &&
+    isString(value.title) &&
+    isNullableString(value.description) &&
     ESCALATION_STATUSES.includes(String(value.status)) &&
     isString(value.raised_at) &&
     isString(value.updated_at)
@@ -338,7 +366,8 @@ export function isEscalation(value: unknown): value is Escalation {
   return (
     isRecord(value) &&
     isNumber(value.id) &&
-    (value.reason === null || isString(value.reason)) &&
+    isString(value.title) &&
+    isNullableString(value.description) &&
     ESCALATION_STATUSES.includes(String(value.status)) &&
     isString(value.raised_at) &&
     isString(value.updated_at) &&

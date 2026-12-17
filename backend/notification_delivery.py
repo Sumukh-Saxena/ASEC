@@ -818,18 +818,22 @@ def _render_event(
         if task_id is None:
             raise NotificationRenderError("escalation notification has no task subject")
         escalation = connection.execute(
-            "SELECT id, reason FROM task_escalation WHERE task_id = ?",
+            "SELECT id, title, reason FROM task_escalation WHERE task_id = ?",
             (int(task_id),),
         ).fetchone()
         if escalation is None:
             raise NotificationRenderError("escalation notification has no record")
+        title = str(escalation["title"])
+        description = escalation["reason"]
         task = _task_row(connection, int(task_id))
-        reason = escalation["reason"]
-        body = f"A cross-vertical task was escalated: {_task_description(task)}"
-        if reason is not None:
-            body = f"{body} Reason: {reason}"
+        body = (
+            f"A cross-vertical task was escalated: {_task_description(task)}"
+            f" Title: {title}"
+        )
+        if description is not None:
+            body = f"{body} Description: {description}"
         return (
-            "Cross-vertical task escalated",
+            f"Cross-vertical task escalated: {title}",
             body,
             f"/coordination/escalations/{int(escalation['id'])}",
         )
@@ -849,7 +853,7 @@ def _render_event(
                 "escalation status notice has an invalid dedupe key"
             ) from error
         escalation = connection.execute(
-            "SELECT e.id, a.new_status, p.name AS actor_name"
+            "SELECT e.id, e.title, a.new_status, p.name AS actor_name"
             " FROM task_escalation AS e"
             " JOIN task_escalation_action AS a ON a.escalation_id = e.id"
             " JOIN person AS p ON p.id = a.actor_person_id"
@@ -861,7 +865,8 @@ def _render_event(
             raise NotificationRenderError("escalation status notice has no status history")
         return (
             "Escalation status updated",
-            f"FCO {escalation['actor_name']} updated the escalation to {escalation['new_status']}.",
+            f"FCO {escalation['actor_name']} updated escalation"
+            f" \"{escalation['title']}\" to {escalation['new_status']}.",
             f"/coordination/escalations/{int(escalation['id'])}",
         )
 

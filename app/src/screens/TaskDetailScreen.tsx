@@ -1,15 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
 import { Person, TaskItem } from '../api/contract';
 import { ApiError, isApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { CoordinationApi } from '../coordination/coordinationApi';
 import { allowedTaskActions, TasksApi } from '../tasks/tasksApi';
 import { DeclineTaskPanel } from './DeclineTaskPanel';
@@ -220,33 +214,23 @@ export function TaskDetailScreen({
 
       <View style={styles.buttons}>
         {actions.canAccept ? (
-          <Pressable
+          <Button
             testID="task-action-accept"
-            accessibilityRole="button"
-            accessibilityState={{ disabled: busy }}
-            disabled={busy}
+            label="Accept"
+            loading={busy}
             onPress={() => {
               runAction('accept').catch(() => undefined);
             }}
-            style={[styles.primaryButton, busy ? styles.disabled : null]}
-          >
-            {busy ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.buttonText}>Accept</Text>
-            )}
-          </Pressable>
+          />
         ) : null}
 
         {actions.canDeny && !confirmingDeny ? (
-          <Pressable
-            accessibilityRole="button"
+          <Button
+            label="Deny"
+            variant="destructive"
             disabled={busy}
             onPress={() => setConfirmingDeny(true)}
-            style={[styles.dangerButton, busy ? styles.disabled : null]}
-          >
-            <Text style={styles.buttonText}>Deny</Text>
-          </Pressable>
+          />
         ) : null}
 
         {actions.canDeny && confirmingDeny ? (
@@ -255,65 +239,52 @@ export function TaskDetailScreen({
               Are you sure you want to deny this task?
             </Text>
             <View style={styles.confirmRow}>
-              <Pressable
-                accessibilityRole="button"
+              <Button
+                label="Confirm deny"
+                variant="destructive"
                 disabled={busy}
                 onPress={() => {
                   runAction('deny').catch(() => undefined);
                 }}
-                style={[styles.dangerButton, busy ? styles.disabled : null]}
-              >
-                <Text style={styles.buttonText}>Confirm deny</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
+              />
+              <Button
+                label="Keep task"
+                variant="secondary"
                 disabled={busy}
                 onPress={() => setConfirmingDeny(false)}
-                style={styles.secondaryButton}
-              >
-                <Text style={styles.secondaryButtonText}>Keep task</Text>
-              </Pressable>
+              />
             </View>
           </View>
         ) : null}
 
         {actions.canClaim ? (
-          <Pressable
-            accessibilityRole="button"
+          <Button
+            label="Claim"
             disabled={busy}
             onPress={() => {
               runAction('claim').catch(() => undefined);
             }}
-            style={[styles.primaryButton, busy ? styles.disabled : null]}
-          >
-            <Text style={styles.buttonText}>Claim</Text>
-          </Pressable>
+          />
         ) : null}
 
         {actions.canStart ? (
-          <Pressable
-            accessibilityRole="button"
+          <Button
+            label="Start"
             disabled={busy}
             onPress={() => {
               runAction('start').catch(() => undefined);
             }}
-            style={[styles.primaryButton, busy ? styles.disabled : null]}
-          >
-            <Text style={styles.buttonText}>Start</Text>
-          </Pressable>
+          />
         ) : null}
 
         {actions.canComplete ? (
-          <Pressable
-            accessibilityRole="button"
+          <Button
+            label="Complete"
             disabled={busy}
             onPress={() => {
               runAction('complete').catch(() => undefined);
             }}
-            style={[styles.primaryButton, busy ? styles.disabled : null]}
-          >
-            <Text style={styles.buttonText}>Complete</Text>
-          </Pressable>
+          />
         ) : null}
       </View>
     </ScrollView>
@@ -360,39 +331,6 @@ const styles = StyleSheet.create({
   },
   buttons: {
     gap: 12,
-  },
-  primaryButton: {
-    backgroundColor: '#1f2937',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  dangerButton: {
-    backgroundColor: '#b91c1c',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-  },
-  secondaryButton: {
-    backgroundColor: '#e5e7eb',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  secondaryButtonText: {
-    color: '#111827',
-    fontSize: 16,
-    fontWeight: '600',
   },
   confirmBox: {
     backgroundColor: '#fef2f2',

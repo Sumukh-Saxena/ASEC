@@ -1738,7 +1738,8 @@ def test_decline_reuses_existing_escalation_with_a_coordination_note(
         actor_person_id=HEAD,
         item_type="TASK",
         item_id=task_id,
-        reason="Original escalation reason",
+        title="Original escalation reason",
+        description="Original escalation reason",
         now="2026-11-02T09:00:00+00:00",
     )
     escalation_id = int(raised["id"])

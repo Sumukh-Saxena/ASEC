@@ -66,6 +66,7 @@ from backend.api.serializers import (
     ah_contacts_payload,
     approval_payload,
     backlog_payload,
+    coordination_task_detail_payload,
     coordination_tracking_payload,
     dashboard_admin_payload,
     dashboard_ah_payload,
@@ -317,13 +318,15 @@ class NudgeBody(BaseModel):
 
 
 class FestivalEscalationRaiseBody(BaseModel):
-    """One eligible cross-vertical task/request and an optional reason."""
+    """One eligible cross-vertical task/request, a required title and an
+    optional description."""
 
     model_config = ConfigDict(extra="forbid")
 
     item_type: Literal["APPROVAL_REQUEST", "TASK"]
     item_id: int = Field(ge=1)
-    reason: str | None = Field(default=None, max_length=1000)
+    title: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
 
 
 class FestivalEscalationStatusBody(BaseModel):
@@ -334,6 +337,7 @@ class FestivalEscalationStatusBody(BaseModel):
     status: Literal[
         "RECEIVED", "UNDER_REVIEW", "COORDINATION_IN_PROGRESS", "RESOLVED"
     ]
+    note: str | None = None
 
 
 class FestivalEscalationActionBody(BaseModel):
@@ -998,6 +1002,34 @@ def vertical_ah_list(
     }
 
 
+@router.get("/verticals/{vertical_id}/heads")
+def vertical_head_list(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Active Head id/name selection for one vertical (no contacts)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VERTICAL_HEAD_LIST", vertical_id)
+        exists = state.connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vertical_id,)
+        ).fetchone()
+        if exists is None:
+            raise ApiError("NOT_FOUND")
+        rows = state.connection.execute(
+            "SELECT DISTINCT p.id, p.name FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE pv.vertical_id = ? AND p.active = 1"
+            " AND lower(trim(p.role)) = 'head' ORDER BY p.id",
+            (vertical_id,),
+        ).fetchall()
+    return {
+        "heads": [
+            {"person_id": int(row["id"]), "name": str(row["name"])} for row in rows
+        ]
+    }
+
+
 @router.get("/festival/overview")
 def festival_overview(
     request: Request,
@@ -1062,6 +1094,36 @@ def coordination_tracking(
     return coordination_tracking_payload(view)
 
 
+@router.get("/coordination/tasks/{task_id}")
+def get_coordination_task_detail(
+    task_id: int,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FCO-only read-only cross-vertical task detail without volunteer details."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "COORDINATION_TASK_READ", task_id)
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "task": coordination_task_detail_payload(
+                        coordination.get_task_detail(
+                            state.connection,
+                            task_id,
+                            actor_person_id=person.person_id,
+                            now=state.now,
+                            stale_after_seconds=(
+                                request.app.state.fco_settings.pending_stale_seconds
+                            ),
+                        )
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
 @router.post("/coordination/nudges")
 def send_coordination_nudge(
     body: NudgeBody,
@@ -1106,7 +1168,8 @@ def raise_coordination_escalation(
                 actor_person_id=person.person_id,
                 item_type=body.item_type,
                 item_id=body.item_id,
-                reason=body.reason,
+                title=body.title,
+                description=body.description,
                 now=state.now,
             )
             return 201, {"escalation": escalation, "notified": notified}
@@ -1182,14 +1245,20 @@ def update_coordination_escalation_status(
         )
 
         def work() -> tuple[int, dict[str, Any]]:
-            result = festival_escalations.advance_escalation(
+            festival_escalations.advance_escalation(
                 state.connection,
                 escalation_id,
                 actor_person_id=person.person_id,
                 new_status=body.status,
                 now=state.now,
+                note=body.note,
             )
-            return 200, {"escalation": result}
+            escalation = festival_escalations.read_escalation(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+            )
+            return 200, {"escalation": escalation}
 
         return _run_mutation(
             request, state, person, "COORDINATION_ESCALATION_STATUS", work
@@ -1210,14 +1279,19 @@ def add_coordination_escalation_action(
         )
 
         def work() -> tuple[int, dict[str, Any]]:
-            result = festival_escalations.record_coordination_action(
+            festival_escalations.record_coordination_action(
                 state.connection,
                 escalation_id,
                 actor_person_id=person.person_id,
                 details=body.details,
                 now=state.now,
             )
-            return 201, {"action": result}
+            escalation = festival_escalations.read_escalation(
+                state.connection,
+                escalation_id,
+                actor_person_id=person.person_id,
+            )
+            return 201, {"escalation": escalation}
 
         return _run_mutation(
             request, state, person, "COORDINATION_ESCALATION_ACTION", work
@@ -1814,7 +1888,13 @@ def list_approvals(
                 200,
                 {
                     "approvals": [
-                        approval_payload(view)
+                        approval_payload(
+                            view,
+                            now=state.now,
+                            stale_after_seconds=(
+                                request.app.state.fco_settings.pending_stale_seconds
+                            ),
+                        )
                         for view in approvals.list_pending_approvals(
                             state.connection, actor_person_id=person.person_id
                         )
@@ -1843,7 +1923,11 @@ def get_approval(
                             state.connection,
                             request_id,
                             actor_person_id=person.person_id,
-                        )
+                        ),
+                        now=state.now,
+                        stale_after_seconds=(
+                            request.app.state.fco_settings.pending_stale_seconds
+                        ),
                     )
                 },
             )

@@ -1,11 +1,6 @@
 import React from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { Button } from '../components/Button';
 import {
   isRetryableApiError,
   LOADING_MESSAGE,
@@ -46,15 +41,7 @@ export function ScreenState({
   return (
     <View style={styles.center}>
       <Text style={styles.errorText}>{messageForApiError(error)}</Text>
-      {canRetry ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={onRetry}
-          style={styles.retryButton}
-        >
-          <Text style={styles.retryText}>Retry</Text>
-        </Pressable>
-      ) : null}
+      {canRetry ? <Button label="Retry" onPress={onRetry} /> : null}
     </View>
   );
 }
@@ -77,16 +64,5 @@ const styles = StyleSheet.create({
     color: '#b91c1c',
     textAlign: 'center',
     marginBottom: 16,
-  },
-  retryButton: {
-    backgroundColor: '#111827',
-    borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-  },
-  retryText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '600',
   },
 });

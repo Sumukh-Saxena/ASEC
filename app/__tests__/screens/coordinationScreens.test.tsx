@@ -1,16 +1,22 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import {
   CoordinationPendingRequest,
+  CoordinationTaskDetail,
   CoordinationTrackingResponse,
   Escalation,
 } from '../../src/api/contract';
 import { CoordinationApi } from '../../src/coordination/coordinationApi';
 import {
   CoordinationScreen,
+  CoordinationTaskDetailScreen,
+  ESCALATION_STEPS,
   EscalationDetailScreen,
   EscalationInboxScreen,
   orderPendingRequests,
+  orderTrackingEntries,
 } from '../../src/screens/CoordinationScreens';
+import { STATUS_TONES } from '../../src/theme/status';
+import { colors } from '../../src/theme/tokens';
 
 const pending: CoordinationPendingRequest = {
   request_id: 5,
@@ -32,7 +38,8 @@ const escalation: Escalation = {
   id: 9,
   task_id: 22,
   approval_request_id: 5,
-  reason: 'Conflicting instructions',
+  title: 'Stage access blocked',
+  description: 'Conflicting instructions',
   status: 'ESCALATED_TO_FCO',
   raised_at: '2026-12-14T10:00:00+00:00',
   updated_at: '2026-12-14T10:00:00+00:00',
@@ -103,9 +110,60 @@ const tracking: CoordinationTrackingResponse = {
 
 const getToken = async () => 'token';
 
+const taskDetailSample: CoordinationTaskDetail = {
+  task_id: 22,
+  description: 'Deliver barriers',
+  source_vertical_id: 1,
+  source_vertical_name: 'Logistics',
+  responsible_vertical_id: 2,
+  responsible_vertical_name: 'Security',
+  creator: { person_id: 2, name: 'Head One', role: 'Head' },
+  approval_state: 'NOT_REQUIRED',
+  cancellation: 'ACTIVE',
+  assignment_mode: 'OPEN',
+  people_needed: 3,
+  people_needed_unlimited: false,
+  created_at: '2026-12-14T10:00:00+00:00',
+  approval_request: null,
+  work_status_counts: {
+    accepted: 2,
+    not_started: 1,
+    in_progress: 1,
+    completed: 0,
+  },
+  state_history: [
+    {
+      id: 1,
+      field_name: 'work_status',
+      old_value: 'NOT_STARTED',
+      new_value: 'IN_PROGRESS',
+      reason: null,
+      changed_at: '2026-12-14T11:00:00+00:00',
+    },
+  ],
+  escalation: {
+    id: 9,
+    title: 'Need barrier handover alignment',
+    status: 'ESCALATED_TO_FCO',
+    raised_at: '2026-12-14T10:30:00+00:00',
+  },
+};
+
 function baseApi(overrides: Partial<CoordinationApi> = {}): CoordinationApi {
   return {
     tracking: jest.fn(async () => tracking),
+    taskDetail: jest.fn(async () => ({ task: taskDetailSample })),
+    overrideApproval: jest.fn(async () => ({
+      request_id: 6,
+      task_id: 23,
+      decision: 'APPROVED' as const,
+      message: 'FCO override',
+      decided_by: 21,
+      decided_at: '2026-12-14T12:00:00+00:00',
+      approval_state: 'APPROVED' as const,
+      changed: true,
+      notified: 1,
+    })),
     nudge: jest.fn(async () => ({
       item_type: 'APPROVAL_REQUEST' as const,
       item_id: 5,
@@ -125,22 +183,77 @@ function baseApi(overrides: Partial<CoordinationApi> = {}): CoordinationApi {
 }
 
 describe('S5c coordination screens', () => {
-  it('shows pending, decided and outstanding work with age but no volunteer detail', async () => {
+  it('shows one unified list with status chips, legend and age but no volunteer detail', async () => {
     const api = baseApi();
     await render(<CoordinationScreen api={api} getToken={getToken} />);
     await waitFor(() =>
-      expect(screen.getByText('Pending approvals')).toBeTruthy(),
+      expect(screen.getByTestId('coordination-legend')).toBeTruthy(),
     );
-    expect(screen.getByText('Decided requests')).toBeTruthy();
-    expect(screen.getByText('Outstanding work')).toBeTruthy();
+    expect(screen.getByTestId('coordination-legend').props.children).toMatch(
+      /Stale/,
+    );
+    expect(screen.queryByText('Pending approvals')).toBeNull();
+    expect(screen.queryByText('Decided requests')).toBeNull();
+    expect(screen.queryByText('Outstanding work')).toBeNull();
     expect(screen.getAllByText('Move chairs')).toHaveLength(2);
     expect(screen.getByText('AH One · Decor → Logistics')).toBeTruthy();
     expect(screen.getByText('Waiting 1h 30m')).toBeTruthy();
-    expect(screen.getByText('Request 6 · APPROVED')).toBeTruthy();
+    expect(screen.getByText('Request 6')).toBeTruthy();
+    expect(screen.getByTestId('coordination-status-pending-5')).toBeTruthy();
+    expect(screen.getByTestId('coordination-status-outstanding-22')).toBeTruthy();
+    expect(screen.getByTestId('coordination-status-decided-6')).toBeTruthy();
     expect(screen.getByText('Coordinator One (FCO)')).toBeTruthy();
     expect(screen.getByText('accepted 1 of 2, completed 0')).toBeTruthy();
     expect(screen.getByText('Open 1d 1h')).toBeTruthy();
     expect(screen.queryByText(/volunteer/i)).toBeNull();
+  });
+
+  it('renders stale pending requests first across the unified list and uses token status colours', async () => {
+    const fresh: CoordinationPendingRequest = {
+      ...pending,
+      request_id: 7,
+      task_description: 'Fresh request',
+      elapsed_seconds: 60,
+      stale: false,
+    };
+    const stale: CoordinationPendingRequest = {
+      ...pending,
+      request_id: 5,
+      task_description: 'Stale request',
+      elapsed_seconds: 12 * 60 * 60 + 1,
+      stale: true,
+    };
+    const api = baseApi({
+      tracking: jest.fn(async () => ({
+        ...tracking,
+        pending_requests: [fresh, stale],
+      })),
+    });
+    await render(<CoordinationScreen api={api} getToken={getToken} />);
+    await waitFor(() =>
+      expect(screen.getByTestId('coordination-entry-pending-5')).toBeTruthy(),
+    );
+    const entries = screen.getAllByTestId(/^coordination-entry-/);
+    expect(entries.map((entry) => entry.props.testID)).toEqual([
+      'coordination-entry-pending-5',
+      'coordination-entry-pending-7',
+      'coordination-entry-outstanding-22',
+      'coordination-entry-decided-6',
+    ]);
+    const staleChip = screen.getByTestId('coordination-status-pending-5');
+    expect(staleChip.props.children).toBe('Stale');
+    expect(staleChip.props.style).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          color: STATUS_TONES.stale.color,
+          backgroundColor: STATUS_TONES.stale.backgroundColor,
+        }),
+      ]),
+    );
+    expect(STATUS_TONES.stale.color).toBe(colors.destructive);
+    expect(STATUS_TONES.pending.color).toBe(colors.warning);
+    expect(STATUS_TONES.approved.color).toBe(colors.success);
+    expect(STATUS_TONES.denied.color).toBe(colors.destructive);
   });
 
   it('marks only stale pending requests in the UI', async () => {
@@ -166,7 +279,12 @@ describe('S5c coordination screens', () => {
     await waitFor(() =>
       expect(screen.getByTestId('coordination-stale-5')).toBeTruthy(),
     );
-    expect(screen.getByText('Stale')).toBeTruthy();
+    expect(screen.getByTestId('coordination-status-pending-5').props.children).toBe(
+      'Stale',
+    );
+    expect(screen.getByTestId('coordination-status-pending-7').props.children).toBe(
+      'Pending',
+    );
     expect(screen.queryByTestId('coordination-stale-7')).toBeNull();
   });
 
@@ -194,6 +312,25 @@ describe('S5c coordination screens', () => {
         (item) => item.request_id,
       ),
     ).toEqual([5, 8, 7]);
+    expect(
+      orderTrackingEntries({
+        pending_requests: [freshLong, staleNew, staleOld],
+        decided_requests: tracking.decided_requests,
+        outstanding_tasks: tracking.outstanding_tasks,
+      }).map((entry) =>
+        entry.kind === 'pending'
+          ? `pending-${entry.item.request_id}`
+          : entry.kind === 'decided'
+            ? `decided-${entry.item.request_id}`
+            : `outstanding-${entry.item.task_id}`,
+      ),
+    ).toEqual([
+      'pending-5',
+      'pending-8',
+      'pending-7',
+      'outstanding-22',
+      'decided-6',
+    ]);
   });
 
   it('nudges one pending approval or one outstanding task explicitly', async () => {
@@ -238,9 +375,40 @@ describe('S5c coordination screens', () => {
     await waitFor(() =>
       expect(screen.getByText('Raised by AH One (AH)')).toBeTruthy(),
     );
-    expect(screen.getByText('ESCALATED_TO_FCO')).toBeTruthy();
+    expect(screen.getByText('Stage access blocked')).toBeTruthy();
+    expect(screen.getByText('Conflicting instructions')).toBeTruthy();
+    expect(screen.getByTestId('escalation-card-9-status').props.children).toBe(
+      'Escalated to FCO',
+    );
+    expect(screen.getByText('Decor → Logistics')).toBeTruthy();
+    expect(screen.getByTestId('escalation-card-9-age')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('escalation-row-9'));
     expect(onOpenEscalation).toHaveBeenCalledWith(9);
+  });
+
+  it('renders escalation cards in title, description, status, raiser, verticals, age order', async () => {
+    const api = baseApi();
+    await render(
+      <EscalationInboxScreen
+        api={api}
+        getToken={getToken}
+        onOpenEscalation={jest.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-card-9-title')).toBeTruthy(),
+    );
+    const ids = screen
+      .getAllByTestId(/^escalation-card-9-/)
+      .map((node) => node.props.testID);
+    expect(ids).toEqual([
+      'escalation-card-9-title',
+      'escalation-card-9-description',
+      'escalation-card-9-status',
+      'escalation-card-9-raiser',
+      'escalation-card-9-verticals',
+      'escalation-card-9-age',
+    ]);
   });
 
   it('shows FCO detail, advances status and records a coordination action', async () => {
@@ -254,11 +422,19 @@ describe('S5c coordination screens', () => {
       />,
     );
     await waitFor(() =>
-      expect(screen.getByText('Conflicting instructions')).toBeTruthy(),
+      expect(screen.getByTestId('escalation-detail-title')).toBeTruthy(),
     );
-    expect(screen.getByText('Status: ESCALATED_TO_FCO')).toBeTruthy();
+    expect(screen.getByText('Stage access blocked')).toBeTruthy();
+    expect(screen.getByText('Conflicting instructions')).toBeTruthy();
+    expect(screen.getByTestId('escalation-detail-status').props.children).toBe(
+      'Escalated to FCO',
+    );
     expect(screen.getByText('Raised by AH One (AH)')).toBeTruthy();
+    expect(screen.getByTestId('escalation-detail-age')).toBeTruthy();
     expect(screen.getByText('Called the Head')).toBeTruthy();
+    expect(screen.getByTestId('escalation-advance').props.accessibilityLabel).toBe(
+      'Mark received',
+    );
     await fireEvent.press(screen.getByTestId('escalation-advance'));
     await waitFor(() =>
       expect(api.updateEscalationStatus).toHaveBeenCalledWith(
@@ -284,10 +460,105 @@ describe('S5c coordination screens', () => {
     expect(screen.queryByText(/reassign/i)).toBeNull();
   });
 
+  it('shows the five-step indicator with completed ticks, highlighted current step and one-line meanings', async () => {
+    const api = baseApi({
+      escalation: jest.fn(async () => ({
+        escalation: { ...escalation, status: 'UNDER_REVIEW' as const },
+      })),
+    });
+    await render(
+      <EscalationDetailScreen
+        api={api}
+        escalationId={9}
+        getToken={getToken}
+        onBack={jest.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-step-UNDER_REVIEW')).toBeTruthy(),
+    );
+    expect(ESCALATION_STEPS).toHaveLength(5);
+    for (const step of ESCALATION_STEPS) {
+      expect(
+        screen.getByTestId(`escalation-step-${step.status}-meaning`).props
+          .children,
+      ).toBe(step.meaning);
+    }
+    expect(
+      screen.getByTestId('escalation-step-ESCALATED_TO_FCO-label').props
+        .children,
+    ).toEqual(['✓ ', 'Escalated to FCO']);
+    expect(
+      screen.getByTestId('escalation-step-RECEIVED-label').props.children,
+    ).toEqual(['✓ ', 'Received']);
+    expect(
+      screen.getByTestId('escalation-step-UNDER_REVIEW-label').props.children,
+    ).toEqual(['', 'Under Review']);
+    expect(
+      screen.getByTestId('escalation-step-UNDER_REVIEW').props
+        .accessibilityState,
+    ).toEqual({ selected: true });
+    expect(
+      screen.getByTestId('escalation-step-ESCALATED_TO_FCO').props
+        .accessibilityState,
+    ).toEqual({ selected: false });
+    expect(
+      screen.getByTestId('escalation-step-RESOLVED').props.accessibilityState,
+    ).toEqual({ selected: false });
+  });
+
+  it('renders one primary outcome action and keeps the record-action button secondary', async () => {
+    const api = baseApi();
+    await render(
+      <EscalationDetailScreen
+        api={api}
+        escalationId={9}
+        getToken={getToken}
+        onBack={jest.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-advance')).toBeTruthy(),
+    );
+    const advance = screen.getByTestId('escalation-advance');
+    const secondary = screen.getByTestId('escalation-action-save');
+    const advanceStyle = Array.isArray(advance.props.style)
+      ? Object.assign({}, ...advance.props.style.filter(Boolean))
+      : advance.props.style;
+    const secondaryStyle = Array.isArray(secondary.props.style)
+      ? Object.assign({}, ...secondary.props.style.filter(Boolean))
+      : secondary.props.style;
+    expect(advanceStyle.backgroundColor).toBe(colors.primary);
+    expect(secondaryStyle.backgroundColor).toBe(colors.secondary);
+    const labels = screen
+      .getAllByRole('button')
+      .map((button) => button.props.accessibilityLabel)
+      .filter(Boolean);
+    expect(labels.filter((label) => label === 'Mark received')).toHaveLength(1);
+  });
+
+  it('shows a compact action timeline', async () => {
+    const api = baseApi();
+    await render(
+      <EscalationDetailScreen
+        api={api}
+        escalationId={9}
+        getToken={getToken}
+        onBack={jest.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-timeline')).toBeTruthy(),
+    );
+    expect(screen.getByTestId('escalation-timeline-item-1')).toBeTruthy();
+    expect(screen.getByText('Called the Head')).toBeTruthy();
+  });
+
   it('shows a raiser status-only escalation without FCO controls', async () => {
     const raiser: Escalation = {
       id: 9,
-      reason: 'Conflicting instructions',
+      title: 'Stage access blocked',
+      description: null,
       status: 'UNDER_REVIEW',
       raised_at: '2026-12-14T10:00:00+00:00',
       updated_at: '2026-12-14T11:00:00+00:00',
@@ -304,7 +575,9 @@ describe('S5c coordination screens', () => {
       />,
     );
     await waitFor(() =>
-      expect(screen.getByText('Status: UNDER_REVIEW')).toBeTruthy(),
+      expect(screen.getByTestId('escalation-detail-status').props.children).toBe(
+        'Under Review',
+      ),
     );
     expect(screen.queryByTestId('escalation-advance')).toBeNull();
     expect(screen.queryByTestId('escalation-action-save')).toBeNull();
@@ -327,8 +600,137 @@ describe('S5c coordination screens', () => {
       />,
     );
     await waitFor(() =>
-      expect(screen.getByText('Status: RESOLVED')).toBeTruthy(),
+      expect(screen.getByTestId('escalation-detail-status').props.children).toBe(
+        'Resolved',
+      ),
     );
     expect(screen.queryByTestId('escalation-advance')).toBeNull();
+  });
+
+  it('renders read-only cross-vertical task detail and links to escalation', async () => {
+    const api = baseApi();
+    const onOpenEscalation = jest.fn();
+    await render(
+      <CoordinationTaskDetailScreen
+        api={api}
+        taskId={22}
+        getToken={getToken}
+        onBack={jest.fn()}
+        onOpenEscalation={onOpenEscalation}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('coordination-task-description')).toBeTruthy(),
+    );
+    expect(screen.getByTestId('coordination-task-creator').props.children).toEqual([
+      'Created by ',
+      'Head One',
+      ' (',
+      'Head',
+      ')',
+    ]);
+    expect(screen.getByTestId('coordination-task-approval').props.children).toBe(
+      'Approval not required',
+    );
+    expect(screen.getByTestId('coordination-task-counts')).toBeTruthy();
+    await fireEvent.press(
+      screen.getByTestId('coordination-task-open-escalation'),
+    );
+    expect(onOpenEscalation).toHaveBeenCalledWith(9);
+  });
+
+  it('confirms before overriding a denied request in tracking and links to task detail', async () => {
+    const api = baseApi({
+      tracking: jest.fn(async () => ({
+        ...tracking,
+        decided_requests: [
+          {
+            ...tracking.decided_requests[0],
+            decision: 'DENIED',
+          },
+        ],
+      })),
+    });
+    const onOpenTaskDetail = jest.fn();
+    await render(
+      <CoordinationScreen
+        api={api}
+        getToken={getToken}
+        onOpenTaskDetail={onOpenTaskDetail}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('coordination-override-start-6')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('coordination-view-task-pending-5'));
+    expect(onOpenTaskDetail).toHaveBeenCalledWith(22);
+
+    await fireEvent.press(screen.getByTestId('coordination-override-start-6'));
+    expect(api.overrideApproval).not.toHaveBeenCalled();
+    await fireEvent.changeText(
+      screen.getByTestId('coordination-override-note-6'),
+      'Approved after alignment',
+    );
+    await fireEvent.press(screen.getByTestId('coordination-override-confirm-6'));
+    await waitFor(() =>
+      expect(api.overrideApproval).toHaveBeenCalledWith(
+        'token',
+        6,
+        { decision: 'APPROVED', message: 'Approved after alignment' },
+        expect.any(String),
+      ),
+    );
+  });
+
+  it('requires a resolution note when resolving an escalation without prior notes and supports heads contact/nudge/override', async () => {
+    const deniedCoordination: Escalation = {
+      ...escalation,
+      status: 'COORDINATION_IN_PROGRESS',
+      approval_request_id: 6,
+      task: { ...escalation.task!, approval_state: 'DENIED' },
+      history: [],
+    };
+    const api = baseApi({
+      escalation: jest.fn(async () => ({ escalation: deniedCoordination })),
+    });
+    const onOpenHeadsContacts = jest.fn();
+    const onOpenTaskDetail = jest.fn();
+    await render(
+      <EscalationDetailScreen
+        api={api}
+        escalationId={9}
+        getToken={getToken}
+        onBack={jest.fn()}
+        onOpenTaskDetail={onOpenTaskDetail}
+        onOpenHeadsContacts={onOpenHeadsContacts}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-advance')).toBeTruthy(),
+    );
+    expect(screen.getByTestId('escalation-advance').props.accessibilityState?.disabled).toBe(true);
+
+    await fireEvent.press(screen.getByTestId('escalation-heads-contacts'));
+    expect(onOpenHeadsContacts).toHaveBeenCalledWith([1, 2]);
+    await fireEvent.press(screen.getByTestId('escalation-view-task'));
+    expect(onOpenTaskDetail).toHaveBeenCalledWith(22);
+
+    await fireEvent.press(screen.getByTestId('escalation-override-start'));
+    await fireEvent.press(screen.getByTestId('escalation-override-confirm'));
+    await waitFor(() => expect(api.overrideApproval).toHaveBeenCalledTimes(1));
+
+    await fireEvent.changeText(
+      screen.getByTestId('escalation-resolve-note'),
+      'Both verticals confirmed schedule',
+    );
+    await fireEvent.press(screen.getByTestId('escalation-advance'));
+    await waitFor(() =>
+      expect(api.updateEscalationStatus).toHaveBeenCalledWith(
+        'token',
+        9,
+        { status: 'RESOLVED', note: 'Both verticals confirmed schedule' },
+        expect.any(String),
+      ),
+    );
   });
 });

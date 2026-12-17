@@ -1,19 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Linking,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import appPackage from '../../package.json';
 import { Person } from '../api/contract';
 import { ApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { PushController } from '../push/pushController';
 import { usePushState } from '../push/usePushState';
+import { spacing } from '../theme/tokens';
 import { messageForApiError, pushStatusLabel } from './messages';
 
 export interface SettingsScreenProps {
@@ -100,14 +94,13 @@ export function SettingsScreen({
           <Text style={styles.error} accessibilityRole="alert">
             Could not load manager. {managerError}
           </Text>
-          <Pressable
-            accessibilityRole="button"
+          <Button
+            label="Retry manager"
+            variant="secondary"
             testID="settings-manager-retry"
             onPress={() => loadManager().catch(() => undefined)}
             style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryButtonText}>Retry manager</Text>
-          </Pressable>
+          />
         </View>
       ) : managerLoaded && manager ? (
         <Text style={styles.value}>{manager.name}</Text>
@@ -118,14 +111,13 @@ export function SettingsScreen({
       <Text testID="settings-push-status" style={styles.meta}>
         {pushStatusLabel(pushState ?? 'unavailable')}
       </Text>
-      <Pressable
-        accessibilityRole="button"
+      <Button
+        label="Open system settings"
+        variant="secondary"
         testID="settings-system-settings"
         onPress={() => openSystemSettings().catch(() => undefined)}
         style={styles.secondaryButton}
-      >
-        <Text style={styles.secondaryButtonText}>Open system settings</Text>
-      </Pressable>
+      />
       {systemSettingsError ? (
         <Text accessibilityRole="alert" style={styles.error}>
           {systemSettingsError}
@@ -134,19 +126,13 @@ export function SettingsScreen({
 
       <Text style={styles.meta}>Version {appPackage.version}</Text>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: signingOut }}
-        disabled={signingOut}
+      <Button
+        label="Sign out"
+        variant="destructive"
+        loading={signingOut}
         onPress={() => signOut().catch(() => undefined)}
-        style={[styles.signOutButton, signingOut ? styles.disabled : null]}
-      >
-        {signingOut ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.signOutText}>Sign out</Text>
-        )}
-      </Pressable>
+        style={styles.signOutButton}
+      />
     </ScrollView>
   );
 }
@@ -160,20 +146,9 @@ const styles = StyleSheet.create({
   error: { color: '#b91c1c', fontSize: 14, marginTop: 6 },
   secondaryButton: {
     alignSelf: 'flex-start',
-    backgroundColor: '#e5e7eb',
-    borderRadius: 8,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    marginTop: 8,
+    marginTop: spacing.md,
   },
-  secondaryButtonText: { color: '#111827', fontWeight: '600' },
   signOutButton: {
-    backgroundColor: '#b91c1c',
-    borderRadius: 8,
-    padding: 12,
-    alignItems: 'center',
-    marginTop: 28,
+    marginTop: spacing['5xl'],
   },
-  signOutText: { color: '#ffffff', fontWeight: '600' },
-  disabled: { opacity: 0.6 },
 });

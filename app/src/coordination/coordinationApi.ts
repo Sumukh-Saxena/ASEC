@@ -1,5 +1,8 @@
 import { ApiClient } from '../api/client';
 import {
+  ApprovalDecisionResponse,
+  ApprovalOverrideRequest,
+  CoordinationTaskDetailResponse,
   CoordinationTrackingResponse,
   ENDPOINTS,
   Endpoint,
@@ -11,12 +14,16 @@ import {
   EscalationStatusRequest,
   NudgeRequest,
   NudgeResponse,
+  approvalOverridePath,
+  coordinationTaskPath,
   escalationActionPath,
   escalationPath,
   escalationStatusPath,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
 import {
+  isApprovalDecisionResponse,
+  isCoordinationTaskDetailResponse,
   isCoordinationTrackingResponse,
   isEscalationListResponse,
   isEscalationRaiseResponse,
@@ -33,6 +40,16 @@ import {
  */
 export interface CoordinationApi {
   tracking(token: string): Promise<CoordinationTrackingResponse>;
+  taskDetail(
+    token: string,
+    taskId: number,
+  ): Promise<CoordinationTaskDetailResponse>;
+  overrideApproval(
+    token: string,
+    requestId: number,
+    body: ApprovalOverrideRequest,
+    idempotencyKey: string,
+  ): Promise<ApprovalDecisionResponse>;
   nudge(
     token: string,
     body: NudgeRequest,
@@ -68,6 +85,42 @@ export class HttpCoordinationApi implements CoordinationApi {
       { token },
     );
     if (!isCoordinationTrackingResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async taskDetail(
+    token: string,
+    taskId: number,
+  ): Promise<CoordinationTaskDetailResponse> {
+    const endpoint = {
+      ...ENDPOINTS.coordinationTaskDetail,
+      path: coordinationTaskPath(taskId),
+    } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isCoordinationTaskDetailResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async overrideApproval(
+    token: string,
+    requestId: number,
+    body: ApprovalOverrideRequest,
+    idempotencyKey: string,
+  ): Promise<ApprovalDecisionResponse> {
+    const endpoint = {
+      ...ENDPOINTS.approvalOverride,
+      path: approvalOverridePath(requestId),
+    } as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      body,
+      idempotencyKey,
+    });
+    if (!isApprovalDecisionResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

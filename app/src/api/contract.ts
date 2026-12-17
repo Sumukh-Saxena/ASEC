@@ -226,6 +226,10 @@ export interface TeamResponse { members: TeamMember[] }
 export interface AhSummary { person_id: number; name: string }
 export interface VerticalAhListResponse { ahs: AhSummary[] }
 
+/** Active Head id/name pairs of one vertical, for Head cross-vertical assignment. */
+export interface HeadSummary { person_id: number; name: string }
+export interface VerticalHeadListResponse { heads: HeadSummary[] }
+
 /** CR3: one subordinate's current task, read-only and without contacts. */
 export interface PersonTaskItem {
   id: number;
@@ -485,6 +489,70 @@ export interface CoordinationTrackingResponse {
   outstanding_tasks: CoordinationOutstandingTask[];
 }
 
+export interface CoordinationTaskCreator {
+  person_id: number;
+  name: string;
+  role: string;
+}
+
+export interface CoordinationTaskWorkCounts {
+  accepted: number;
+  not_started: number;
+  in_progress: number;
+  completed: number;
+}
+
+export interface CoordinationTaskStateHistoryEntry {
+  id: number;
+  field_name: string;
+  old_value: string | null;
+  new_value: string | null;
+  reason: string | null;
+  changed_at: string;
+}
+
+export interface CoordinationTaskApprovalSummary {
+  request_id: number;
+  decision: string | null;
+  decision_message: string | null;
+  decider_name: string | null;
+  decider_role: string | null;
+  decided_at: string | null;
+  created_at: string;
+  stale: boolean;
+}
+
+export interface CoordinationTaskEscalationSummary {
+  id: number;
+  title: string;
+  status: EscalationStatus;
+  raised_at: string;
+}
+
+export interface CoordinationTaskDetail {
+  task_id: number;
+  description: string;
+  source_vertical_id: number;
+  source_vertical_name: string;
+  responsible_vertical_id: number;
+  responsible_vertical_name: string;
+  creator: CoordinationTaskCreator;
+  approval_state: string;
+  cancellation: string;
+  assignment_mode: string;
+  people_needed: number | null;
+  people_needed_unlimited: boolean;
+  created_at: string;
+  approval_request: CoordinationTaskApprovalSummary | null;
+  work_status_counts: CoordinationTaskWorkCounts;
+  state_history: CoordinationTaskStateHistoryEntry[];
+  escalation: CoordinationTaskEscalationSummary | null;
+}
+
+export interface CoordinationTaskDetailResponse {
+  task: CoordinationTaskDetail;
+}
+
 export type CoordinationItemType = 'APPROVAL_REQUEST' | 'TASK';
 
 export interface NudgeRequest {
@@ -509,6 +577,8 @@ export type EscalationStatus =
 
 export interface EscalationSummary {
   id: number;
+  title: string;
+  description: string | null;
   status: EscalationStatus;
   raised_at: string;
   updated_at: string;
@@ -517,7 +587,8 @@ export interface EscalationSummary {
 export interface EscalationRaiseRequest {
   item_type: CoordinationItemType;
   item_id: number;
-  reason?: string;
+  title: string;
+  description?: string;
 }
 
 export interface EscalationRaiseResponse {
@@ -564,7 +635,8 @@ export interface Escalation {
   id: number;
   task_id?: number;
   approval_request_id?: number | null;
-  reason: string | null;
+  title: string;
+  description: string | null;
   status: EscalationStatus;
   raised_at: string;
   updated_at: string;
@@ -585,6 +657,7 @@ export interface EscalationResponse {
 
 export interface EscalationStatusRequest {
   status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>;
+  note?: string;
 }
 
 export interface EscalationActionRequest {
@@ -593,6 +666,10 @@ export interface EscalationActionRequest {
 
 export function verticalAhsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ahs`;
+}
+
+export function verticalHeadsPath(verticalId: number): string {
+  return `/verticals/${verticalId}/heads`;
 }
 
 export function verticalAhContactsPath(verticalId: number): string {
@@ -609,6 +686,10 @@ export function festivalTaskCancelPath(taskId: number): string {
 
 export function escalationPath(escalationId: number): string {
   return `/coordination/escalations/${escalationId}`;
+}
+
+export function coordinationTaskPath(taskId: number): string {
+  return `/coordination/tasks/${taskId}`;
 }
 
 export function escalationStatusPath(escalationId: number): string {
@@ -635,6 +716,8 @@ export interface ApprovalRequest {
   people_needed: number | null;
   people_needed_unlimited: boolean;
   created_at: string;
+  elapsed_seconds?: number;
+  stale?: boolean;
   decision: string | null;
   decision_message: string | null;
   escalation?: EscalationSummary | null;
@@ -974,6 +1057,12 @@ export const ENDPOINTS = {
     operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
     sessionBearing: true,
   },
+  verticalHeads: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/heads',
+    operation: 'vertical_head_list_verticals__vertical_id__heads_get',
+    sessionBearing: true,
+  },
   festivalOverview: {
     method: 'GET',
     path: '/festival/overview',
@@ -1026,6 +1115,12 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/coordination/tracking',
     operation: 'coordination_tracking_coordination_tracking_get',
+    sessionBearing: true,
+  },
+  coordinationTaskDetail: {
+    method: 'GET',
+    path: '/coordination/tasks/{task_id}',
+    operation: 'get_coordination_task_detail_coordination_tasks__task_id__get',
     sessionBearing: true,
   },
   coordinationNudge: {

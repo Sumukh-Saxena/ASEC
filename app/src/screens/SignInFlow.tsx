@@ -1,12 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Button } from '../components/Button';
+import { opacity } from '../theme/tokens';
 import {
   EMPTY_ROLL_MESSAGE,
   NEUTRAL_CODE_MESSAGE,
@@ -76,19 +71,7 @@ function RollNumberStep({ requestCode, onSent }: RollNumberStepProps) {
         </Text>
       ) : null}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: busy }}
-        disabled={busy}
-        onPress={submit}
-        style={[styles.button, busy ? styles.buttonDisabled : null]}
-      >
-        {busy ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.buttonText}>Send code</Text>
-        )}
-      </Pressable>
+      <Button label="Send code" loading={busy} onPress={submit} />
     </View>
   );
 }
@@ -194,19 +177,12 @@ function CodeStep({
         </Text>
       ) : null}
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: !canSubmit }}
+      <Button
+        label="Verify code"
+        loading={busy}
         disabled={!canSubmit}
         onPress={submit}
-        style={[styles.button, !canSubmit ? styles.buttonDisabled : null]}
-      >
-        {busy ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.buttonText}>Verify code</Text>
-        )}
-      </Pressable>
+      />
 
       {resendMessage ? (
         <Text accessibilityRole="alert" style={styles.meta}>
@@ -226,7 +202,7 @@ function CodeStep({
         testID="resend-code"
         style={[
           styles.linkButton,
-          busy || resendSeconds > 0 ? styles.buttonDisabled : null,
+          busy || resendSeconds > 0 ? styles.linkDisabled : null,
         ]}
       >
         <Text style={styles.linkText}>
@@ -235,9 +211,10 @@ function CodeStep({
       </Pressable>
       <Pressable
         accessibilityRole="button"
+        accessibilityState={{ disabled: busy }}
         disabled={busy}
         onPress={onDifferentRollNumber}
-        style={styles.linkButton}
+        style={[styles.linkButton, busy ? styles.linkDisabled : null]}
       >
         <Text style={styles.linkText}>Use a different roll number</Text>
       </Pressable>
@@ -309,20 +286,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginBottom: 12,
   },
-  button: {
-    backgroundColor: '#1d4ed8',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  buttonDisabled: {
-    backgroundColor: '#93c5fd',
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
   linkButton: { alignSelf: 'center', padding: 10, marginTop: 4 },
+  linkDisabled: { opacity: opacity.disabled },
   linkText: { color: '#1d4ed8', fontSize: 14, fontWeight: '600' },
 });

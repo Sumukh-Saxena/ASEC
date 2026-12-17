@@ -142,7 +142,8 @@ _REQUEST_SELECT = (
     " responsible.name AS responsible_vertical_name,"
     " source.name AS source_vertical_name,"
     " d.decision, d.decision_message,"
-    " e.id AS escalation_id, e.status AS escalation_status,"
+    " e.id AS escalation_id, e.title AS escalation_title,"
+    " e.reason AS escalation_description, e.status AS escalation_status,"
     " e.raised_at AS escalation_raised_at, e.updated_at AS escalation_updated_at"
     " FROM approval_request AS r"
     " JOIN task AS t ON t.id = r.task_id"
@@ -267,6 +268,8 @@ def _view(row: sqlite3.Row) -> ApprovalView:
             if row["escalation_id"] is None
             else EscalationSummary(
                 id=int(row["escalation_id"]),
+                title=str(row["escalation_title"]),
+                description=row["escalation_description"],
                 status=str(row["escalation_status"]),
                 raised_at=str(row["escalation_raised_at"]),
                 updated_at=str(row["escalation_updated_at"]),
