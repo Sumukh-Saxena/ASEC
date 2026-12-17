@@ -1,15 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, TextInput } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
 import { ApprovalRequest, Person } from '../api/contract';
 import { ApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { CoordinationApi } from '../coordination/coordinationApi';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { EscalationPanel } from './EscalationPanel';
@@ -165,52 +159,36 @@ export function ApprovalDetailScreen({
             multiline
           />
           {decisionError ? <Text style={styles.error}>{decisionError}</Text> : null}
-          <Pressable
+          <Button
             testID="approval-approve"
-            accessibilityRole="button"
+            label="Approve"
+            loading={busy && !confirmingDeny}
             disabled={busy}
             onPress={() => decide('APPROVED').catch(() => undefined)}
-            style={[styles.primaryButton, busy ? styles.disabled : null]}
-          >
-            {busy && !confirmingDeny ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.primaryText}>Approve</Text>
-            )}
-          </Pressable>
+          />
           {!confirmingDeny ? (
-            <Pressable
+            <Button
               testID="approval-deny"
-              accessibilityRole="button"
+              label="Deny"
+              variant="destructive"
               disabled={busy}
               onPress={() => setConfirmingDeny(true)}
-              style={styles.dangerButton}
-            >
-              <Text style={styles.dangerText}>Deny</Text>
-            </Pressable>
+            />
           ) : (
             <>
               <Text style={styles.confirmText}>Deny this request?</Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy}
+              <Button
+                label="Confirm deny"
+                variant="destructive"
+                loading={busy}
                 onPress={() => decide('DENIED').catch(() => undefined)}
-                style={[styles.dangerButton, busy ? styles.disabled : null]}
-              >
-                {busy ? (
-                  <ActivityIndicator color="#ffffff" />
-                ) : (
-                  <Text style={styles.dangerText}>Confirm deny</Text>
-                )}
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
+              />
+              <Button
+                label="Cancel"
+                variant="secondary"
                 disabled={busy}
                 onPress={() => setConfirmingDeny(false)}
-                style={styles.cancelButton}
-              >
-                <Text style={styles.cancelText}>Cancel</Text>
-              </Pressable>
+              />
             </>
           )}
         </>
@@ -227,13 +205,6 @@ const styles = StyleSheet.create({
   note: { color: '#374151', fontSize: 15, marginTop: 4 },
   label: { color: '#374151', fontSize: 13, fontWeight: '600', marginTop: 12 },
   input: { borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 12, minHeight: 72 },
-  primaryButton: { backgroundColor: '#166534', borderRadius: 8, padding: 12, alignItems: 'center', marginTop: 8 },
-  primaryText: { color: '#ffffff', fontWeight: '700' },
-  dangerButton: { backgroundColor: '#b91c1c', borderRadius: 8, padding: 12, alignItems: 'center' },
-  dangerText: { color: '#ffffff', fontWeight: '700' },
   confirmText: { color: '#991b1b', fontWeight: '600' },
-  cancelButton: { padding: 10, alignItems: 'center' },
-  cancelText: { color: '#374151', fontWeight: '600' },
-  disabled: { opacity: 0.55 },
   error: { color: '#b91c1c' },
 });

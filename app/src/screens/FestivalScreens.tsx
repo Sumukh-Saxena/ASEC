@@ -17,6 +17,7 @@ import {
   FestivalTaskAssignee,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { FestivalApi } from '../festival/festivalApi';
 import { ScreenState } from './ScreenState';
 
@@ -31,27 +32,6 @@ async function requireToken(getToken: GetToken): Promise<string> {
     throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
   }
   return token;
-}
-
-function ActionButton({
-  label,
-  onPress,
-  testID,
-}: {
-  label: string;
-  onPress: () => void;
-  testID?: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      testID={testID}
-      style={styles.button}
-    >
-      <Text style={styles.buttonText}>{label}</Text>
-    </Pressable>
-  );
 }
 
 function useLoad<T>(load: () => Promise<T>) {
@@ -238,8 +218,9 @@ export function AhContactLookupScreen({
       <Text style={styles.heading}>AH contacts</Text>
       <Text style={styles.meta}>Select one vertical</Text>
       {verticals.map((vertical) => (
-        <ActionButton
+        <Button
           key={vertical.id}
+          variant="secondary"
           label={
             selected === vertical.id ? `✓ ${vertical.name}` : vertical.name
           }
@@ -369,14 +350,16 @@ export function FestivalAnnouncementsScreen({
       {mode === 'feed' && canManage && (onOpenCompose || onOpenSent) ? (
         <>
           {onOpenCompose ? (
-            <ActionButton
+            <Button
+              variant="secondary"
               label="Compose announcement"
               testID="announcement-open-compose"
               onPress={onOpenCompose}
             />
           ) : null}
           {onOpenSent ? (
-            <ActionButton
+            <Button
+              variant="secondary"
               label="Sent announcements"
               testID="announcement-open-sent"
               onPress={onOpenSent}
@@ -396,8 +379,9 @@ export function FestivalAnnouncementsScreen({
               style={styles.input}
             />
             {verticals.map((vertical) => (
-              <ActionButton
+              <Button
                 key={vertical.id}
+                variant="secondary"
                 label={`${
                   selected.includes(vertical.id) ? '✓ ' : ''
                 }${vertical.name}`}
@@ -411,14 +395,15 @@ export function FestivalAnnouncementsScreen({
                 }}
               />
             ))}
-            <ActionButton
+            <Button
+              variant="secondary"
               label={allVerticals ? '✓ All verticals' : 'All verticals'}
               onPress={() => {
                 setAllVerticals(true);
                 setSelected([]);
               }}
             />
-            <ActionButton
+            <Button
               label="Publish"
               testID="announcement-publish"
               onPress={() => {
@@ -522,8 +507,9 @@ export function FestivalTaskCreateScreen({
         <ScreenState status="empty" emptyMessage="No active Heads or FCOs." />
       ) : (
         assignees.map((assignee: FestivalTaskAssignee) => (
-          <ActionButton
+          <Button
             key={assignee.person_id}
+            variant="secondary"
             label={`${selected === assignee.person_id ? '✓ ' : ''}${
               assignee.name
             } (${assignee.role})`}
@@ -538,9 +524,10 @@ export function FestivalTaskCreateScreen({
         placeholder="Task description"
         style={styles.input}
       />
-      <ActionButton
+      <Button
         label="Assign task"
         testID="festival-task-create"
+        loading={saving}
         onPress={() => {
           create().catch(() => undefined);
         }}
@@ -661,7 +648,7 @@ export function FestivalTaskListScreen({
     >
       <Text style={styles.heading}>{heading}</Text>
       {onCreate ? (
-        <ActionButton label="Assign task" onPress={onCreate} />
+        <Button variant="secondary" label="Assign task" onPress={onCreate} />
       ) : null}
       {message ? <Text style={styles.meta}>{message}</Text> : null}
       {loading ? (
@@ -689,7 +676,8 @@ export function FestivalTaskListScreen({
                 {item.assignee.name} · {item.status}
               </Text>
               {cancellable ? (
-                <ActionButton
+                <Button
+                  variant="destructive"
                   label="Cancel task"
                   testID={`festival-task-cancel-${item.id}`}
                   onPress={() => {
@@ -698,7 +686,7 @@ export function FestivalTaskListScreen({
                 />
               ) : null}
               {action ? (
-                <ActionButton
+                <Button
                   label={action.label}
                   testID={`festival-task-status-${item.id}`}
                   onPress={() => {
@@ -821,7 +809,7 @@ export function FestivalTaskDetailScreen({
       contentContainerStyle={styles.container}
       keyboardShouldPersistTaps="handled"
     >
-      <ActionButton label="‹ Back" onPress={onBack} />
+      <Button variant="secondary" label="‹ Back" onPress={onBack} />
       {loading ? (
         <ScreenState status="loading" />
       ) : error ? (
@@ -855,7 +843,8 @@ export function FestivalTaskDetailScreen({
                 placeholder="Cancellation reason (optional)"
                 style={styles.input}
               />
-              <ActionButton
+              <Button
+                variant="destructive"
                 label="Cancel task"
                 testID={`festival-task-cancel-${task.id}`}
                 onPress={() => {
@@ -865,7 +854,7 @@ export function FestivalTaskDetailScreen({
             </>
           ) : null}
           {action ? (
-            <ActionButton
+            <Button
               label={action.label}
               testID={`festival-task-status-${task.id}`}
               onPress={() => {
@@ -911,14 +900,6 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#e5e7eb',
-  },
-  button: {
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-  },
-  buttonText: {
-    color: '#1d4ed8',
-    fontSize: 15,
   },
   input: {
     borderWidth: 1,

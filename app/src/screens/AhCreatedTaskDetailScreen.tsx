@@ -10,9 +10,11 @@ import {
 import { newIdempotencyKey } from '../api/client';
 import { Person, TaskEditRequest, TaskProgress } from '../api/contract';
 import { ApiError, isApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { CoordinationApi } from '../coordination/coordinationApi';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { canManageTask, TasksApi } from '../tasks/tasksApi';
+import { spacing } from '../theme/tokens';
 import { DeclineTaskPanel } from './DeclineTaskPanel';
 import { EscalationPanel } from './EscalationPanel';
 import {
@@ -481,22 +483,18 @@ export function AhCreatedTaskDetailScreen({
 
       {canManage && !editing && !reassigning ? (
         <View style={styles.actionRow}>
-          <Pressable
-            accessibilityRole="button"
+          <Button
             testID="edit-task-open"
+            label="Edit task"
+            variant="secondary"
             onPress={openEdit}
-            style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryButtonText}>Edit task</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
+          />
+          <Button
             testID="reassign-open"
+            label="Reassign"
+            variant="secondary"
             onPress={openReassign}
-            style={styles.secondaryButton}
-          >
-            <Text style={styles.secondaryButtonText}>Reassign</Text>
-          </Pressable>
+          />
         </View>
       ) : null}
 
@@ -525,47 +523,38 @@ export function AhCreatedTaskDetailScreen({
 
           {staleEdit ? (
             <View style={styles.actionRow}>
-              <Pressable
-                accessibilityRole="button"
+              <Button
                 testID="edit-task-reload"
+                label="Reload"
+                variant="secondary"
                 onPress={() => {
                   handleReload().catch(() => undefined);
                 }}
-                style={styles.secondaryButton}
-              >
-                <Text style={styles.secondaryButtonText}>Reload</Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
+              />
+              <Button
                 testID="edit-task-apply-again"
+                label="Apply my changes again"
                 disabled={editBusy}
                 onPress={() => {
                   handleApplyAgain().catch(() => undefined);
                 }}
-                style={[styles.primaryButton, editBusy ? styles.disabled : null]}
-              >
-                <Text style={styles.buttonText}>Apply my changes again</Text>
-              </Pressable>
+              />
             </View>
           ) : null}
 
           <View style={styles.actionRow}>
-            <Pressable
-              accessibilityRole="button"
+            <Button
               testID="edit-task-save"
+              label={editBusy ? 'Saving...' : 'Save'}
               disabled={editBusy}
               onPress={() => {
                 handleSaveEdit().catch(() => undefined);
               }}
-              style={[styles.primaryButton, editBusy ? styles.disabled : null]}
-            >
-              <Text style={styles.buttonText}>
-                {editBusy ? 'Saving...' : 'Save'}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
+            />
+            <Button
               testID="edit-task-discard"
+              label="Discard"
+              variant="secondary"
               disabled={editBusy}
               onPress={() => {
                 if (dirty) {
@@ -574,23 +563,18 @@ export function AhCreatedTaskDetailScreen({
                   closeEdit();
                 }
               }}
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryButtonText}>Discard</Text>
-            </Pressable>
+            />
           </View>
 
           {confirmingDiscard ? (
             <View style={styles.confirmBox}>
               <Text style={styles.confirmTitle}>{DISCARD_EDIT_CONFIRM}</Text>
-              <Pressable
-                accessibilityRole="button"
+              <Button
                 testID="edit-task-discard-confirm"
+                label="Discard changes"
+                variant="destructive"
                 onPress={closeEdit}
-                style={styles.dangerButton}
-              >
-                <Text style={styles.buttonText}>Discard changes</Text>
-              </Pressable>
+              />
             </View>
           ) : null}
         </View>
@@ -657,27 +641,20 @@ export function AhCreatedTaskDetailScreen({
           ) : null}
 
           <View style={styles.actionRow}>
-            <Pressable
-              accessibilityRole="button"
+            <Button
               testID="reassign-confirm"
+              label={reassignBusy ? 'Reassigning...' : 'Reassign'}
               disabled={reassignBusy}
               onPress={() => {
                 handleReassign().catch(() => undefined);
               }}
-              style={[styles.primaryButton, reassignBusy ? styles.disabled : null]}
-            >
-              <Text style={styles.buttonText}>
-                {reassignBusy ? 'Reassigning...' : 'Reassign'}
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
+            />
+            <Button
+              label="Close"
+              variant="secondary"
               disabled={reassignBusy}
               onPress={closeReassign}
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryButtonText}>Close</Text>
-            </Pressable>
+            />
           </View>
         </View>
       ) : null}
@@ -685,14 +662,13 @@ export function AhCreatedTaskDetailScreen({
       {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}
 
       {task.cancellation === 'ACTIVE' && !confirmingCancel ? (
-        <Pressable
-          accessibilityRole="button"
+        <Button
+          label="Cancel task"
+          variant="destructive"
           disabled={busy}
           onPress={() => setConfirmingCancel(true)}
-          style={styles.dangerButton}
-        >
-          <Text style={styles.buttonText}>Cancel task</Text>
-        </Pressable>
+          style={styles.cancelAction}
+        />
       ) : null}
 
       {task.cancellation === 'ACTIVE' && confirmingCancel ? (
@@ -706,24 +682,20 @@ export function AhCreatedTaskDetailScreen({
             style={styles.input}
           />
           <View style={styles.confirmRow}>
-            <Pressable
-              accessibilityRole="button"
+            <Button
+              label="Confirm cancel"
+              variant="destructive"
               disabled={busy}
               onPress={() => {
                 handleConfirmCancel().catch(() => undefined);
               }}
-              style={[styles.dangerButton, busy ? styles.disabled : null]}
-            >
-              <Text style={styles.buttonText}>Confirm cancel</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
+            />
+            <Button
+              label="Keep task"
+              variant="secondary"
               disabled={busy}
               onPress={() => setConfirmingCancel(false)}
-              style={styles.secondaryButton}
-            >
-              <Text style={styles.secondaryButtonText}>Keep task</Text>
-            </Pressable>
+            />
           </View>
         </View>
       ) : null}
@@ -786,42 +758,8 @@ const styles = StyleSheet.create({
     marginTop: 12,
     fontSize: 14,
   },
-  dangerButton: {
-    backgroundColor: '#b91c1c',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  primaryButton: {
-    backgroundColor: '#1d4ed8',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  secondaryButton: {
-    backgroundColor: '#e5e7eb',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  secondaryButtonText: {
-    color: '#111827',
-    fontSize: 16,
-    fontWeight: '600',
+  cancelAction: {
+    marginTop: spacing['4xl'],
   },
   actionRow: {
     flexDirection: 'row',

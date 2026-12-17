@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PrivacyNoticeResponse } from '../api/contract';
+import { Button } from '../components/Button';
+import { spacing } from '../theme/tokens';
 
 export interface PrivacyConsentScreenProps {
   notice?: PrivacyNoticeResponse;
@@ -23,12 +25,18 @@ export function PrivacyConsentScreen({ notice, error = false, onAccept, onRetry,
       <View style={styles.screen}>
         <Text style={styles.title}>Could not check privacy consent</Text>
         <Text style={styles.body}>You must resolve the current privacy notice before using the app. Check your connection and retry.</Text>
-        <Pressable accessibilityRole="button" disabled={busy} onPress={() => run(onRetry)} style={styles.button}>
-          {busy ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>Retry</Text>}
-        </Pressable>
-        <Pressable accessibilityRole="button" disabled={busy} onPress={() => run(onSignOut)} style={styles.secondary}>
-          <Text style={styles.secondaryText}>Sign out</Text>
-        </Pressable>
+        <Button
+          label="Retry"
+          loading={busy}
+          onPress={() => run(onRetry)}
+        />
+        <Button
+          label="Sign out"
+          variant="secondary"
+          disabled={busy}
+          onPress={() => run(onSignOut)}
+          style={styles.secondaryButton}
+        />
       </View>
     );
   }
@@ -39,12 +47,18 @@ export function PrivacyConsentScreen({ notice, error = false, onAccept, onRetry,
       <ScrollView style={styles.notice} accessibilityLabel="Privacy notice text">
         <Text selectable>{notice.text}</Text>
       </ScrollView>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => run(onAccept)} style={styles.button}>
-        {busy ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.buttonText}>I agree and continue</Text>}
-      </Pressable>
-      <Pressable accessibilityRole="button" disabled={busy} onPress={() => run(onSignOut)} style={styles.secondary}>
-        <Text style={styles.secondaryText}>Sign out</Text>
-      </Pressable>
+      <Button
+        label="I agree and continue"
+        loading={busy}
+        onPress={() => run(onAccept)}
+      />
+      <Button
+        label="Sign out"
+        variant="secondary"
+        disabled={busy}
+        onPress={() => run(onSignOut)}
+        style={styles.secondaryButton}
+      />
     </View>
   );
 }
@@ -54,8 +68,5 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, fontWeight: '700', color: '#111827', marginBottom: 16 },
   body: { fontSize: 16, color: '#374151', marginBottom: 24 },
   notice: { maxHeight: '65%', borderWidth: 1, borderColor: '#d1d5db', borderRadius: 8, padding: 16, marginBottom: 20 },
-  button: { minHeight: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#1d4ed8', borderRadius: 8, padding: 12 },
-  buttonText: { color: '#ffffff', fontSize: 16, fontWeight: '600' },
-  secondary: { alignItems: 'center', padding: 12, marginTop: 8 },
-  secondaryText: { color: '#1d4ed8', fontSize: 16, fontWeight: '600' },
+  secondaryButton: { marginTop: spacing.md },
 });

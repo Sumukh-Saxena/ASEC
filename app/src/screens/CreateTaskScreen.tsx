@@ -16,8 +16,10 @@ import {
   VerticalSummary,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { DashboardApi } from '../dashboard/dashboardApi';
 import { TasksApi } from '../tasks/tasksApi';
+import { spacing } from '../theme/tokens';
 import { messageForApiError } from './messages';
 import { ScreenState } from './ScreenState';
 
@@ -538,22 +540,15 @@ export function CreateTaskScreen({
       {submitError ? <Text style={styles.errorText}>{submitError}</Text> : null}
       {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
 
-      <Pressable
+      <Button
         testID="create-task-submit"
-        accessibilityRole="button"
-        accessibilityState={{ disabled: submitting }}
-        disabled={submitting}
+        label="Create task"
+        loading={submitting}
         onPress={() => {
           handleSubmit().catch(() => undefined);
         }}
-        style={[styles.submitButton, submitting ? styles.disabled : null]}
-      >
-        {submitting ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.submitText}>Create task</Text>
-        )}
-      </Pressable>
+        style={styles.submitButton}
+      />
     </ScrollView>
   );
 }
@@ -622,18 +617,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   submitButton: {
-    backgroundColor: '#1f2937',
-    borderRadius: 8,
-    paddingVertical: 14,
-    alignItems: 'center',
-    marginTop: 24,
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  submitText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
+    marginTop: spacing['5xl'],
   },
 });

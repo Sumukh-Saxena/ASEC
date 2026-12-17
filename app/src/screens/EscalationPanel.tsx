@@ -1,12 +1,5 @@
 import React, { useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
 import {
   CoordinationItemType,
@@ -15,6 +8,7 @@ import {
   Person,
 } from '../api/contract';
 import { ApiError, isApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { CoordinationApi } from '../coordination/coordinationApi';
 import {
   ESCALATION_CONFLICT_MESSAGE,
@@ -143,18 +137,16 @@ export function EscalationPanel({
       ) : null}
 
       {canRaise && !open ? (
-        <Pressable
+        <Button
           testID="escalate-open"
-          accessibilityRole="button"
+          label="Escalate to FCO"
+          variant="secondary"
           disabled={busy}
           onPress={() => {
             setError(null);
             setOpen(true);
           }}
-          style={styles.secondaryButton}
-        >
-          <Text style={styles.secondaryText}>Escalate to FCO</Text>
-        </Pressable>
+        />
       ) : null}
 
       {canRaise && open ? (
@@ -172,33 +164,24 @@ export function EscalationPanel({
           <Text style={styles.counter}>
             {reason.trim().length}/{MAX_REASON_LENGTH}
           </Text>
-          <Pressable
+          <Button
             testID="escalate-submit"
-            accessibilityRole="button"
-            disabled={busy}
+            label="Submit escalation"
+            loading={busy}
             onPress={() => {
               submit().catch(() => undefined);
             }}
-            style={[styles.primaryButton, busy ? styles.disabled : null]}
-          >
-            {busy ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.primaryText}>Submit escalation</Text>
-            )}
-          </Pressable>
-          <Pressable
+          />
+          <Button
             testID="escalate-cancel"
-            accessibilityRole="button"
+            label="Cancel"
+            variant="secondary"
             disabled={busy}
             onPress={() => {
               setOpen(false);
               setError(null);
             }}
-            style={styles.cancelButton}
-          >
-            <Text style={styles.cancelText}>Cancel</Text>
-          </Pressable>
+          />
         </View>
       ) : null}
     </View>
@@ -239,37 +222,6 @@ const styles = StyleSheet.create({
   },
   form: {
     gap: 8,
-  },
-  primaryButton: {
-    backgroundColor: '#1d4ed8',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  primaryText: {
-    color: '#ffffff',
-    fontWeight: '700',
-  },
-  secondaryButton: {
-    backgroundColor: '#e5e7eb',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  secondaryText: {
-    color: '#111827',
-    fontWeight: '700',
-  },
-  cancelButton: {
-    paddingVertical: 8,
-    alignItems: 'center',
-  },
-  cancelText: {
-    color: '#374151',
-    fontWeight: '600',
-  },
-  disabled: {
-    opacity: 0.55,
   },
   error: {
     color: '#b91c1c',

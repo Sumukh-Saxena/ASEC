@@ -1,11 +1,7 @@
 import React, { useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { Button } from '../components/Button';
+import { spacing } from '../theme/tokens';
 import { NETWORK_MESSAGE } from './messages';
 
 export interface RestoreErrorScreenProps {
@@ -38,29 +34,15 @@ export function RestoreErrorScreen({
       <Text style={styles.title}>Could not load your profile</Text>
       <Text style={styles.body}>{NETWORK_MESSAGE}</Text>
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: busy }}
-        disabled={busy}
-        onPress={retry}
-        style={[styles.button, busy ? styles.buttonDisabled : null]}
-      >
-        {busy ? (
-          <ActivityIndicator color="#ffffff" />
-        ) : (
-          <Text style={styles.buttonText}>Retry</Text>
-        )}
-      </Pressable>
+      <Button label="Retry" loading={busy} onPress={retry} />
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: busy }}
+      <Button
+        label="Sign out"
+        variant="secondary"
         disabled={busy}
         onPress={onSignOut}
-        style={styles.secondaryButton}
-      >
-        <Text style={styles.secondaryText}>Sign out</Text>
-      </Pressable>
+        style={styles.signOutButton}
+      />
     </View>
   );
 }
@@ -83,28 +65,7 @@ const styles = StyleSheet.create({
     color: '#374151',
     marginBottom: 24,
   },
-  button: {
-    backgroundColor: '#1d4ed8',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  buttonDisabled: {
-    backgroundColor: '#93c5fd',
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  secondaryButton: {
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  secondaryText: {
-    color: '#1d4ed8',
-    fontSize: 16,
-    fontWeight: '600',
+  signOutButton: {
+    marginTop: spacing.md,
   },
 });

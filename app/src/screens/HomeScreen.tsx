@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,9 +9,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Person } from '../api/contract';
+import { Button } from '../components/Button';
 import { PushController } from '../push/pushController';
 import { usePushState } from '../push/usePushState';
 import { getRoleHomeConfig, HomeActionKey } from '../roles/roleConfig';
+import { spacing } from '../theme/tokens';
 import { PUSH_EXPLANATION_MESSAGE, pushStatusLabel } from './messages';
 
 export interface HomeScreenProps {
@@ -182,14 +182,11 @@ export function HomeScreen({
 
           <View style={styles.actions}>
             {roleConfig.actions.map((action) => (
-              <Pressable
+              <Button
                 key={action}
-                accessibilityRole="button"
+                label={actionLabel(action)}
                 onPress={actionHandler(action)}
-                style={styles.actionButton}
-              >
-                <Text style={styles.actionText}>{actionLabel(action)}</Text>
-              </Pressable>
+              />
             ))}
           </View>
 
@@ -202,19 +199,13 @@ export function HomeScreen({
             </>
           ) : null}
 
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: busy }}
-            disabled={busy}
+          <Button
+            label="Sign out"
+            variant="destructive"
+            loading={busy}
             onPress={signOut}
-            style={[styles.button, busy ? styles.buttonDisabled : null]}
-          >
-            {busy ? (
-              <ActivityIndicator color="#ffffff" />
-            ) : (
-              <Text style={styles.buttonText}>Sign out</Text>
-            )}
-          </Pressable>
+            style={styles.signOutButton}
+          />
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -268,32 +259,8 @@ const styles = StyleSheet.create({
     marginTop: 20,
     gap: 10,
   },
-  actionButton: {
-    backgroundColor: '#1f2937',
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-  },
-  actionText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  button: {
-    backgroundColor: '#b91c1c',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 24,
-  },
-  buttonDisabled: {
-    backgroundColor: '#fca5a5',
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
+  signOutButton: {
+    marginTop: spacing['5xl'],
   },
   pushLine: {
     marginTop: 16,

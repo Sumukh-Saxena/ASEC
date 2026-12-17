@@ -17,6 +17,7 @@ import {
   EscalationStatus,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
+import { Button } from '../components/Button';
 import { CoordinationApi } from '../coordination/coordinationApi';
 import { ScreenState } from './ScreenState';
 
@@ -87,31 +88,6 @@ const NEXT_STATUS: Record<
   COORDINATION_IN_PROGRESS: { status: 'RESOLVED', label: 'Mark resolved' },
   RESOLVED: null,
 };
-
-function ActionButton({
-  label,
-  onPress,
-  testID,
-  disabled = false,
-}: {
-  label: string;
-  onPress: () => void;
-  testID?: string;
-  disabled?: boolean;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      testID={testID}
-      style={[styles.button, disabled ? styles.disabled : null]}
-    >
-      <Text style={styles.buttonText}>{label}</Text>
-    </Pressable>
-  );
-}
 
 /**
  * SPEC §5.2-§5.3: FCO records cross-vertical progress without internal task
@@ -222,7 +198,8 @@ export function CoordinationScreen({
               <Text style={styles.meta}>
                 Waiting {formatElapsed(item.elapsed_seconds)}
               </Text>
-              <ActionButton
+              <Button
+                variant="secondary"
                 label="Nudge"
                 testID={`coordination-nudge-APPROVAL_REQUEST-${item.request_id}`}
                 onPress={() => {
@@ -276,7 +253,8 @@ export function CoordinationScreen({
                 : item.people_needed ?? 'unknown'}
               , completed {item.completed_count}
             </Text>
-            <ActionButton
+            <Button
+              variant="secondary"
               label="Nudge"
               testID={`coordination-nudge-TASK-${item.task_id}`}
               onPress={() => {
@@ -467,7 +445,7 @@ export function EscalationDetailScreen({
       contentContainerStyle={styles.container}
       keyboardShouldPersistTaps="handled"
     >
-      <ActionButton label="‹ Back" onPress={onBack} />
+      <Button variant="secondary" label="‹ Back" onPress={onBack} />
       {loading ? (
         <ScreenState status="loading" />
       ) : error ? (
@@ -537,7 +515,7 @@ export function EscalationDetailScreen({
               ) : null}
               {message ? <Text style={styles.meta}>{message}</Text> : null}
               {next ? (
-                <ActionButton
+                <Button
                   label={next.label}
                   testID="escalation-advance"
                   disabled={busy}
@@ -556,7 +534,7 @@ export function EscalationDetailScreen({
                     style={styles.input}
                     multiline
                   />
-                  <ActionButton
+                  <Button
                     label="Record action"
                     testID="escalation-action-save"
                     disabled={busy || !details.trim()}
@@ -619,14 +597,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#e5e7eb',
   },
-  button: {
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-  },
-  buttonText: {
-    color: '#1d4ed8',
-    fontSize: 15,
-  },
   input: {
     borderWidth: 1,
     borderColor: '#d1d5db',
@@ -635,8 +605,5 @@ const styles = StyleSheet.create({
     marginTop: 8,
     marginBottom: 8,
     color: '#111827',
-  },
-  disabled: {
-    opacity: 0.55,
   },
 });
