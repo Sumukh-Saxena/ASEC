@@ -23,6 +23,7 @@ export interface HomeScreenProps {
   push?: PushController;
   unreadCount?: number;
   approvalCount?: number;
+  escalationCount?: number;
   onOpenMyTasks?: () => void;
   onOpenOpenTasks?: () => void;
   onOpenCreatedTasks?: () => void;
@@ -53,6 +54,7 @@ export function HomeScreen({
   push,
   unreadCount = 0,
   approvalCount = 0,
+  escalationCount = 0,
   onOpenMyTasks,
   onOpenOpenTasks,
   onOpenCreatedTasks,
@@ -118,7 +120,10 @@ export function HomeScreen({
       case 'festivalTasks': return 'Festival tasks';
       case 'assignedFestivalTasks': return 'Tasks from FC';
       case 'coordination': return 'Coordination';
-      case 'escalations': return 'Escalations';
+      case 'escalations':
+        return escalationCount > 0
+          ? `Escalations (${escalationCount})`
+          : 'Escalations';
       case 'adminDashboard': return 'Admin dashboard';
     }
   };
@@ -180,15 +185,36 @@ export function HomeScreen({
             <Text style={styles.note}>{roleConfig.unsupportedNote}</Text>
           ) : null}
 
-          <View style={styles.actions}>
-            {roleConfig.actions.map((action) => (
-              <Button
-                key={action}
-                label={actionLabel(action)}
-                onPress={actionHandler(action)}
-              />
-            ))}
-          </View>
+          {roleConfig.groups ? (
+            roleConfig.groups.map((group) => (
+              <View
+                key={group.key}
+                testID={`home-group-${group.key}`}
+                style={styles.group}
+              >
+                <Text style={styles.groupTitle}>{group.title}</Text>
+                <View style={styles.actions}>
+                  {group.actions.map((action) => (
+                    <Button
+                      key={action}
+                      label={actionLabel(action)}
+                      onPress={actionHandler(action)}
+                    />
+                  ))}
+                </View>
+              </View>
+            ))
+          ) : (
+            <View style={styles.actions}>
+              {roleConfig.actions.map((action) => (
+                <Button
+                  key={action}
+                  label={actionLabel(action)}
+                  onPress={actionHandler(action)}
+                />
+              ))}
+            </View>
+          )}
 
           {pushState ? (
             <>
@@ -258,6 +284,16 @@ const styles = StyleSheet.create({
   actions: {
     marginTop: 20,
     gap: 10,
+  },
+  group: {
+    marginTop: spacing.xl,
+  },
+  groupTitle: {
+    marginTop: spacing.xl,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#6b7280',
+    textTransform: 'uppercase',
   },
   signOutButton: {
     marginTop: spacing['5xl'],

@@ -174,6 +174,103 @@ describe('HomeScreen', () => {
     }
   });
 
+  it('groups FCO actions into Needs your action, Coordinate and Overview with count badges and still scrolls', async () => {
+    const handlers: Partial<Record<HomeActionKey, jest.Mock>> = {
+      festivalOverview: jest.fn(),
+      festivalHeads: jest.fn(),
+      ahContacts: jest.fn(),
+      coordination: jest.fn(),
+      approvals: jest.fn(),
+      escalations: jest.fn(),
+      announcements: jest.fn(),
+      assignedFestivalTasks: jest.fn(),
+      notifications: jest.fn(),
+      settings: jest.fn(),
+    };
+    await render(
+      <HomeScreen
+        me={{ id: 21, name: 'Coordinator One', role: 'FCO', vertical_ids: [] }}
+        onSignOut={jest.fn()}
+        approvalCount={1}
+        escalationCount={2}
+        unreadCount={3}
+        onOpenFestivalOverview={handlers.festivalOverview}
+        onOpenFestivalHeads={handlers.festivalHeads}
+        onOpenAhContacts={handlers.ahContacts}
+        onOpenCoordination={handlers.coordination}
+        onOpenApprovals={handlers.approvals}
+        onOpenEscalations={handlers.escalations}
+        onOpenAnnouncements={handlers.announcements}
+        onOpenAssignedFestivalTasks={handlers.assignedFestivalTasks}
+        onOpenNotifications={handlers.notifications}
+        onOpenSettings={handlers.settings}
+      />,
+    );
+
+    const scroll = screen.getByTestId('home-scroll');
+    expect(scroll.props.contentContainerStyle.paddingBottom).toBeGreaterThan(0);
+    for (const title of ['Needs your action', 'Coordinate', 'Overview']) {
+      expect(within(scroll).getByText(title)).toBeTruthy();
+    }
+    const needsAction = within(screen.getByTestId('home-group-needs_action'));
+    expect(needsAction.getByText('Approvals (1)')).toBeTruthy();
+    expect(needsAction.getByText('Escalations (2)')).toBeTruthy();
+    const coordinate = within(screen.getByTestId('home-group-coordinate'));
+    for (const label of [
+      'Heads directory',
+      'AH contacts',
+      'Announcements',
+      'Coordination',
+    ]) {
+      expect(coordinate.getByText(label)).toBeTruthy();
+    }
+    const overview = within(screen.getByTestId('home-group-overview'));
+    for (const label of [
+      'Festival overview',
+      'Tasks from FC',
+      'Notifications (3)',
+      'Settings',
+    ]) {
+      expect(overview.getByText(label)).toBeTruthy();
+    }
+    expect(within(scroll).getAllByRole('button')).toHaveLength(11);
+    await fireEvent.press(needsAction.getByText('Approvals (1)'));
+    expect(handlers.approvals).toHaveBeenCalledTimes(1);
+    await fireEvent.press(needsAction.getByText('Escalations (2)'));
+    expect(handlers.escalations).toHaveBeenCalledTimes(1);
+  });
+
+  it('only groups FCO home; other roles keep a flat action list and no escalation count', async () => {
+    for (const role of ['FC', 'Head', 'AH', 'Volunteer', 'Admin']) {
+      const { unmount } = await render(
+        <HomeScreen
+          me={{ id: 7, name: 'Test Person', role, vertical_ids: [] }}
+          onSignOut={jest.fn()}
+          escalationCount={2}
+        />,
+      );
+      expect(screen.queryByTestId('home-group-needs_action')).toBeNull();
+      expect(screen.queryByText('Needs your action')).toBeNull();
+      expect(screen.queryByText('Coordinate')).toBeNull();
+      expect(screen.queryByText('Overview')).toBeNull();
+      expect(screen.queryByText('Escalations (2)')).toBeNull();
+      expect(screen.queryByText('Escalations')).toBeNull();
+      await unmount();
+    }
+    for (const role of ['FC', 'Volunteer']) {
+      const { unmount } = await render(
+        <HomeScreen
+          me={{ id: 7, name: 'Test Person', role, vertical_ids: [] }}
+          onSignOut={jest.fn()}
+          approvalCount={1}
+        />,
+      );
+      expect(screen.queryByText('Approvals (1)')).toBeNull();
+      expect(screen.queryByText('Approvals')).toBeNull();
+      await unmount();
+    }
+  });
+
   it('renders no role actions outside the scrollable container', async () => {
     const roles = ['Volunteer', 'AH', 'Head', 'Admin', 'FC', 'FCO', 'Unknown'];
     for (const role of roles) {

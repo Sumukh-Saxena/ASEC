@@ -4,8 +4,11 @@ import { newIdempotencyKey } from '../api/client';
 import { ApprovalRequest, Person } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { Button } from '../components/Button';
+import { StatusChip } from '../components/StatusChip';
 import { CoordinationApi } from '../coordination/coordinationApi';
 import { DashboardApi } from '../dashboard/dashboardApi';
+import { approvalStatusKind } from '../theme/status';
+import { ageSecondsFromIso, formatElapsed } from '../utils/time';
 import { EscalationPanel } from './EscalationPanel';
 import { messageForApiError } from './messages';
 import { ScreenState } from './ScreenState';
@@ -117,14 +120,22 @@ export function ApprovalDetailScreen({
   }
 
   const decided = approval.decision !== null;
+  const ageSeconds =
+    approval.elapsed_seconds ?? ageSecondsFromIso(approval.created_at);
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>{approval.task_description}</Text>
-      <Text style={styles.status}>{decided ? approval.decision : 'Pending'}</Text>
+      <StatusChip
+        kind={approvalStatusKind(approval.decision, approval.stale)}
+        testID="approval-status"
+      />
+      <Text style={styles.detail}>Requested by {approval.requester_name}</Text>
       <Text style={styles.detail}>
         {approval.source_vertical_name} → {approval.responsible_vertical_name}
       </Text>
-      <Text style={styles.detail}>Requested by {approval.requester_name}</Text>
+      <Text testID="approval-age" style={styles.detail}>
+        Age {formatElapsed(ageSeconds)}
+      </Text>
       {approval.request_message ? (
         <Text style={styles.note}>{approval.request_message}</Text>
       ) : null}
@@ -200,7 +211,6 @@ export function ApprovalDetailScreen({
 const styles = StyleSheet.create({
   container: { padding: 20, gap: 10, backgroundColor: '#ffffff', flexGrow: 1 },
   title: { color: '#111827', fontSize: 22, fontWeight: '700' },
-  status: { color: '#374151', fontSize: 15, fontWeight: '700' },
   detail: { color: '#4b5563', fontSize: 14 },
   note: { color: '#374151', fontSize: 15, marginTop: 4 },
   label: { color: '#374151', fontSize: 13, fontWeight: '600', marginTop: 12 },

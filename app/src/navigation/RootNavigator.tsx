@@ -112,6 +112,7 @@ export function RootNavigator({
 }: RootNavigatorProps) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [approvalCount, setApprovalCount] = useState(0);
+  const [escalationCount, setEscalationCount] = useState(0);
   const [verticals, setVerticals] = useState<VerticalSummary[]>([]);
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
@@ -272,6 +273,38 @@ export function RootNavigator({
     };
   }, [state, controller, dashboardApi]);
 
+  useEffect(() => {
+    if (
+      state.status !== 'signedIn' ||
+      !coordinationApi ||
+      state.me.role.trim().toLowerCase() !== 'fco'
+    ) {
+      setEscalationCount(0);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await controller.getToken();
+        if (!token || cancelled) {
+          return;
+        }
+        const result = await coordinationApi.escalations(token);
+        if (!cancelled) {
+          setEscalationCount(
+            result.escalations.filter((item) => item.status !== 'RESOLVED')
+              .length,
+          );
+        }
+      } catch {
+        // Home escalation badge is best-effort; the inbox shows its own error.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state, controller, coordinationApi]);
+
   if (state.status === 'loading') {
     return <LoadingScreen />;
   }
@@ -298,6 +331,7 @@ export function RootNavigator({
                   push={push}
                   unreadCount={unreadCount}
                   approvalCount={approvalCount}
+                  escalationCount={escalationCount}
                   onOpenNotifications={
                     notificationsApi
                       ? () => navigation.navigate('Notifications')

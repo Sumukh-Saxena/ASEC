@@ -291,3 +291,52 @@ def test_fco_cannot_read_or_decide_same_vertical_approval_or_edit_tasks(
         json_body={"expected_version": 1, "description": "Changed"},
     ).status == 403
     assert count(harness.database, "approval_decision") == 0
+
+
+def test_approval_payload_reports_elapsed_seconds_and_policy_stale_marker(
+    tmp_path: Path,
+) -> None:
+    harness = _harness(tmp_path)
+    harness.clock.value = "2026-11-01T09:58:00+00:00"
+    _task_id, request_id = _pending_request(harness)
+    headers = _headers(harness, "R-FCO")
+
+    fresh = harness.call("GET", "/approvals", headers=headers)
+    assert fresh.status == 200, fresh.body
+    item = fresh.json()["approvals"][0]
+    assert item["request_id"] == request_id
+    assert item["elapsed_seconds"] == 0
+    assert item["stale"] is False
+    detail = harness.call("GET", f"/approvals/{request_id}", headers=headers)
+    assert detail.status == 200, detail.body
+    assert detail.json()["approval"]["elapsed_seconds"] == 0
+    assert detail.json()["approval"]["stale"] is False
+
+    # Exactly at the 12h default threshold is still pending, not stale.
+    harness.clock.advance(12 * 60 * 60)
+    at_threshold = harness.call("GET", "/approvals", headers=headers).json()
+    assert at_threshold["approvals"][0]["elapsed_seconds"] == 12 * 60 * 60
+    assert at_threshold["approvals"][0]["stale"] is False
+
+    harness.clock.advance(1)
+    over_threshold = harness.call("GET", "/approvals", headers=headers).json()
+    assert over_threshold["approvals"][0]["elapsed_seconds"] == 12 * 60 * 60 + 1
+    assert over_threshold["approvals"][0]["stale"] is True
+    detail_stale = harness.call("GET", f"/approvals/{request_id}", headers=headers)
+    assert detail_stale.json()["approval"]["stale"] is True
+
+    # A decided request is never reported stale, however old it is.
+    decided = harness.call(
+        "POST",
+        f"/approvals/{request_id}/decision",
+        headers=headers,
+        json_body={"decision": "APPROVED"},
+    )
+    assert decided.status == 200, decided.body
+    harness.clock.advance(48 * 60 * 60)
+    decided_read = harness.call(
+        "GET", f"/approvals/{request_id}", headers=_headers(harness, "R-TARGET-AH")
+    )
+    assert decided_read.status == 200, decided_read.body
+    assert decided_read.json()["approval"]["stale"] is False
+    assert decided_read.json()["approval"]["elapsed_seconds"] > 12 * 60 * 60

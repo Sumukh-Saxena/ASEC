@@ -73,6 +73,8 @@ function isApprovalRequest(value: unknown): value is ApprovalRequest {
     isNullableNumber(value.people_needed) &&
     isBoolean(value.people_needed_unlimited) &&
     isString(value.created_at) &&
+    (value.elapsed_seconds === undefined || isNumber(value.elapsed_seconds)) &&
+    (value.stale === undefined || isBoolean(value.stale)) &&
     isNullableString(value.decision) &&
     isNullableString(value.decision_message) &&
     (value.escalation === undefined ||

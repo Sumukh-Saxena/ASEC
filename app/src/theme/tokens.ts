@@ -33,6 +33,7 @@ export const colors = {
 
   // Success
   success: '#166534',
+  successLight: '#dcfce7',
 
   // Destructive
   destructive: '#b91c1c',

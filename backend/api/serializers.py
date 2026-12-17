@@ -15,6 +15,8 @@ never ``null``, otherwise.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from backend.approvals import ApprovalView, DecisionResult
 from backend.auth import AuthenticatedPerson, Session
 from backend.coordination import (
@@ -258,12 +260,40 @@ def reject_result_payload(result: RejectResult) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def approval_payload(view: ApprovalView) -> dict[str, object]:
+def _approval_age_seconds(now: str, created_at: str) -> int:
+    """Elapsed seconds since the request was raised; never negative."""
+    try:
+        started = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        current = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    seconds = (current.astimezone(UTC) - started.astimezone(UTC)).total_seconds()
+    return max(0, int(seconds))
+
+
+def approval_payload(
+    view: ApprovalView,
+    *,
+    now: str | None = None,
+    stale_after_seconds: int | None = None,
+) -> dict[str, object]:
     """One approver-safe request projection (NFR-SEC-03(c)).
 
     Deliberately excludes source message content, bucket data and roster
     personal data; the description and the requester's note are the only text.
+    ``elapsed_seconds`` and the policy-owned ``stale`` marker are supplied when
+    the caller has the request clock; they never invent a deadline.
     """
+    elapsed_seconds = 0 if now is None else _approval_age_seconds(now, view.created_at)
+    stale = (
+        view.decision is None
+        and stale_after_seconds is not None
+        and elapsed_seconds > stale_after_seconds
+    )
     return {
         "request_id": view.request_id,
         "task_id": view.task_id,
@@ -280,6 +310,8 @@ def approval_payload(view: ApprovalView) -> dict[str, object]:
         "people_needed": view.people_needed,
         "people_needed_unlimited": view.people_needed_unlimited,
         "created_at": view.created_at,
+        "elapsed_seconds": elapsed_seconds,
+        "stale": stale,
         "decision": view.decision,
         "decision_message": view.decision_message,
         "escalation": _escalation_summary_payload(view.escalation),

@@ -1827,7 +1827,13 @@ def list_approvals(
                 200,
                 {
                     "approvals": [
-                        approval_payload(view)
+                        approval_payload(
+                            view,
+                            now=state.now,
+                            stale_after_seconds=(
+                                request.app.state.fco_settings.pending_stale_seconds
+                            ),
+                        )
                         for view in approvals.list_pending_approvals(
                             state.connection, actor_person_id=person.person_id
                         )
@@ -1856,7 +1862,11 @@ def get_approval(
                             state.connection,
                             request_id,
                             actor_person_id=person.person_id,
-                        )
+                        ),
+                        now=state.now,
+                        stale_after_seconds=(
+                            request.app.state.fco_settings.pending_stale_seconds
+                        ),
                     )
                 },
             )

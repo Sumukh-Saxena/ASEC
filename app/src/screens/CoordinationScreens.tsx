@@ -18,7 +18,14 @@ import {
 } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { Button } from '../components/Button';
+import { StatusChip } from '../components/StatusChip';
 import { CoordinationApi } from '../coordination/coordinationApi';
+import {
+  escalationStatusKind,
+  StatusKind,
+  statusTone,
+} from '../theme/status';
+import { ageSecondsFromIso, formatElapsed } from '../utils/time';
 import { ScreenState } from './ScreenState';
 
 type GetToken = () => Promise<string | null>;
@@ -35,44 +42,15 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof ApiError && error.code ? error.code : fallback;
 }
 
-/**
- * Elapsed age since creation. The backend reports seconds; this helper never
- * infers a deadline, pace or overdue state, only the time already observed.
- */
-export function formatElapsed(seconds: number): string {
-  if (seconds < 60) {
-    return 'just now';
-  }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes}m`;
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    const rest = minutes % 60;
-    return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
-  }
-  const days = Math.floor(hours / 24);
-  const rest = hours % 24;
-  return rest === 0 ? `${days}d` : `${days}d ${rest}h`;
-}
+export { formatElapsed };
+
+/** Elapsed seconds since an ISO timestamp; never negative or invented. */
+export const escalationAgeSeconds = ageSecondsFromIso;
 
 /**
  * Present stale pending requests first, then the longest-waiting. Staleness is
  * decided by the backend; this only chooses display order.
  */
-/** Elapsed seconds since an ISO timestamp; never negative or invented. */
-export function escalationAgeSeconds(
-  raisedAt: string,
-  nowMs: number = Date.now(),
-): number {
-  const parsed = Date.parse(raisedAt);
-  if (Number.isNaN(parsed)) {
-    return 0;
-  }
-  return Math.max(0, Math.floor((nowMs - parsed) / 1000));
-}
-
 export function orderPendingRequests(
   items: readonly CoordinationPendingRequest[],
 ): CoordinationPendingRequest[] {
@@ -87,6 +65,93 @@ export function orderPendingRequests(
   });
 }
 
+export type TrackingListEntry =
+  | { kind: 'pending'; key: string; item: CoordinationPendingRequest }
+  | { kind: 'decided'; key: string; item: CoordinationDecidedRequest }
+  | { kind: 'outstanding'; key: string; item: CoordinationOutstandingTask };
+
+/**
+ * One unified coordination list: stale pending requests first, then the
+ * longest-waiting pending requests, outstanding work and decided requests.
+ */
+export function orderTrackingEntries(
+  tracking: CoordinationTrackingResponse,
+): TrackingListEntry[] {
+  const pending = orderPendingRequests(tracking.pending_requests).map(
+    (item): TrackingListEntry => ({
+      kind: 'pending',
+      key: `pending-${item.request_id}`,
+      item,
+    }),
+  );
+  const outstanding = [...tracking.outstanding_tasks]
+    .sort((left, right) => {
+      if (left.elapsed_seconds !== right.elapsed_seconds) {
+        return right.elapsed_seconds - left.elapsed_seconds;
+      }
+      return left.task_id - right.task_id;
+    })
+    .map(
+      (item): TrackingListEntry => ({
+        kind: 'outstanding',
+        key: `outstanding-${item.task_id}`,
+        item,
+      }),
+    );
+  const decided = [...tracking.decided_requests]
+    .sort((left, right) => {
+      const byDecided = left.decided_at.localeCompare(right.decided_at);
+      if (byDecided !== 0) return byDecided;
+      return left.request_id - right.request_id;
+    })
+    .map(
+      (item): TrackingListEntry => ({
+        kind: 'decided',
+        key: `decided-${item.request_id}`,
+        item,
+      }),
+    );
+  return [...pending, ...outstanding, ...decided];
+}
+
+export interface EscalationStepDefinition {
+  status: EscalationStatus;
+  label: string;
+  meaning: string;
+}
+
+/** SPEC §5.5 neutral status labels, with one-line meanings for the indicator. */
+export const ESCALATION_STEPS: readonly EscalationStepDefinition[] = [
+  {
+    status: 'ESCALATED_TO_FCO',
+    label: 'Escalated to FCO',
+    meaning: 'Raised by a Head or AH for FCO coordination.',
+  },
+  {
+    status: 'RECEIVED',
+    label: 'Received',
+    meaning: 'FCO has acknowledged the escalation.',
+  },
+  {
+    status: 'UNDER_REVIEW',
+    label: 'Under Review',
+    meaning: 'FCO is reviewing the task and its history.',
+  },
+  {
+    status: 'COORDINATION_IN_PROGRESS',
+    label: 'Coordination in Progress',
+    meaning: 'Verticals are working through the issue together.',
+  },
+  {
+    status: 'RESOLVED',
+    label: 'Resolved',
+    meaning: 'Outcome recorded and the escalation closed.',
+  },
+];
+
+const ESCALATION_STATUS_ORDER: readonly EscalationStatus[] =
+  ESCALATION_STEPS.map((step) => step.status);
+
 const NEXT_STATUS: Record<
   EscalationStatus,
   { status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>; label: string } | null
@@ -95,16 +160,31 @@ const NEXT_STATUS: Record<
   RECEIVED: { status: 'UNDER_REVIEW', label: 'Mark under review' },
   UNDER_REVIEW: {
     status: 'COORDINATION_IN_PROGRESS',
-    label: 'Mark coordination in progress',
+    label: 'Start coordination',
   },
   COORDINATION_IN_PROGRESS: { status: 'RESOLVED', label: 'Mark resolved' },
   RESOLVED: null,
 };
 
+function trackingStatusKind(
+  entry: TrackingListEntry,
+): StatusKind {
+  if (entry.kind === 'pending') {
+    return entry.item.stale ? 'stale' : 'pending';
+  }
+  if (entry.kind === 'decided') {
+    return entry.item.decision.trim().toUpperCase() === 'APPROVED'
+      ? 'approved'
+      : 'denied';
+  }
+  return entry.item.accepted_count > 0 ? 'in_progress' : 'open';
+}
+
 /**
  * SPEC §5.2-§5.3: FCO records cross-vertical progress without internal task
- * management. The view reports pending/decided requests, aggregate accepted and
- * completed counts, and elapsed age. A nudge is one explicit in-app action.
+ * management. One list reports pending/decided requests, aggregate accepted and
+ * completed counts, and elapsed age; stale items come first with a short legend.
+ * A nudge is one explicit in-app action.
  */
 export function CoordinationScreen({
   api,
@@ -175,6 +255,7 @@ export function CoordinationScreen({
     return <ScreenState status="empty" emptyMessage="Nothing to coordinate." />;
   }
 
+  const entries = orderTrackingEntries(tracking);
   return (
     <ScrollView
       style={styles.scroll}
@@ -182,99 +263,126 @@ export function CoordinationScreen({
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.heading}>Coordination</Text>
+      <Text testID="coordination-legend" style={styles.legend}>
+        Pending = awaiting a decision · Stale = pending longer than the stale
+        threshold · Approved / Denied = decided request · Open / In progress =
+        outstanding work
+      </Text>
       {message ? <Text style={styles.meta}>{message}</Text> : null}
 
-      <Text style={styles.section}>Pending approvals</Text>
-      {tracking.pending_requests.length === 0 ? (
-        <Text style={styles.meta}>No pending cross-vertical requests.</Text>
+      {entries.length === 0 ? (
+        <Text style={styles.meta}>Nothing to coordinate.</Text>
       ) : (
-        orderPendingRequests(tracking.pending_requests).map(
-          (item: CoordinationPendingRequest) => (
-            <View key={item.request_id} style={styles.row}>
-              <Text style={styles.title}>{item.task_description}</Text>
-              {item.stale ? (
-                <Text
-                  testID={`coordination-stale-${item.request_id}`}
-                  style={styles.stale}
-                >
-                  Stale
+        entries.map((entry) => {
+          if (entry.kind === 'pending') {
+            const item = entry.item;
+            return (
+              <View
+                key={entry.key}
+                testID={`coordination-entry-pending-${item.request_id}`}
+                style={styles.row}
+              >
+                <View style={styles.rowHeader}>
+                  <Text style={styles.title}>{item.task_description}</Text>
+                  <StatusChip
+                    kind={trackingStatusKind(entry)}
+                    testID={`coordination-status-pending-${item.request_id}`}
+                  />
+                </View>
+                {item.stale ? (
+                  <Text
+                    testID={`coordination-stale-${item.request_id}`}
+                    style={styles.stale}
+                  >
+                    Stale
+                  </Text>
+                ) : null}
+                <Text style={styles.meta}>
+                  {item.requester_name} · {item.source_vertical_name} →{' '}
+                  {item.responsible_vertical_name}
                 </Text>
-              ) : null}
+                {item.request_message ? (
+                  <Text style={styles.meta}>{item.request_message}</Text>
+                ) : null}
+                <Text style={styles.meta}>
+                  Waiting {formatElapsed(item.elapsed_seconds)}
+                </Text>
+                <Button
+                  variant="secondary"
+                  label="Nudge"
+                  testID={`coordination-nudge-APPROVAL_REQUEST-${item.request_id}`}
+                  onPress={() => {
+                    nudge('APPROVAL_REQUEST', item.request_id).catch(
+                      () => undefined,
+                    );
+                  }}
+                />
+              </View>
+            );
+          }
+          if (entry.kind === 'decided') {
+            const item = entry.item;
+            return (
+              <View
+                key={entry.key}
+                testID={`coordination-entry-decided-${item.request_id}`}
+                style={styles.row}
+              >
+                <View style={styles.rowHeader}>
+                  <Text style={styles.title}>Request {item.request_id}</Text>
+                  <StatusChip
+                    kind={trackingStatusKind(entry)}
+                    testID={`coordination-status-decided-${item.request_id}`}
+                  />
+                </View>
+                <Text style={styles.meta}>
+                  {item.decider_name} ({item.decider_role})
+                </Text>
+                <Text style={styles.meta}>{item.decided_at}</Text>
+                {item.decision_message ? (
+                  <Text style={styles.meta}>{item.decision_message}</Text>
+                ) : null}
+              </View>
+            );
+          }
+          const item = entry.item;
+          return (
+            <View
+              key={entry.key}
+              testID={`coordination-entry-outstanding-${item.task_id}`}
+              style={styles.row}
+            >
+              <View style={styles.rowHeader}>
+                <Text style={styles.title}>{item.description}</Text>
+                <StatusChip
+                  kind={trackingStatusKind(entry)}
+                  testID={`coordination-status-outstanding-${item.task_id}`}
+                />
+              </View>
               <Text style={styles.meta}>
-                {item.requester_name} · {item.source_vertical_name} →{' '}
-                {item.responsible_vertical_name}
+                {item.source_vertical_name} → {item.responsible_vertical_name}
               </Text>
-              {item.request_message ? (
-                <Text style={styles.meta}>{item.request_message}</Text>
-              ) : null}
               <Text style={styles.meta}>
-                Waiting {formatElapsed(item.elapsed_seconds)}
+                Open {formatElapsed(item.elapsed_seconds)}
+              </Text>
+              <Text style={styles.meta}>
+                accepted {item.accepted_count} of{' '}
+                {item.people_needed_unlimited
+                  ? 'unlimited'
+                  : item.people_needed ?? 'unknown'}
+                , completed {item.completed_count}
               </Text>
               <Button
                 variant="secondary"
                 label="Nudge"
-                testID={`coordination-nudge-APPROVAL_REQUEST-${item.request_id}`}
+                testID={`coordination-nudge-TASK-${item.task_id}`}
                 onPress={() => {
-                  nudge('APPROVAL_REQUEST', item.request_id).catch(
-                    () => undefined,
-                  );
+                  nudge('TASK', item.task_id).catch(() => undefined);
                 }}
               />
             </View>
-          ),
-        )
-      )}
-
-      <Text style={styles.section}>Decided requests</Text>
-      {tracking.decided_requests.length === 0 ? (
-        <Text style={styles.meta}>No decided cross-vertical requests.</Text>
-      ) : (
-        tracking.decided_requests.map((item: CoordinationDecidedRequest) => (
-          <View key={item.request_id} style={styles.row}>
-            <Text style={styles.title}>
-              Request {item.request_id} · {item.decision}
-            </Text>
-            <Text style={styles.meta}>
-              {item.decider_name} ({item.decider_role})
-            </Text>
-            <Text style={styles.meta}>{item.decided_at}</Text>
-            {item.decision_message ? (
-              <Text style={styles.meta}>{item.decision_message}</Text>
-            ) : null}
-          </View>
-        ))
-      )}
-
-      <Text style={styles.section}>Outstanding work</Text>
-      {tracking.outstanding_tasks.length === 0 ? (
-        <Text style={styles.meta}>No outstanding cross-vertical work.</Text>
-      ) : (
-        tracking.outstanding_tasks.map((item: CoordinationOutstandingTask) => (
-          <View key={item.task_id} style={styles.row}>
-            <Text style={styles.title}>{item.description}</Text>
-            <Text style={styles.meta}>
-              {item.source_vertical_name} → {item.responsible_vertical_name}
-            </Text>
-            <Text style={styles.meta}>
-              Open {formatElapsed(item.elapsed_seconds)}
-            </Text>
-            <Text style={styles.meta}>
-              accepted {item.accepted_count} of{' '}
-              {item.people_needed_unlimited
-                ? 'unlimited'
-                : item.people_needed ?? 'unknown'}
-              , completed {item.completed_count}
-            </Text>
-            <Button
-              variant="secondary"
-              label="Nudge"
-              testID={`coordination-nudge-TASK-${item.task_id}`}
-              onPress={() => {
-                nudge('TASK', item.task_id).catch(() => undefined);
-              }}
-            />
-          </View>
-        ))
+          );
+        })
       )}
     </ScrollView>
   );
@@ -363,12 +471,12 @@ export function EscalationInboxScreen({
                 {item.description}
               </Text>
             ) : null}
-            <Text
-              testID={`escalation-card-${item.id}-status`}
-              style={styles.statusChip}
-            >
-              {item.status}
-            </Text>
+            <View style={styles.chipWrap}>
+              <StatusChip
+                kind={escalationStatusKind(item.status)}
+                testID={`escalation-card-${item.id}-status`}
+              />
+            </View>
             <Text
               testID={`escalation-card-${item.id}-raiser`}
               style={styles.meta}
@@ -385,7 +493,7 @@ export function EscalationInboxScreen({
               </Text>
             ) : null}
             <Text testID={`escalation-card-${item.id}-age`} style={styles.meta}>
-              Age {formatElapsed(escalationAgeSeconds(item.raised_at))}
+              Age {formatElapsed(ageSecondsFromIso(item.raised_at))}
             </Text>
           </Pressable>
         );
@@ -484,6 +592,9 @@ export function EscalationDetailScreen({
 
   const fullView = Boolean(escalation?.task);
   const next = escalation ? NEXT_STATUS[escalation.status] : null;
+  const currentIndex = escalation
+    ? ESCALATION_STATUS_ORDER.indexOf(escalation.status)
+    : -1;
 
   return (
     <ScrollView
@@ -512,9 +623,48 @@ export function EscalationDetailScreen({
               {escalation.description}
             </Text>
           ) : null}
-          <Text testID="escalation-detail-status" style={styles.statusChip}>
-            Status: {escalation.status}
-          </Text>
+          <View style={styles.detailStatusRow}>
+            <Text style={styles.meta}>Status</Text>
+            <StatusChip
+              kind={escalationStatusKind(escalation.status)}
+              testID="escalation-detail-status"
+            />
+          </View>
+          <View testID="escalation-steps" style={styles.steps}>
+            {ESCALATION_STEPS.map((step, index) => {
+              const completed = currentIndex >= 0 && index < currentIndex;
+              const current = index === currentIndex;
+              return (
+                <View
+                  key={step.status}
+                  testID={`escalation-step-${step.status}`}
+                  accessibilityState={{ selected: current }}
+                  style={[
+                    styles.step,
+                    current ? styles.stepCurrent : null,
+                    completed ? styles.stepCompleted : null,
+                  ]}
+                >
+                  <Text
+                    testID={`escalation-step-${step.status}-label`}
+                    style={[
+                      styles.stepLabel,
+                      current ? styles.stepLabelCurrent : null,
+                    ]}
+                  >
+                    {completed ? '✓ ' : ''}
+                    {step.label}
+                  </Text>
+                  <Text
+                    testID={`escalation-step-${step.status}-meaning`}
+                    style={styles.stepMeaning}
+                  >
+                    {step.meaning}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
           {escalation.raised_by ? (
             <Text style={styles.meta}>
               Raised by {escalation.raised_by.name} (
@@ -528,7 +678,7 @@ export function EscalationDetailScreen({
             </Text>
           ) : null}
           <Text testID="escalation-detail-age" style={styles.meta}>
-            Age {formatElapsed(escalationAgeSeconds(escalation.raised_at))}
+            Age {formatElapsed(ageSecondsFromIso(escalation.raised_at))}
           </Text>
           {escalation.task ? (
             <Text style={styles.meta}>{escalation.task.description}</Text>
@@ -545,18 +695,35 @@ export function EscalationDetailScreen({
               {(escalation.history ?? []).length === 0 ? (
                 <Text style={styles.meta}>No actions recorded yet.</Text>
               ) : (
-                (escalation.history ?? []).map((item) => (
-                  <View key={item.id} style={styles.row}>
-                    <Text style={styles.title}>
-                      {item.new_status ?? item.action_type} · {item.actor_name}{' '}
-                      ({item.actor_role})
-                    </Text>
-                    <Text style={styles.meta}>{item.acted_at}</Text>
-                    {item.details ? (
-                      <Text style={styles.meta}>{item.details}</Text>
-                    ) : null}
-                  </View>
-                ))
+                <View testID="escalation-timeline" style={styles.timeline}>
+                  {(escalation.history ?? []).map((item) => (
+                    <View
+                      key={item.id}
+                      testID={`escalation-timeline-item-${item.id}`}
+                      style={styles.timelineItem}
+                    >
+                      <View style={styles.timelineDot} />
+                      <View style={styles.timelineBody}>
+                        <Text style={styles.timelineTitle}>
+                          {item.new_status
+                            ? statusTone(
+                                escalationStatusKind(item.new_status),
+                              ).label
+                            : item.action_type}{' '}
+                          · {item.actor_name} ({item.actor_role})
+                        </Text>
+                        <Text style={styles.timelineMeta}>
+                          {item.acted_at}
+                        </Text>
+                        {item.details ? (
+                          <Text style={styles.timelineMeta}>
+                            {item.details}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </View>
+                  ))}
+                </View>
               )}
               {(escalation.task_history ?? []).length > 0 ? (
                 <>
@@ -584,7 +751,7 @@ export function EscalationDetailScreen({
                 />
               ) : null}
               {escalation.status !== 'RESOLVED' ? (
-                <>
+                <View testID="escalation-action-form" style={styles.actionForm}>
                   <TextInput
                     testID="escalation-action-details"
                     value={details}
@@ -595,13 +762,14 @@ export function EscalationDetailScreen({
                   />
                   <Button
                     label="Record action"
+                    variant="secondary"
                     testID="escalation-action-save"
                     disabled={busy || !details.trim()}
                     onPress={() => {
                       saveAction().catch(() => undefined);
                     }}
                   />
-                </>
+                </View>
               ) : null}
             </>
           ) : null}
@@ -645,36 +813,108 @@ const styles = StyleSheet.create({
     color: '#4b5563',
     marginTop: 2,
   },
+  legend: {
+    fontSize: 12,
+    color: '#4b5563',
+    marginBottom: 8,
+  },
   stale: {
     fontSize: 12,
     fontWeight: '700',
     color: '#b45309',
     marginTop: 2,
   },
-  statusChip: {
-    alignSelf: 'flex-start',
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#1d4ed8',
+  rowHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  chipWrap: {
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  detailStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  steps: {
+    marginTop: 12,
+    marginBottom: 12,
+    gap: 8,
+  },
+  step: {
+    borderLeftWidth: 3,
+    borderLeftColor: '#e5e7eb',
+    paddingLeft: 10,
+    paddingVertical: 4,
+  },
+  stepCurrent: {
+    borderLeftColor: '#1d4ed8',
     backgroundColor: '#eff6ff',
     borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    marginTop: 4,
-    overflow: 'hidden',
+  },
+  stepCompleted: {
+    borderLeftColor: '#166534',
+  },
+  stepLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#4b5563',
+  },
+  stepLabelCurrent: {
+    color: '#1d4ed8',
+    fontWeight: '700',
+  },
+  stepMeaning: {
+    fontSize: 12,
+    color: '#6b7280',
+    marginTop: 2,
   },
   row: {
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#e5e7eb',
   },
+  actionForm: {
+    marginTop: 12,
+    gap: 8,
+  },
+  timeline: {
+    marginTop: 4,
+  },
+  timelineItem: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  timelineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#1d4ed8',
+    marginTop: 5,
+  },
+  timelineBody: {
+    flex: 1,
+  },
+  timelineTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#111827',
+  },
+  timelineMeta: {
+    fontSize: 12,
+    color: '#4b5563',
+    marginTop: 1,
+  },
   input: {
     borderWidth: 1,
     borderColor: '#d1d5db',
     borderRadius: 8,
     padding: 10,
-    marginTop: 8,
-    marginBottom: 8,
     color: '#111827',
   },
 });

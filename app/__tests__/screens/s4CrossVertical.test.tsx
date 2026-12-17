@@ -336,6 +336,50 @@ describe('S4 approval controls', () => {
     expect(onSelect).toHaveBeenCalledWith(31);
   });
 
+  it('shows a stale status chip and age on pending approval detail and list', async () => {
+    const staleApproval = approval({
+      elapsed_seconds: 50000,
+      stale: true,
+    });
+    const api = makeDashboard({
+      approvals: jest.fn(async () => ({ approvals: [staleApproval] })),
+      approval: jest.fn(async () => ({ approval: staleApproval })),
+    });
+    const onSelect = jest.fn();
+    await render(
+      <ApprovalsScreen api={api} getToken={async () => 'token'} onSelectApproval={onSelect} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('approval-status-31').props.children).toBe('Stale'),
+    );
+    expect(screen.getByText('Requested by AH One')).toBeTruthy();
+    expect(screen.getByText('Logistics → Decor')).toBeTruthy();
+    expect(screen.getByTestId('approval-age-31')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('approval-row-31'));
+    expect(onSelect).toHaveBeenCalledWith(31);
+
+    const detailApi = makeDashboard({
+      approval: jest.fn(async () => ({ approval: staleApproval })),
+    });
+    const first = await render(
+      <ApprovalDetailScreen
+        requestId={31}
+        api={detailApi}
+        getToken={async () => 'token'}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('approval-status').props.children).toBe('Stale'),
+    );
+    expect(screen.getByText('Requested by AH One')).toBeTruthy();
+    expect(screen.getByText('Logistics → Decor')).toBeTruthy();
+    expect(screen.getByTestId('approval-age')).toBeTruthy();
+    expect(screen.getByText('Approve')).toBeTruthy();
+    expect(screen.getByText('Deny')).toBeTruthy();
+    expect(screen.getByTestId('approval-message')).toBeTruthy();
+    await first.unmount();
+  });
+
   it('hides decision buttons after a decision is already recorded', async () => {
     const api = makeDashboard({
       approval: jest.fn(async () => ({
@@ -350,7 +394,12 @@ describe('S4 approval controls', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('Approved')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.getByTestId('approval-status').props.children).toBe(
+        'Approved',
+      ),
+    );
+    expect(screen.getAllByText('Approved').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('Approve')).toBeNull();
     expect(screen.queryByText('Deny')).toBeNull();
   });
@@ -384,7 +433,8 @@ describe('S4 approval controls', () => {
     await fireEvent.press(screen.getByText('Deny'));
     await fireEvent.press(screen.getByText('Confirm deny'));
 
-    await waitFor(() => expect(screen.getByText('DENIED')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Denied')).toBeTruthy());
+    expect(screen.getByTestId('approval-status').props.children).toBe('Denied');
     expect(api.decideApproval).toHaveBeenCalledWith(
       'token',
       31,

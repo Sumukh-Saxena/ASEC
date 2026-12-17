@@ -639,6 +639,8 @@ export interface ApprovalRequest {
   people_needed: number | null;
   people_needed_unlimited: boolean;
   created_at: string;
+  elapsed_seconds?: number;
+  stale?: boolean;
   decision: string | null;
   decision_message: string | null;
   escalation?: EscalationSummary | null;
