@@ -226,6 +226,10 @@ export interface TeamResponse { members: TeamMember[] }
 export interface AhSummary { person_id: number; name: string }
 export interface VerticalAhListResponse { ahs: AhSummary[] }
 
+/** Active Head id/name pairs of one vertical, for Head cross-vertical assignment. */
+export interface HeadSummary { person_id: number; name: string }
+export interface VerticalHeadListResponse { heads: HeadSummary[] }
+
 /** CR3: one subordinate's current task, read-only and without contacts. */
 export interface PersonTaskItem {
   id: number;
@@ -664,6 +668,10 @@ export function verticalAhsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ahs`;
 }
 
+export function verticalHeadsPath(verticalId: number): string {
+  return `/verticals/${verticalId}/heads`;
+}
+
 export function verticalAhContactsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ah-contacts`;
 }
@@ -1047,6 +1055,12 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/verticals/{vertical_id}/ahs',
     operation: 'vertical_ah_list_verticals__vertical_id__ahs_get',
+    sessionBearing: true,
+  },
+  verticalHeads: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/heads',
+    operation: 'vertical_head_list_verticals__vertical_id__heads_get',
     sessionBearing: true,
   },
   festivalOverview: {

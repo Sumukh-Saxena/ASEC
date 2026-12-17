@@ -1002,6 +1002,34 @@ def vertical_ah_list(
     }
 
 
+@router.get("/verticals/{vertical_id}/heads")
+def vertical_head_list(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """Active Head id/name selection for one vertical (no contacts)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VERTICAL_HEAD_LIST", vertical_id)
+        exists = state.connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vertical_id,)
+        ).fetchone()
+        if exists is None:
+            raise ApiError("NOT_FOUND")
+        rows = state.connection.execute(
+            "SELECT DISTINCT p.id, p.name FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE pv.vertical_id = ? AND p.active = 1"
+            " AND lower(trim(p.role)) = 'head' ORDER BY p.id",
+            (vertical_id,),
+        ).fetchall()
+    return {
+        "heads": [
+            {"person_id": int(row["id"]), "name": str(row["name"])} for row in rows
+        ]
+    }
+
+
 @router.get("/festival/overview")
 def festival_overview(
     request: Request,

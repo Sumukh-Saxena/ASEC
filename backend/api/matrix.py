@@ -455,6 +455,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "TEAM_MEMBERS_READ",
         "TEAM_PERSON_TASKS_READ",
         "VERTICAL_AH_LIST",
+        "VERTICAL_HEAD_LIST",
         "NOTIFICATION_LIST",
         "NOTIFICATION_READ",
         "PUSH_ENDPOINT_REGISTER",
@@ -644,6 +645,12 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "a Head or AH reads active AH names of one vertical for assignment (CR1)",
         SUBJECT_NONE,
         frozenset({"Head", "AH"}),
+    ),
+    _role_operation(
+        "VERTICAL_HEAD_LIST",
+        "a Head reads active Head names of one vertical for cross-vertical assignment",
+        SUBJECT_NONE,
+        frozenset({"Head"}),
     ),
     _role_operation(
         "TASK_CREATE",
@@ -845,6 +852,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/me/consent"): "ME_CONSENT_ACCEPT",
     ("GET", "/verticals"): "VERTICAL_LIST",
     ("GET", "/verticals/{vertical_id}/ahs"): "VERTICAL_AH_LIST",
+    ("GET", "/verticals/{vertical_id}/heads"): "VERTICAL_HEAD_LIST",
     ("GET", "/festival/overview"): "FESTIVAL_OVERVIEW",
     ("GET", "/festival/heads"): "FESTIVAL_HEADS_DIRECTORY",
     ("GET", "/verticals/{vertical_id}/ah-contacts"): "AH_CONTACT_LOOKUP",

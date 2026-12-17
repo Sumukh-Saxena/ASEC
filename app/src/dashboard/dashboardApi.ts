@@ -16,8 +16,10 @@ import {
   ManagerResponse,
   TaskProgress,
   VerticalAhListResponse,
+  VerticalHeadListResponse,
   VerticalListResponse,
   verticalAhsPath,
+  verticalHeadsPath,
   VolunteerDashboardResponse,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
@@ -100,6 +102,18 @@ function isVerticalAhListResponse(
     isRecord(value) &&
     Array.isArray(value.ahs) &&
     value.ahs.every(
+      (item) => isRecord(item) && isNumber(item.person_id) && isString(item.name),
+    )
+  );
+}
+
+function isVerticalHeadListResponse(
+  value: unknown,
+): value is VerticalHeadListResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.heads) &&
+    value.heads.every(
       (item) => isRecord(item) && isNumber(item.person_id) && isString(item.name),
     )
   );
@@ -277,6 +291,7 @@ export interface DashboardApi {
   admin(token: string): Promise<AdminDashboardResponse>;
   verticals(token: string): Promise<VerticalListResponse>;
   ahs(token: string, verticalId: number): Promise<VerticalAhListResponse>;
+  heads(token: string, verticalId: number): Promise<VerticalHeadListResponse>;
   approvals(token: string): Promise<ApprovalsResponse>;
   approval(token: string, requestId: number): Promise<ApprovalResponse>;
   decideApproval(
@@ -338,6 +353,18 @@ export class HttpDashboardApi implements DashboardApi {
     } as Endpoint;
     const response = await this.client.get<unknown>(endpoint, { token });
     if (!isVerticalAhListResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async heads(token: string, verticalId: number): Promise<VerticalHeadListResponse> {
+    const endpoint = {
+      ...ENDPOINTS.verticalHeads,
+      path: verticalHeadsPath(verticalId),
+    } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isVerticalHeadListResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

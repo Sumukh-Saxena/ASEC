@@ -107,6 +107,7 @@ function makeDashboard(overrides: Record<string, unknown> = {}): DashboardApi {
       ],
     })),
     ahs: jest.fn(async () => ({ ahs: [{ person_id: 12, name: 'AH Two' }] })),
+    heads: jest.fn(async () => ({ heads: [{ person_id: 22, name: 'Head Two' }] })),
     approvals: jest.fn(async () => ({ approvals: [approval()] })),
     approval: jest.fn(async () => ({ approval: approval() })),
     decideApproval: jest.fn(async () => ({
@@ -222,7 +223,7 @@ describe('S4 cross-vertical task creation', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
-  it('lets a Head create a cross-vertical task that goes live immediately', async () => {
+  it('lets a Head create a cross-vertical task assigned only to relevant Heads without showing other vertical AHs', async () => {
     const head = jest.fn(async () => ({
       review_queue: [],
       tasks: [],
@@ -254,8 +255,13 @@ describe('S4 cross-vertical task creation', () => {
     await waitFor(() => expect(screen.getByText('Volunteer One')).toBeTruthy());
     await fireEvent.press(screen.getByText('Another vertical'));
     await fireEvent.press(screen.getByTestId('responsible-vertical-1'));
-    await waitFor(() => expect(screen.getByText('AH Two')).toBeTruthy());
-    await fireEvent.press(screen.getByText('AH Two'));
+    await waitFor(() => expect(screen.getByText('Assign to Relevant Heads')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Head Two')).toBeTruthy());
+    expect(screen.queryByText('AH Two')).toBeNull();
+    expect(screen.queryByText('Responsible AHs')).toBeNull();
+    expect(dashboardApi.ahs).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText('Head Two'));
     await fireEvent.changeText(screen.getByTestId('create-task-description'), 'Prepare the stage');
     await fireEvent.press(screen.getByTestId('create-task-submit'));
 
@@ -267,10 +273,68 @@ describe('S4 cross-vertical task creation', () => {
         task_type: 'CROSS_VERTICAL',
         responsible_vertical_id: 1,
         assignment_mode: 'EXPLICIT',
-        assignee_person_ids: [12],
+        assignee_person_ids: [22],
       }),
       expect.any(String),
     );
+  });
+
+  it('clears the chosen Head when the responsible vertical changes for a Head', async () => {
+    const head = jest.fn(async () => ({
+      review_queue: [],
+      tasks: [],
+      people: [AH_OWN, VOLUNTEER],
+      approvals: [],
+      cross_vertical_tasks: [],
+      counts: { review_queue: 0, tasks: 0, people: 2, approvals: 0, cross_vertical_tasks: 0 },
+      attention: { pending_review: 0, approvals: 0, active_tasks: 0 },
+      has_more: { review_queue: false, tasks: false, people: false, approvals: false, cross_vertical_tasks: false },
+    } as DashboardHeadResponse));
+    const dashboardApi = makeDashboard({
+      head,
+      verticals: jest.fn(async () => ({
+        verticals: [
+          { id: 1, name: 'Logistics' },
+          { id: 2, name: 'Decor' },
+          { id: 3, name: 'Sound' },
+        ],
+      })),
+      heads: jest.fn(async (_token: string, verticalId: number) => ({
+        heads:
+          verticalId === 1
+            ? [{ person_id: 21, name: 'Head One' }]
+            : [{ person_id: 23, name: 'Head Three' }],
+      })),
+    });
+    const create = jest.fn(async () => ({
+      approval_state: 'NOT_REQUIRED',
+      task: task({ id: 99, creator_id: 2, creator_role: 'Head' }),
+    }));
+    const tasksApi = { create } as unknown as TasksApi;
+
+    await render(
+      <CreateTaskScreen
+        me={HEAD}
+        tasksApi={tasksApi}
+        dashboardApi={dashboardApi}
+        getToken={async () => 'token'}
+        onCreated={jest.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByText('Volunteer One')).toBeTruthy());
+    await fireEvent.press(screen.getByText('Another vertical'));
+    await fireEvent.press(screen.getByTestId('responsible-vertical-1'));
+    await waitFor(() => expect(screen.getByText('Head One')).toBeTruthy());
+    await fireEvent.press(screen.getByText('Head One'));
+
+    await fireEvent.press(screen.getByTestId('responsible-vertical-3'));
+    await waitFor(() => expect(screen.getByText('Head Three')).toBeTruthy());
+    await fireEvent.changeText(screen.getByTestId('create-task-description'), 'Prepare the stage');
+    await fireEvent.press(screen.getByTestId('create-task-submit'));
+
+    expect(screen.getByText('Select at least one relevant Head.')).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('lets a Head create an EXPLICIT internal task for an own-vertical AH', async () => {
