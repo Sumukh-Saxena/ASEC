@@ -85,7 +85,8 @@ def _seed_bucket(connection: sqlite3.Connection) -> tuple[int, int, int, int]:
         " VALUES (1, 1, 'chan-1')"
     )
     connection.execute(
-        "INSERT INTO bucket (id, group_id, start_event_timestamp, end_event_timestamp, processing_state)"
+        "INSERT INTO bucket (id, group_id, start_event_timestamp,"
+        " end_event_timestamp, processing_state)"
         " VALUES (1, 1, '2026-12-01T10:00:00+00:00', '2026-12-01T10:05:00+00:00', 'CLOSED')"
     )
     ah_id = int(
