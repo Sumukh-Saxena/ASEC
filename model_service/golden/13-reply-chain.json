@@ -1,0 +1,33 @@
+{
+  "id": "13-reply-chain",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "PR",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Diya please post the schedule on the notice board"
+    },
+    {
+      "message_id": 2,
+      "sender_name": "Synthetic Sender B",
+      "content": "done",
+      "reply_reference": 1
+    },
+    {
+      "message_id": 3,
+      "sender_name": "Synthetic Sender A",
+      "content": "thanks",
+      "reply_reference": 1
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1],
+    "irrelevant_ids": [2, 3],
+    "proposal_count": 1,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Diya"}
+    ]
+  }
+}

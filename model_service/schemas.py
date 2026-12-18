@@ -290,6 +290,15 @@ def _validated_proposal_input(raw: object) -> dict[str, Any]:
     return result
 
 
+def validate_stage_input(stage: str, raw: object) -> dict[str, Any]:
+    """Validate and normalize one stage input object."""
+    if stage == "relevance":
+        return _validated_relevance_input(raw)
+    if stage == "proposals":
+        return _validated_proposal_input(raw)
+    raise RequestError("unknown stage")
+
+
 def parse_envelope(
     raw_body: bytes,
     *,
@@ -327,11 +336,7 @@ def parse_envelope(
     )
     if prompt_version != expected_prompt_version:
         raise RequestError("prompt_version does not match the loaded prompt")
-    if stage == "relevance":
-        validated_input = _validated_relevance_input(envelope["input"])
-    else:
-        validated_input = _validated_proposal_input(envelope["input"])
-    return validated_input
+    return validate_stage_input(stage, envelope["input"])
 
 
 def parse_model_json(content: str) -> dict[str, Any]:

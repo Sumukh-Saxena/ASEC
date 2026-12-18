@@ -1,0 +1,32 @@
+{
+  "id": "19-two-tasks-mixed",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "Operations",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Ishaan fix the projector cable before the talk"
+    },
+    {
+      "message_id": 2,
+      "sender_name": "Synthetic Sender B",
+      "content": "hmm"
+    },
+    {
+      "message_id": 3,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Need help at the help desk"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1, 3],
+    "irrelevant_ids": [2],
+    "proposal_count": 2,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Ishaan"},
+      {"primary_message_id": 3, "ptype": "TASK", "assignment_mode": "OPEN", "assignee_contains": null}
+    ]
+  }
+}

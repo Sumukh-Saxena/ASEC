@@ -1,0 +1,27 @@
+{
+  "id": "22-mention-mixed",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "Operations",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "@m1 please bring the projector to the main hall",
+      "mention_handles": ["@m1"]
+    },
+    {
+      "message_id": 2,
+      "sender_name": "Synthetic Sender B",
+      "content": "got it"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1],
+    "irrelevant_ids": [2],
+    "proposal_count": 1,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "@m1"}
+    ]
+  }
+}

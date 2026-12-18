@@ -34,7 +34,15 @@ _ACK_TOKENS = frozenset(
         "achha",
         "theek",
         "thik",
+        "got",
+        "it",
     }
+)
+_CHATTER_PHRASES = (
+    "good morning",
+    "good evening",
+    "nice weather",
+    "hey everyone",
 )
 _TASK_KEYWORDS = (
     "need",
@@ -64,6 +72,7 @@ _TASK_KEYWORDS = (
     "organise",
     "todo",
     "task",
+    "submit",
     "karo",
     "karna",
     "dena",
@@ -106,9 +115,10 @@ _STOP_NAMES = frozenset(
         "and",
         "set",
         "assignees",
+        "announcement",
     }
 )
-_NAME_RE = re.compile(r"^@?([A-Z][a-zA-Z]{2,})[?!.,]*$")
+_NAME_RE = re.compile(r"\b([A-Z][a-z]{2,})\b")
 _PEOPLE_RE = re.compile(r"\b([0-9]{1,3})\s+(?:synthetic\s+)?volunteers?\b", re.I)
 _EMOJI_ONLY_RE = re.compile(r"^[^0-9A-Za-z\u0900-\u097F]+$")
 
@@ -127,6 +137,8 @@ def _is_irrelevant(content: str) -> bool:
     words = _words(text)
     if words and all(word in _ACK_TOKENS for word in words):
         return True
+    if any(phrase in lowered for phrase in _CHATTER_PHRASES) and not _has_task_intent(text):
+        return True
     return False
 
 
@@ -138,10 +150,9 @@ def _has_task_intent(content: str) -> bool:
 def _named_person(content: str, mention_handles: list[str]) -> tuple[str, ...]:
     if mention_handles:
         return tuple(mention_handles)
-    for raw in content.split()[:3]:
-        match = _NAME_RE.fullmatch(raw)
-        if match and match.group(1).lower() not in _STOP_NAMES:
-            return (match.group(1),)
+    for match in _NAME_RE.findall(content):
+        if match.lower() not in _STOP_NAMES:
+            return (match,)
     return ()
 
 
@@ -169,32 +180,43 @@ class FakeBackend:
         vertical = input_payload.get("vertical_name")
         for message in input_payload["candidate_messages"]:
             content = message.get("content") or ""
-            if content.strip() == "" or not _has_task_intent(content):
+            stripped = content.strip()
+            if stripped == "":
                 continue
-            if _is_irrelevant(content):
-                continue
-            handles = list(message.get("mention_handles", []))
-            assignees = _named_person(content, handles)
-            mode = "EXPLICIT" if assignees else "OPEN"
             lowered = content.lower()
-            cross = any(
-                phrase in lowered
-                for phrase in (
-                    "design team",
-                    "another team",
-                    "other vertical",
-                    "cross-vertical",
-                    "cross vertical",
+            is_announcement = lowered.lstrip().startswith("announcement")
+            if not is_announcement and (not _has_task_intent(content) or _is_irrelevant(content)):
+                continue
+            if is_announcement:
+                ptype = "ANNOUNCEMENT"
+                mode = "NONE"
+                assignees = ()
+                people_needed = None
+                unlimited = 0
+                cross = False
+            else:
+                ptype = "TASK"
+                handles = list(message.get("mention_handles", []))
+                assignees = _named_person(content, handles)
+                mode = "EXPLICIT" if assignees else "OPEN"
+                cross = any(
+                    phrase in lowered
+                    for phrase in (
+                        "design team",
+                        "another team",
+                        "other vertical",
+                        "cross-vertical",
+                        "cross vertical",
+                    )
                 )
-            )
-            people_match = _PEOPLE_RE.search(content)
-            people_needed = int(people_match.group(1)) if people_match else None
-            unlimited = 1 if (not assignees and people_match is None) else 0
+                people_match = _PEOPLE_RE.search(content)
+                people_needed = int(people_match.group(1)) if people_match else None
+                unlimited = 1 if (not assignees and people_match is None) else 0
             proposals.append(
                 {
                     "primary_message_id": message["message_id"],
-                    "ptype": "TASK",
-                    "description": content.strip()[:2000],
+                    "ptype": ptype,
+                    "description": stripped[:2000],
                     "assignment_mode": mode,
                     "proposed_assignees": list(assignees),
                     "people_needed": people_needed,

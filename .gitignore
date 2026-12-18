@@ -19,6 +19,11 @@ __pycache__/
 .tmp_pytest_*.txt
 session-*.md
 
+# Local model-service scratch files (never commit real chat buckets)
+local_scratch/
+*.scratch.json
+*.compare-state.json
+
 # Android app (app/) - Node, build output and local configuration
 app/node_modules/
 app/android/.gradle/

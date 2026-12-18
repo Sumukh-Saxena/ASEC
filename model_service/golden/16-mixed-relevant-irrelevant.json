@@ -1,0 +1,37 @@
+{
+  "id": "16-mixed-relevant-irrelevant",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "Operations",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Need volunteers to move chairs into the hall"
+    },
+    {
+      "message_id": 2,
+      "sender_name": "Synthetic Sender B",
+      "content": "lol"
+    },
+    {
+      "message_id": 3,
+      "sender_name": "Synthetic Sender C",
+      "content": "ok"
+    },
+    {
+      "message_id": 4,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Meera please keep the first aid box ready near the help desk"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1, 4],
+    "irrelevant_ids": [2, 3],
+    "proposal_count": 2,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "OPEN", "assignee_contains": null},
+      {"primary_message_id": 4, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Meera"}
+    ]
+  }
+}
