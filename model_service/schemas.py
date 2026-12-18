@@ -618,9 +618,40 @@ def proposal_format_schema() -> dict[str, Any]:
     }
 
 
-def stage_format_schema(stage: str) -> dict[str, Any]:
+def _constrain_format_schema(
+    schema: dict[str, Any], stage: str, input_payload: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    if input_payload is None:
+        return schema
     if stage == "relevance":
-        return relevance_format_schema()
+        ids = [
+            item["message_id"]
+            for item in input_payload.get("messages", [])
+            if _plain_int(item.get("message_id"))
+        ]
+        decisions_schema = schema["properties"]["decisions"]
+        decisions_schema["minItems"] = len(ids)
+        decisions_schema["maxItems"] = len(ids)
+        if ids:
+            decisions_schema["items"]["properties"]["message_id"]["enum"] = ids
+        return schema
+    candidate_ids = [
+        item["message_id"]
+        for item in input_payload.get("candidate_messages", [])
+        if _plain_int(item.get("message_id"))
+    ]
+    proposals_schema = schema["properties"]["proposals"]
+    proposals_schema["maxItems"] = len(candidate_ids)
+    if candidate_ids:
+        proposals_schema["items"]["properties"]["primary_message_id"]["enum"] = candidate_ids
+    return schema
+
+
+def stage_format_schema(
+    stage: str, input_payload: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    if stage == "relevance":
+        return _constrain_format_schema(relevance_format_schema(), stage, input_payload)
     if stage == "proposals":
-        return proposal_format_schema()
+        return _constrain_format_schema(proposal_format_schema(), stage, input_payload)
     raise RequestError("unknown stage")

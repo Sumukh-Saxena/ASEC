@@ -33,7 +33,7 @@ Ollama mode on Windows PowerShell:
 $env:MODEL_SERVICE_MODE = "ollama"
 $env:MODEL_SERVICE_OLLAMA_URL = "http://127.0.0.1:11434"
 $env:MODEL_SERVICE_OLLAMA_MODEL = "qwen2.5:3b"
-$env:MODEL_SERVICE_PROMPT_VERSION = "prompt-v1"
+$env:MODEL_SERVICE_PROMPT_VERSION = "prompt-v2"
 .venv\Scripts\python.exe -m model_service serve
 ```
 
@@ -53,11 +53,11 @@ Set `MODEL_SERVICE_API_KEY` to require `Authorization: Bearer <key>` on POST end
 | `MODEL_SERVICE_HOST` | `127.0.0.1` | Bind address; keep it loopback unless explicitly exposing it |
 | `MODEL_SERVICE_PORT` | `9000` | Bind port (`0` chooses an ephemeral port for tests) |
 | `MODEL_SERVICE_API_KEY` | unset | Optional bearer token for POST requests |
-| `MODEL_SERVICE_PROMPT_VERSION` | `prompt-v1` | Versioned prompt suffix; must be `prompt-vN...` |
+| `MODEL_SERVICE_PROMPT_VERSION` | `prompt-v2` | Versioned prompt suffix; must be `prompt-vN...` |
 | `MODEL_SERVICE_OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL |
 | `MODEL_SERVICE_OLLAMA_MODEL` | `qwen2.5:3b` | Ollama model tag and reported `model_id` |
 | `MODEL_SERVICE_OLLAMA_NUM_CTX` | `4096` | Ollama context window (`options.num_ctx`) |
-| `MODEL_SERVICE_OLLAMA_NUM_PREDICT` | `512` | Maximum generated tokens per call (`options.num_predict`) |
+| `MODEL_SERVICE_OLLAMA_NUM_PREDICT` | `1024` | Maximum generated tokens per call (`options.num_predict`) |
 | `MODEL_SERVICE_OLLAMA_KEEP_ALIVE` | `5m` | How long Ollama keeps the model loaded |
 | `MODEL_SERVICE_OLLAMA_TIMEOUT_SECONDS` | `60` | Per-request timeout to Ollama in seconds |
 | `MODEL_SERVICE_FAKE_MODEL_ID` | `fake-model` | `model_id` reported in fake mode |
@@ -72,7 +72,7 @@ Run the backend worker against the service with its shared AI settings, for exam
 ```sh
 AI_BASE_URL=http://127.0.0.1:9000
 AI_MODEL_ID=qwen2.5:3b
-AI_PROMPT_VERSION=prompt-v1
+AI_PROMPT_VERSION=prompt-v2
 AI_TIMEOUT_SECONDS=120
 AI_MAX_ATTEMPTS=3
 ```
@@ -90,16 +90,16 @@ The backend also supports per-stage base URL/model overrides (`AI_RELEVANCE_*`, 
 
 Prompt text lives outside code in:
 
-- `model_service/prompts/relevance_prompt-v1.txt`
-- `model_service/prompts/proposals_prompt-v1.txt`
+- `model_service/prompts/relevance_prompt-v2.txt`
+- `model_service/prompts/proposals_prompt-v2.txt`
 
-Each prompt file is named `<stage>_<prompt-version>.txt`. The service loads both files at startup, so restart the process after editing them. Model output is constrained to a stage-specific JSON schema; the prompt supplies the short rules and synthetic Hinglish/English examples.
+`prompt-v1` files remain in the repository as the previous version. Each prompt file is named `<stage>_<prompt-version>.txt`. The service loads both files at startup, so restart the process after editing them. Model output is constrained to a stage-specific JSON schema (with input message ids and counts embedded where possible); the prompt supplies the short rules and synthetic Hinglish/English examples.
 
 Versioning workflow:
 
 1. Keep the current version working while testing changes.
-2. Copy both prompt files to a new version number, for example `relevance_prompt-v2.txt` and `proposals_prompt-v2.txt`.
-3. Set `MODEL_SERVICE_PROMPT_VERSION=prompt-v2` and `AI_PROMPT_VERSION=prompt-v2`.
+2. Copy both prompt files to a new version number, for example `relevance_prompt-v3.txt` and `proposals_prompt-v3.txt`.
+3. Set `MODEL_SERVICE_PROMPT_VERSION=prompt-v3` and `AI_PROMPT_VERSION=prompt-v3`.
 4. Run the tests and `compare`. Keep a revision only if relevance recall and JSON validity do not drop.
 5. Commit both the prompt files and the version bump.
 
@@ -119,7 +119,7 @@ Other small model options already on your machine might include `llama3.2:3b`, `
 Laptop tips:
 
 - Keep `MODEL_SERVICE_OLLAMA_NUM_CTX` small (2048–4096) for short chat buckets; large contexts cost VRAM and time.
-- Keep `MODEL_SERVICE_OLLAMA_NUM_PREDICT` modest (256–512) because validated outputs are compact JSON.
+- Keep `MODEL_SERVICE_OLLAMA_NUM_PREDICT` modest (512–1024) because validated outputs are compact JSON; 1024 leaves room for two-proposal buckets.
 - Use `MODEL_SERVICE_OLLAMA_KEEP_ALIVE=5m` or `10m` to avoid repeated model loading during tuning.
 - Run one model at a time on 6 GB VRAM; avoid running `compare` for several models concurrently.
 - Raise `MODEL_SERVICE_OLLAMA_TIMEOUT_SECONDS` and `AI_TIMEOUT_SECONDS` if model loading plus generation exceeds the default.
@@ -176,6 +176,7 @@ Synthetic golden set only; never real data. A revision is kept only when relevan
 
 | Revision | Model | json_validity | relevance_recall | relevance_precision | mode_accuracy | proposal_count_match | assignee_match | latency_p50_ms | latency_p95_ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| prompt-v1 baseline (dry-run/fake harness check) | fake | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 0 | 0 |
+| `prompt-v1` baseline | qwen2.5-coder:3b | 75.0% | 66.7% | 100.0% | 45.8% | 70.8% | 37.5% | 440 | 3466 |
+| `prompt-v2` kept | qwen2.5-coder:3b | 100.0% | 95.8% | 95.8% | 66.7% | 79.2% | 66.7% | 646 | 2603 |
 
-Local Ollama tuning results (if a local Ollama instance is available) are recorded here as counts and metrics only.
+Local run notes: Ollama was already running at `http://127.0.0.1:11434`; `ollama list` showed only `qwen2.5-coder:3b` (no `qwen2.5:3b`), and no model was pulled. `prompt-v2` added the explicit one-decision-per-message rule, clearer EXPLICIT/OPEN/ANNOUNCEMENT examples, and schema constraints (array counts and allowed message ids). It was kept because relevance recall rose from 66.7% to 95.8% and JSON validity rose from 75.0% to 100.0%. Tuning stopped at the first revision clearing the target thresholds (recall at least 95% and validity at least 98%). Runs used synthetic golden cases only with `num_ctx=2048`, `num_predict=1024`, `keep_alive=10m`, timeout 90 seconds and a temporary state file outside the repository. `compare --dry-run` on fake mode reports 100.0% for all metric columns.

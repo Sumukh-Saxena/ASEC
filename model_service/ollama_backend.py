@@ -103,7 +103,7 @@ class OllamaBackend:
                 {"role": "user", "content": _user_message(input_payload)},
             ],
             "stream": False,
-            "format": stage_format_schema(stage),
+            "format": stage_format_schema(stage, input_payload),
             "options": {
                 "temperature": 0,
                 "num_ctx": self._settings.num_ctx,

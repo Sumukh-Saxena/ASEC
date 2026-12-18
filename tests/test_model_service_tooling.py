@@ -185,7 +185,7 @@ def test_try_outside_repo_calls_ollama_and_prints_validated_output(
     assert printed == {
         "model_id": MODEL,
         "model_version": DIGEST,
-        "prompt_version": "prompt-v1",
+        "prompt_version": "prompt-v2",
         "decisions": [{"message_id": 1, "decision": "RELEVANT"}],
     }
     assert [item["path"] for item in upstream.requests] == ["/api/tags", "/api/chat"]

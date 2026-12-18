@@ -28,7 +28,7 @@ from tests.model_service_helpers import (
 
 TS = "2026-01-01T10:00:00+00:00"
 MODEL = "qwen2.5:3b"
-PROMPT = "prompt-v1"
+PROMPT = "prompt-v2"
 DIGEST = "sha256:syntheticdigest00000000000000000000000000000000000000000000000000000000"
 MARKER = "SYNTHETIC_UNIQUE_MARKER_44b1"
 
@@ -265,7 +265,7 @@ def test_ollama_round_trip_uses_digest_schema_and_parameters() -> None:
         assert user["role"] == "user"
         assert "DATA_JSON_BEGIN" in user["content"]
         assert MARKER in user["content"]
-        assert "prompt-v1" in prompt_file(default_prompt_dir(), "relevance", PROMPT).name
+        assert "prompt-v2" in prompt_file(default_prompt_dir(), "relevance", PROMPT).name
 
 
 def test_prompt_files_load_and_include_synthetic_examples() -> None:
@@ -547,3 +547,22 @@ def test_ollama_digest_used_as_model_version_and_schema_for_proposals() -> None:
                 "primary_message_id"
                 in chat["format"]["properties"]["proposals"]["items"]["required"]
             )
+
+
+def test_format_schema_is_constrained_by_request_ids_and_counts() -> None:
+    from model_service.schemas import stage_format_schema
+
+    relevance = stage_format_schema(
+        "relevance",
+        {"messages": [{"message_id": 11}, {"message_id": 12}]},
+    )
+    decisions = relevance["properties"]["decisions"]
+    assert decisions["minItems"] == 2
+    assert decisions["maxItems"] == 2
+    assert decisions["items"]["properties"]["message_id"]["enum"] == [11, 12]
+    proposals = stage_format_schema("proposals", {"candidate_messages": [{"message_id": 21}]})
+    proposals_schema = proposals["properties"]["proposals"]
+    assert proposals_schema["maxItems"] == 1
+    assert proposals_schema["items"]["properties"]["primary_message_id"]["enum"] == [21]
+    empty = stage_format_schema("relevance", {"messages": []})
+    assert empty["properties"]["decisions"]["maxItems"] == 0

@@ -32,7 +32,7 @@ from tests.model_service_helpers import running_model_service
 
 TS = "2026-01-01T10:00:00+00:00"
 MODEL_ID = "fake-model"
-PROMPT_VERSION = "prompt-v1"
+PROMPT_VERSION = "prompt-v2"
 
 
 def _adapter(
