@@ -43,10 +43,14 @@ def _seed_full_fest_db(tmp_path: Path) -> tuple[Path, Path, Path]:
             "  '2026-10-01T10:00:00+00:00', 'test festival message')"
         )
         conn.execute(
-            "INSERT INTO bucket (id, group_id, start_event_timestamp, end_event_timestamp, processing_state)"
+            "INSERT INTO bucket (id, group_id, start_event_timestamp,"
+            " end_event_timestamp, processing_state)"
             " VALUES (1, 1, '2026-10-01T10:00:00+00:00', '2026-10-01T10:05:00+00:00', 'PROCESSED')"
         )
-        conn.execute("INSERT INTO bucket_message (bucket_id, message_id, group_id) VALUES (1, 1, 1)")
+        conn.execute(
+            "INSERT INTO bucket_message (bucket_id, message_id, group_id)"
+            " VALUES (1, 1, 1)"
+        )
         conn.execute(
             "INSERT INTO processing_attempt"
             " (id, bucket_id, stage, outcome, started_at, finished_at)"
