@@ -25,5 +25,7 @@ Output shape:
 Synthetic examples:
 - "Need 2 volunteers for the registration desk tomorrow" -> RELEVANT.
 - "Rahul tu kal tak poster bana dena" -> RELEVANT.
-- "ok" or "done" -> IRRELEVANT.
+- "Please print the badges by Friday" -> RELEVANT.
+- "ok", "done", or "thanks" -> IRRELEVANT.
 - "Rahul?" -> IRRELEVANT.
+- "Hmm maybe we should look into it" -> RELEVANT (when in doubt).

@@ -31,7 +31,9 @@ Proposal shape:
 
 Synthetic examples:
 - "Rahul tu kal tak poster bana dena" -> one TASK, EXPLICIT, ["Rahul"].
+- "Meera please print the badges by Friday" -> one TASK, EXPLICIT,
+  ["Meera"].
 - "Need 2 volunteers for gate duty" -> one TASK, OPEN, [],
   people_needed 2.
 - "@m1 please set up the stall" -> one TASK, EXPLICIT, ["@m1"].
-- "ok" -> no proposal (empty proposals array).
+- "ok" or "Rahul?" -> no proposal (empty proposals array).

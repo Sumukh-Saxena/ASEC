@@ -15,6 +15,11 @@ def main(argv: list[str] | None = None) -> int:
     if args and args[0] not in {"serve"}:
         print("usage: python -m model_service [serve]", file=sys.stderr)
         return 2
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s %(name)s %(message)s",
+        stream=sys.stderr,
+    )
     try:
         settings = load_settings()
         server = create_server(settings)
@@ -24,11 +29,6 @@ def main(argv: list[str] | None = None) -> int:
     except ModelServiceError as error:
         print(f"model_service startup error: {error}", file=sys.stderr)
         return 2
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(levelname)s %(name)s %(message)s",
-        stream=sys.stderr,
-    )
     host, port = server.server_address[:2]
     logging.getLogger("model_service").info("model_service listening host=%s port=%s", host, port)
     try:

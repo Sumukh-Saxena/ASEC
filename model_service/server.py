@@ -94,10 +94,6 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                     status = 404
                     self._send_json(status, {"error": "not found"})
                     return
-                if not self._authorized():
-                    status = 401
-                    self._send_json(status, {"error": "unauthorized"})
-                    return
                 raw_length = self.headers.get("Content-Length")
                 try:
                     length = int(raw_length, 10) if raw_length is not None else -1
@@ -109,12 +105,25 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                     return
                 if length > settings.max_body_bytes:
                     status = 413
+                    drain_cap = settings.max_body_bytes * 4 + 65536
+                    if 0 < length <= drain_cap:
+                        remaining = length
+                        while remaining > 0:
+                            chunk = self.rfile.read(min(remaining, 16384))
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
                     self._send_json(status, {"error": "request too large"})
+                    self.close_connection = True
                     return
                 raw_body = self.rfile.read(length) if length else b""
                 if len(raw_body) != length:
                     status = 400
                     self._send_json(status, {"error": "invalid request"})
+                    return
+                if not self._authorized():
+                    status = 401
+                    self._send_json(status, {"error": "unauthorized"})
                     return
                 try:
                     validated_input = parse_envelope(
