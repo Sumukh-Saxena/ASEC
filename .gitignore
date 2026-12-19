@@ -23,6 +23,7 @@ session-*.md
 local_scratch/
 *.scratch.json
 *.compare-state.json
+*.realcheck-state.json
 
 # Android app (app/) - Node, build output and local configuration
 app/node_modules/

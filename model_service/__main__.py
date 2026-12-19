@@ -8,6 +8,7 @@ import sys
 
 from model_service.config import load_settings
 from model_service.errors import ConfigError, ModelServiceError
+from model_service.realcheck import run_realcheck
 from model_service.server import create_server
 from model_service.tooling import run_compare, run_try
 
@@ -32,6 +33,19 @@ def _parser() -> argparse.ArgumentParser:
     compare_parser.add_argument("--dry-run", action="store_true")
     compare_parser.add_argument("--state", default=None)
     compare_parser.add_argument("--timeout-seconds", type=float, default=None)
+
+    real_parser = subcommands.add_parser(
+        "realcheck", help="evaluate a canonical real-chat dataset end to end"
+    )
+    real_parser.add_argument("--dataset", default=None, help="canonical dataset JSON file")
+    real_parser.add_argument("--tasks", default=None, help="legacy PR Markdown tasks file")
+    real_parser.add_argument("--negatives", default=None, help="legacy PR Markdown negatives file")
+    real_parser.add_argument("--models", default=None)
+    real_parser.add_argument("--dry-run", action="store_true")
+    real_parser.add_argument("--state", default=None)
+    real_parser.add_argument("--timeout-seconds", type=float, default=None)
+    real_parser.add_argument("--whatsapp-export", default=None)
+    real_parser.add_argument("--context-window", type=int, default=3)
     return parser
 
 
@@ -83,6 +97,18 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
                 state=args.state,
                 timeout_seconds=args.timeout_seconds,
+            )
+        if args.command == "realcheck":
+            return run_realcheck(
+                dataset=args.dataset,
+                tasks=args.tasks,
+                negatives=args.negatives,
+                models=args.models,
+                dry_run=args.dry_run,
+                state=args.state,
+                timeout_seconds=args.timeout_seconds,
+                whatsapp_export=args.whatsapp_export,
+                context_window=args.context_window,
             )
     except ConfigError as error:
         print(f"model_service configuration error: {error}", file=sys.stderr)

@@ -170,6 +170,153 @@ The markdown table reports:
 
 The checkpoint contains only synthetic-case metrics and compact output summaries; it never stores golden message text, full proposal descriptions, secrets or environment values.
 
+## Evaluating real labelled chat records (`realcheck`)
+
+`realcheck` runs the same relevance-to-proposals engine, prompts, backends, schema validation and PII masking as the service on a local real-chat dataset. It never writes to the database, never calls Discord and never commits or copies the dataset.
+
+### Canonical dataset format (version 1)
+
+Evaluation inputs use a source-independent, clipboard-safe local JSON file. The format is strict and versioned: unsupported format versions or unknown metadata/annotation tokens fail with a configuration error rather than being guessed.
+
+```json
+{
+  "format": "asec-realcheck-dataset",
+  "version": 1,
+  "dataset": {
+    "id": "campus-ops-eval",
+    "version": "2026.12",
+    "description": "optional free text"
+  },
+  "metadata": {
+    "vertical_name": "Operations",
+    "categories": {
+      "field-briefing": {"description": "Needs prior context", "requires_context": true},
+      "supply": {"requires_context": false}
+    },
+    "roles": {"LEAD": {"description": "Team lead"}},
+    "relevance_labels": {"ACCEPT": true, "REJECT": false},
+    "assignment_modes": {"DIRECT": "EXPLICIT", "ANYONE": "OPEN", "UNMAPPED": null}
+  },
+  "records": [
+    {
+      "id": "ops-1",
+      "date": "2026-01-20",
+      "sender": {"id": "P1", "role": "LEAD"},
+      "content": "message text",
+      "annotations": {
+        "relevance": "ACCEPT",
+        "assignment_mode": "DIRECT",
+        "category": "supply",
+        "label": "ops"
+      },
+      "source": {"file": "ops.json", "line": 1},
+      "context": {
+        "messages": [
+          {
+            "sender": {"id": "P2", "role": "LEAD"},
+            "timestamp": "2026-01-20, 09:00",
+            "content": "earlier message",
+            "target": false
+          },
+          {
+            "sender": {"id": "P1", "role": "LEAD"},
+            "timestamp": "2026-01-20, 09:01",
+            "content": "message text",
+            "target": true
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+Format rules:
+
+- `format` must be `"asec-realcheck-dataset"` and `version` must be `1`.
+- `dataset.id` and `dataset.version` are non-empty strings. Together with the file digest they form the evaluation identity used in reports and resumable state keys, so two dataset versions never reuse each other's cached calls.
+- `metadata.vertical_name` supplies the `vertical_name` sent to every model request.
+- `metadata.categories` defines every category name used by records. `requires_context` defaults to `false`; it is the only thing that marks a record as contextual. Category names themselves (including `context-dependent`) have no special meaning.
+- `metadata.roles` defines every non-null sender role used by records.
+- `metadata.relevance_labels` maps annotation tokens to `true`/`false`. An omitted or `null` record relevance annotation is explicitly unknown; it is never inferred from file membership, file names or category names.
+- `metadata.assignment_modes` maps annotation tokens to the model schema's `EXPLICIT`, `OPEN` or `NONE`, or to `null` for a non-evaluable/unknown mode. An omitted or `null` record assignment-mode annotation is explicitly unknown.
+- `records` is a non-empty array. Each record has `date`, `sender` (`id`, optional `role`), `content`, and an optional `annotations` object. Unknown annotation tokens that are not declared in metadata are errors.
+- Optional `source` (`file`, `line`) preserves import provenance; optional `context` contains the full ordered context window with exactly one `target: true` message whose sender and content must match the record. Non-target context speakers are replaced with opaque aliases before model calls. If a context-required record has no inline context, the compatibility `--whatsapp-export` recovery path can still supply context.
+- Unknown relevance annotations remain evaluated/reported as model calls but are excluded from confusion counts and accuracy/precision/recall/F1 denominators. Unknown assignment-mode annotations are excluded from mode agreement.
+
+### Running `realcheck`
+
+```powershell
+.venv\Scripts\python.exe -m model_service realcheck `
+  --dataset "$HOME\Downloads\pr-realchat.canonical.json" `
+  --models gemma3:4b,qwen2.5:7b
+```
+
+To recover context for context-required records without inline context, pass the original WhatsApp export (a `.txt` file or a `.zip` containing one `.txt`):
+
+```powershell
+.venv\Scripts\python.exe -m model_service realcheck `
+  --dataset "$HOME\Downloads\pr-realchat.canonical.json" `
+  --models gemma3:4b,qwen2.5:7b `
+  --whatsapp-export "$HOME\Downloads\WhatsApp Chat with OG PR Volunteers.zip"
+```
+
+Options:
+
+- `--dataset <file>`: canonical dataset JSON file (required unless the legacy Markdown flags are used). Must resolve **outside** the repository.
+- `--tasks <file>` and `--negatives <file>`: legacy PR Markdown compatibility path. Both are imported through the PR Markdown importer into canonical form before evaluation. Must resolve **outside** the repository.
+- `--models a,b,c`: Ollama model tags to evaluate. Required unless `--dry-run` is used.
+- `--dry-run`: uses fake mode (label `fake` by default) to validate parsing, metrics, reporting and state without Ollama.
+- `--state <path>`: resumable checkpoint file. Defaults to `asec-model-service-realcheck-state.json` in the system temporary directory. `*.realcheck-state.json` is git-ignored.
+- `--timeout-seconds <n>`: per-call timeout bound, greater than 0 and at most 300.
+- `--whatsapp-export <file>`: optional original WhatsApp export used only to recover surrounding context for context-required records that have no inline context.
+- `--context-window <n>`: number of export messages before and after a matched target to include as context, from 0 to 20 (default `3`).
+
+Reports identify the dataset ID, dataset version, vertical, evaluation identity/digest, model(s), model version(s) and prompt version(s). Invalid model responses (invalid JSON, schema failure, timeout, upstream or contract failure) are recorded as failures, never as `IRRELEVANT` predictions, and are excluded from confusion counts.
+
+### Migrating PR Markdown datasets
+
+The PR Markdown source format (`DATE · SENDER (ROLE) · MESSAGE` with `#`/`##`/`###` headings, `--tasks` positive and `--negatives` negative) is converted by `import_pr_markdown_dataset` into the canonical format. Its metadata explicitly declares `vertical_name: "PR"`, relevance tokens for the two input files, `EXPLICIT`/`OPEN` assignment modes, sender roles, and `requires_context: true` for the `context-dependent` category. All labels, categories, dates, senders, roles, message text, source file/line locations and annotations are preserved.
+
+```powershell
+@'
+from pathlib import Path
+from model_service.eval_dataset import write_canonical_dataset
+from model_service.real_dataset import import_pr_markdown_dataset
+
+home = Path.home() / "Downloads"
+document = import_pr_markdown_dataset(
+    home / "tasks_real.md",
+    home / "negatives.md",
+    dataset_id="pr-whatsapp-realchat",
+    dataset_version="1",
+)
+write_canonical_dataset(document, home / "pr-realchat.canonical.json")
+'@ | .venv\Scripts\python.exe -
+```
+
+The compatibility flags route through the same importer, so existing PR Markdown invocations keep working without evaluator changes. The evaluator itself has no PR-specific vertical, category, role, relevance label or assignment-mode hardcoding.
+
+### Ground-truth and evaluation scopes
+
+- Relevance and assignment-mode ground truth come only from explicit per-record annotations resolved through dataset metadata.
+- Proposal count, ptype, assignees, description, `task_type`, attributes, deadlines and reply links have no ground truth and are not scored; observed counts are reported descriptively and unavailable metrics are shown as `n/a`.
+- **Isolated**: each record not marked context-required by metadata is evaluated as its own one-message bucket (`message_id` 1). The proposals stage is called only when the relevance stage marks a candidate `RELEVANT`.
+- **Contextual**: each context-required record is evaluated using canonical inline context when present; otherwise it is recovered only when its normalized date and complete text match exactly one message in the supplied WhatsApp export. Export timestamps are used, surrounding speakers use opaque aliases, and reply references are never fabricated. Unrecovered records stay context-required and are excluded from isolated metrics and reported by `file:line` (or record ID). Only the target message is scored; surrounding context messages are unlabeled input whose predictions may become proposal candidates.
+- Metrics cover relevance confusion/accuracy/precision/recall/F1, group breakdowns by label/category and sender role, target-proposal coverage and label-based proposal precision, conditional assignment-mode agreement, failure categories and relevance/proposal latency p50/p95. Proposals, ptypes and modes are reported descriptively.
+
+### Privacy and state
+
+- Personal-data shapes in message content (emails, phone numbers, government-ID-like numbers and institute roll numbers) are masked before any AI call, using the same shapes as backend masking; raw message text is kept local and never written to the report or state.
+- The state file stores only non-text decisions, counts, enums, latency, model version and error category. Keys include mode, model label, dataset ID/version/digest, prompt hash/version, scope, context digest/window for contextual cases, record identity/source location, stage and candidate message IDs, so completed cases are reused only for compatible datasets and models.
+- Keep real datasets and any exported reports containing real-chat metadata outside version control.
+
+Run the checks with:
+
+```sh
+.venv\Scripts\python.exe -m pytest tests/test_model_service_realcheck.py -q
+```
+
 ## Prompt tuning log
 
 Synthetic golden set only; never real data. A revision is kept only when relevance recall and JSON validity do not drop. Bump the prompt version for each kept revision.
