@@ -162,6 +162,9 @@ class FakeBackend:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
+    def model_version(self) -> str:
+        return "fake-1"
+
     def generate(
         self,
         stage: str,
@@ -175,7 +178,7 @@ class FakeBackend:
                 content = message.get("masked_content") or ""
                 decision = "IRRELEVANT" if _is_irrelevant(content) else "RELEVANT"
                 decisions.append({"message_id": message["message_id"], "decision": decision})
-            return {"decisions": decisions}, "fake-1"
+            return {"decisions": decisions}, self.model_version()
         proposals: list[dict[str, Any]] = []
         vertical = input_payload.get("vertical_name")
         for message in input_payload["candidate_messages"]:
@@ -190,7 +193,7 @@ class FakeBackend:
             if is_announcement:
                 ptype = "ANNOUNCEMENT"
                 mode = "NONE"
-                assignees = ()
+                assignees: tuple[str, ...] = ()
                 people_needed = None
                 unlimited = 0
                 cross = False
@@ -231,4 +234,4 @@ class FakeBackend:
                     "attributes": [],
                 }
             )
-        return {"proposals": proposals}, "fake-1"
+        return {"proposals": proposals}, self.model_version()

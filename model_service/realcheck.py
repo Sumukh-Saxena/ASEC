@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import tempfile
 import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import Any
 
 from model_service.config import Settings, load_settings
 from model_service.engine import Engine
@@ -27,7 +25,16 @@ from model_service.eval_dataset import (
     EvalRecord,
     load_canonical_dataset,
 )
+from model_service.eval_state import (
+    STATE_VERSION,
+    is_plain_int,
+    load_entries,
+    save_entries,
+    validate_realcheck_cached_entry,
+)
 from model_service.golden_cases import DEFAULT_INSTRUCTIONS
+from model_service.identity import cache_key
+from model_service.privacy import redact_text, sanitize_request
 from model_service.real_dataset import (
     ExportMessage,
     load_real_dataset,
@@ -43,7 +50,7 @@ from model_service.tooling import (
     parse_model_labels,
 )
 
-REALCHECK_STATE_VERSION = 1
+REALCHECK_STATE_VERSION = STATE_VERSION
 REALCHECK_STATE_KIND = "realcheck"
 DEFAULT_REALCHECK_STATE_NAME = "asec-model-service-realcheck-state.json"
 MAX_CONTEXT_WINDOW = 20
@@ -54,7 +61,6 @@ _JSON_OUTPUT_ERRORS = frozenset(
         "model output must be a JSON object",
     }
 )
-_ERROR_KINDS = ("invalid_json", "schema", "timeout", "upstream", "contract")
 
 
 @dataclass(frozen=True)
@@ -123,7 +129,7 @@ class GroupTotals:
 @dataclass
 class ModelMetrics:
     relevance: RelevanceTotals = field(default_factory=RelevanceTotals)
-    by_category: dict[tuple[str, str | None], GroupTotals] = field(default_factory=dict)
+    by_category: dict[tuple[str | None, str | None], GroupTotals] = field(default_factory=dict)
     by_role: dict[str, GroupTotals] = field(default_factory=dict)
     proposal_calls: int = 0
     proposal_valid: int = 0
@@ -181,10 +187,6 @@ class RunContext:
     export_supplied: bool
     export_digest: str | None
     context_window: int
-
-
-def _is_plain_int(value: object) -> TypeGuard[int]:
-    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _record_meta(record: EvalRecord) -> RecordMeta:
@@ -305,158 +307,25 @@ def _proposal_summary(proposal: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _state_key(
-    *,
-    mode: str,
-    model_label: str,
-    dataset_id: str,
-    dataset_version: str,
-    dataset_digest: str,
-    prompt_hash: str,
-    prompt_version: str,
-    scope: str,
-    export_digest: str,
-    context_window: int,
-    meta: RecordMeta,
-    stage: str,
-    candidate_ids: Sequence[int] | None = None,
-) -> str:
-    context_marker = f"{export_digest}:{context_window}" if scope == "contextual" else "isolated"
-    parts = [
-        mode,
-        model_label,
-        dataset_id,
-        dataset_version,
-        dataset_digest,
-        prompt_hash,
-        prompt_version,
-        scope,
-        context_marker,
-        meta.record_id,
-        meta.source or "",
-        "" if meta.line is None else str(meta.line),
-        str(meta.ordinal),
-        stage,
-    ]
-    if stage == "proposals":
-        parts.append(",".join(str(item) for item in sorted(candidate_ids or ())))
-    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
-
-
 def _default_state_path() -> Path:
     return Path(tempfile.gettempdir()) / DEFAULT_REALCHECK_STATE_NAME
 
 
 def _load_state(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ConfigError("realcheck state file is unreadable") from error
-    if (
-        not isinstance(raw, dict)
-        or raw.get("version") != REALCHECK_STATE_VERSION
-        or raw.get("kind") != REALCHECK_STATE_KIND
-        or not isinstance(raw.get("entries"), dict)
-    ):
-        raise ConfigError("realcheck state file has an invalid shape")
-    entries: dict[str, Any] = {}
-    for key, value in raw["entries"].items():
-        if isinstance(key, str) and isinstance(value, dict):
-            entries[key] = value
-    return entries
+    return load_entries(path, kind=REALCHECK_STATE_KIND, label="realcheck")
 
 
 def _save_state(path: Path, entries: Mapping[str, Any]) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(
-            json.dumps(
-                {
-                    "version": REALCHECK_STATE_VERSION,
-                    "kind": REALCHECK_STATE_KIND,
-                    "entries": entries,
-                },
-                ensure_ascii=False,
-                separators=(",", ":"),
-                sort_keys=True,
-            ),
-            encoding="utf-8",
-        )
-        temporary.replace(path)
-    except OSError as error:
-        raise ConfigError("realcheck state file is not writable") from error
+    save_entries(
+        path,
+        entries,
+        kind=REALCHECK_STATE_KIND,
+        label="realcheck",
+    )
 
 
 def _cached_entry(value: object, stage: str, expected_ids: set[int]) -> dict[str, Any] | None:
-    if not isinstance(value, dict):
-        return None
-    valid = value.get("valid")
-    latency = value.get("latency_ms")
-    if (
-        not isinstance(valid, bool)
-        or not isinstance(latency, (int, float))
-        or isinstance(latency, bool)
-        or latency < 0
-    ):
-        return None
-    if not valid:
-        error = value.get("error")
-        return value if isinstance(error, str) and error in _ERROR_KINDS else None
-    model_version = value.get("model_version")
-    if not isinstance(model_version, str) or model_version.strip() == "":
-        return None
-    if stage == "relevance":
-        decisions = value.get("decisions")
-        if not isinstance(decisions, list):
-            return None
-        seen: set[int] = set()
-        for item in decisions:
-            if not isinstance(item, dict):
-                return None
-            message_id = item.get("message_id")
-            decision = item.get("decision")
-            if not _is_plain_int(message_id) or message_id in seen:
-                return None
-            seen.add(message_id)
-            if decision not in {"RELEVANT", "IRRELEVANT"}:
-                return None
-        return value if seen == expected_ids else None
-    proposals = value.get("proposals")
-    if not isinstance(proposals, list):
-        return None
-    for item in proposals:
-        if not isinstance(item, dict):
-            return None
-        primary = item.get("primary_message_id")
-        if not _is_plain_int(primary) or primary not in expected_ids:
-            return None
-        if item.get("ptype") not in {"TASK", "ANNOUNCEMENT"}:
-            return None
-        if item.get("assignment_mode") not in {"EXPLICIT", "OPEN", "NONE"}:
-            return None
-        assignee_count = item.get("assignee_count")
-        if not _is_plain_int(assignee_count) or assignee_count < 0:
-            return None
-        if not isinstance(item.get("has_description"), bool):
-            return None
-        people_needed = item.get("people_needed")
-        if people_needed is not None and (not _is_plain_int(people_needed) or people_needed <= 0):
-            return None
-        unlimited = item.get("people_needed_unlimited")
-        if not _is_plain_int(unlimited) or unlimited not in (0, 1):
-            return None
-        if item.get("task_type") not in {"INTERNAL", "CROSS_VERTICAL"}:
-            return None
-        if not isinstance(item.get("has_suggested_vertical"), bool):
-            return None
-        for count_key in ("affected_vertical_count", "attribute_count"):
-            count = item.get(count_key)
-            if not _is_plain_int(count) or count < 0:
-                return None
-    return value
+    return validate_realcheck_cached_entry(value, stage, expected_ids)
 
 
 def _run_stage(
@@ -464,35 +333,44 @@ def _run_stage(
     engine: Engine,
     stage: str,
     input_payload: dict[str, Any],
-    mode: str,
     model_label: str,
+    model_version: str,
     dataset_id: str,
     dataset_version: str,
     dataset_digest: str,
     prompt_hash: str,
-    prompt_version: str,
     scope: str,
     export_digest: str,
     context_window: int,
     meta: RecordMeta,
     candidate_ids: Sequence[int] | None,
     entries: dict[str, Any],
-    state_path: Path,
-) -> dict[str, Any]:
-    key = _state_key(
-        mode=mode,
+) -> tuple[dict[str, Any], bool]:
+    input_payload = sanitize_request(stage, input_payload)
+    evaluation: dict[str, Any] = {
+        "dataset_id": dataset_id,
+        "dataset_version": dataset_version,
+        "dataset_digest": dataset_digest,
+        "scope": scope,
+        "record_id": meta.record_id,
+        "source": meta.source,
+        "line": meta.line,
+        "ordinal": meta.ordinal,
+        "stage": stage,
+    }
+    if scope == "contextual":
+        evaluation["export_digest"] = export_digest
+        evaluation["context_window"] = context_window
+    if stage == "proposals":
+        evaluation["candidate_ids"] = sorted(int(item) for item in (candidate_ids or ()))
+    key = cache_key(
+        kind="realcheck",
+        settings=engine.settings,
         model_label=model_label,
-        dataset_id=dataset_id,
-        dataset_version=dataset_version,
-        dataset_digest=dataset_digest,
+        model_version=model_version,
         prompt_hash=prompt_hash,
-        prompt_version=prompt_version,
-        scope=scope,
-        export_digest=export_digest,
-        context_window=context_window,
-        meta=meta,
-        stage=stage,
-        candidate_ids=candidate_ids,
+        input_payload=input_payload,
+        evaluation=evaluation,
     )
     if stage == "relevance":
         expected_ids = {int(item["message_id"]) for item in input_payload["messages"]}
@@ -500,7 +378,7 @@ def _run_stage(
         expected_ids = {int(item["message_id"]) for item in input_payload["candidate_messages"]}
     cached = _cached_entry(entries.get(key), stage, expected_ids)
     if cached is not None:
-        return cached
+        return cached, False
     started = time.perf_counter()
     try:
         response = engine.process(stage, input_payload)
@@ -554,47 +432,48 @@ def _run_stage(
                 "model_version": str(response["model_version"]),
                 "proposals": [_proposal_summary(item) for item in response["proposals"]],
             }
-    entries[key] = entry
-    _save_state(state_path, entries)
-    return entry
+        changed = key not in entries or entries.get(key) != entry
+        entries[key] = entry
+        return entry, changed
+    # Failures are reported for this run but never cached; remove any stale
+    # failure entry and report the removal so the checkpoint is persisted.
+    return entry, entries.pop(key, None) is not None
 
 
 def _evaluate_case(
     case: RealCase,
     *,
     engine: Engine,
-    mode: str,
     model_label: str,
+    model_version: str,
     vertical_name: str,
     dataset_id: str,
     dataset_version: str,
     dataset_digest: str,
     prompt_hash: str,
-    prompt_version: str,
     export_digest: str,
     context_window: int,
     entries: dict[str, Any],
     state_path: Path,
 ) -> CaseResult:
-    relevance = _run_stage(
+    relevance, relevance_changed = _run_stage(
         engine=engine,
         stage="relevance",
         input_payload=_relevance_input(case, vertical_name),
-        mode=mode,
         model_label=model_label,
+        model_version=model_version,
         dataset_id=dataset_id,
         dataset_version=dataset_version,
         dataset_digest=dataset_digest,
         prompt_hash=prompt_hash,
-        prompt_version=prompt_version,
         scope=case.scope,
         export_digest=export_digest,
         context_window=context_window,
         meta=case.meta,
         candidate_ids=None,
         entries=entries,
-        state_path=state_path,
     )
+    dirty = relevance_changed
     target_decision: str | None = None
     predicted_relevant_ids: frozenset[int] = frozenset()
     if relevance.get("valid") is True:
@@ -613,25 +492,29 @@ def _evaluate_case(
         skipped_reason = "no_candidates"
     else:
         candidates = sorted(predicted_relevant_ids)
-        proposal = _run_stage(
+        proposal, proposal_changed = _run_stage(
             engine=engine,
             stage="proposals",
             input_payload=_proposal_input(case, candidates, vertical_name),
-            mode=mode,
             model_label=model_label,
+            model_version=model_version,
             dataset_id=dataset_id,
             dataset_version=dataset_version,
             dataset_digest=dataset_digest,
             prompt_hash=prompt_hash,
-            prompt_version=prompt_version,
             scope=case.scope,
             export_digest=export_digest,
             context_window=context_window,
             meta=case.meta,
             candidate_ids=candidates,
             entries=entries,
-            state_path=state_path,
         )
+        dirty = dirty or proposal_changed
+    # One atomic write per completed case keeps large datasets linear instead of
+    # rewriting the growing checkpoint file after every stage call. A crash can
+    # lose at most the current case's entries; those calls are simply re-run.
+    if dirty:
+        _save_state(state_path, entries)
     return CaseResult(
         scope=case.scope,
         meta=case.meta,
@@ -789,9 +672,8 @@ def _versions_display(versions: set[str]) -> str:
 
 
 def _md(value: object) -> str:
-    return (
-        str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
-    )
+    redacted = redact_text(str(value))
+    return redacted.replace("\\", "\\\\").replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
 def _table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
@@ -1551,7 +1433,7 @@ def run_realcheck(
     base = load_settings(env)
     if timeout_seconds is not None and not (0 < timeout_seconds <= MAX_COMPARE_TIMEOUT_SECONDS):
         raise ConfigError("--timeout-seconds must be greater than 0 and at most 300")
-    if not _is_plain_int(context_window) or not (0 <= context_window <= MAX_CONTEXT_WINDOW):
+    if not is_plain_int(context_window) or not (0 <= context_window <= MAX_CONTEXT_WINDOW):
         raise ConfigError(f"--context-window must be an integer between 0 and {MAX_CONTEXT_WINDOW}")
     if models is None:
         if not dry_run:
@@ -1625,7 +1507,7 @@ def run_realcheck(
     )
     entries = _load_state(state_path)
     effective_timeout = timeout_seconds if timeout_seconds is not None else base.upstream_timeout
-    reports: list[ModelReport] = []
+    prepared: list[tuple[str, Engine, str, str]] = []
     for label in labels:
         mode = "fake" if dry_run else "ollama"
         model_settings: Settings = replace(
@@ -1636,20 +1518,23 @@ def run_realcheck(
         )
         engine = Engine(model_settings)
         prompt_hash = _prompt_digest(engine.prompts)
+        model_version = engine.model_version()
+        prepared.append((label, engine, prompt_hash, model_version))
+    reports: list[ModelReport] = []
+    for label, engine, prompt_hash, model_version in prepared:
         isolated_results: list[CaseResult] = []
         for case in isolated_cases:
             isolated_results.append(
                 _evaluate_case(
                     case,
                     engine=engine,
-                    mode=mode,
                     model_label=label,
+                    model_version=model_version,
                     vertical_name=loaded_dataset.vertical_name,
                     dataset_id=loaded_dataset.dataset_id,
                     dataset_version=loaded_dataset.dataset_version,
                     dataset_digest=loaded_dataset.digest,
                     prompt_hash=prompt_hash,
-                    prompt_version=model_settings.prompt_version,
                     export_digest=export_digest,
                     context_window=context_window,
                     entries=entries,
@@ -1662,14 +1547,13 @@ def run_realcheck(
                 _evaluate_case(
                     case,
                     engine=engine,
-                    mode=mode,
                     model_label=label,
+                    model_version=model_version,
                     vertical_name=loaded_dataset.vertical_name,
                     dataset_id=loaded_dataset.dataset_id,
                     dataset_version=loaded_dataset.dataset_version,
                     dataset_digest=loaded_dataset.digest,
                     prompt_hash=prompt_hash,
-                    prompt_version=model_settings.prompt_version,
                     export_digest=export_digest,
                     context_window=context_window,
                     entries=entries,
@@ -1679,8 +1563,8 @@ def run_realcheck(
         reports.append(
             ModelReport(
                 label=label,
-                mode=mode,
-                prompt_version=model_settings.prompt_version,
+                mode=engine.settings.mode,
+                prompt_version=engine.settings.prompt_version,
                 prompt_hash=prompt_hash,
                 isolated=_aggregate_results(isolated_results),
                 contextual=_aggregate_results(contextual_results),

@@ -11,6 +11,10 @@ class ConfigError(ModelServiceError):
     """Invalid or missing model-service configuration."""
 
 
+class UnsafeRequestError(ConfigError):
+    """A local model request would leak identifiers or raw personal data."""
+
+
 class RequestError(ModelServiceError):
     """Malformed or unsupported wire request."""
 

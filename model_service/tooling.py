@@ -20,6 +20,12 @@ from model_service.errors import (
     UpstreamFailure,
     UpstreamTimeout,
 )
+from model_service.eval_state import STATE_VERSION as STATE_VERSION
+from model_service.eval_state import (
+    load_entries,
+    save_entries,
+    validate_compare_cached_entry,
+)
 from model_service.golden_cases import (
     GoldenCase,
     golden_digest,
@@ -28,10 +34,11 @@ from model_service.golden_cases import (
     proposal_input,
     relevance_input,
 )
+from model_service.identity import cache_key
+from model_service.privacy import redact_text, sanitize_request
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MAX_COMPARE_TIMEOUT_SECONDS = 300.0
-STATE_VERSION = 1
 DEFAULT_STATE_NAME = "asec-model-service-compare-state.json"
 
 
@@ -88,7 +95,9 @@ def run_try(
         overrides["upstream_timeout"] = select_timeout
     ollama_settings = replace(settings, **overrides)
     engine = Engine(ollama_settings)
-    input_payload = relevance_input(case) if stage == "relevance" else proposal_input(case)
+    input_payload = sanitize_request(
+        stage, relevance_input(case) if stage == "relevance" else proposal_input(case)
+    )
     result = engine.process(stage, input_payload)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
@@ -104,124 +113,35 @@ def _prompt_digest(prompts: Mapping[str, str]) -> str:
     return hasher.hexdigest()[:16]
 
 
-def _state_key(
-    *,
-    model_label: str,
-    golden_hash: str,
-    prompt_hash: str,
-    prompt_version: str,
-    case_id: str,
-    stage: str,
-) -> str:
-    material = "\0".join(
-        (
-            model_label,
-            golden_hash,
-            prompt_hash,
-            prompt_version,
-            case_id,
-            stage,
-        )
-    )
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
-
-
 def _default_state_path() -> Path:
     return Path(tempfile.gettempdir()) / DEFAULT_STATE_NAME
 
 
 def _load_state(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ConfigError("compare state file is unreadable") from error
-    if (
-        not isinstance(raw, dict)
-        or raw.get("version") != STATE_VERSION
-        or not isinstance(raw.get("entries"), dict)
-    ):
-        raise ConfigError("compare state file has an invalid shape")
-    entries: dict[str, Any] = {}
-    for key, value in raw["entries"].items():
-        if isinstance(key, str) and isinstance(value, dict):
-            entries[key] = value
-    return entries
+    return load_entries(path, kind="compare", label="compare")
 
 
 def _save_state(path: Path, entries: Mapping[str, Any]) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(
-            json.dumps(
-                {"version": STATE_VERSION, "entries": entries},
-                ensure_ascii=False,
-                separators=(",", ":"),
-                sort_keys=True,
-            ),
-            encoding="utf-8",
-        )
-        temporary.replace(path)
-    except OSError as error:
-        raise ConfigError("compare state file is not writable") from error
+    save_entries(path, entries, kind="compare", label="compare")
 
 
-def _is_plain_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _cached_entry(value: object, stage: str) -> dict[str, Any] | None:
-    if not isinstance(value, dict):
-        return None
-    valid = value.get("valid")
-    latency = value.get("latency_ms")
-    if not isinstance(valid, bool) or not isinstance(latency, (int, float)):
-        return None
-    if latency < 0:
-        return None
-    if not valid:
-        return value if isinstance(value.get("error"), str) else None
-    if stage == "relevance":
-        decisions = value.get("decisions")
-        if not isinstance(decisions, list):
-            return None
-        for item in decisions:
-            if not isinstance(item, dict):
-                return None
-            if not _is_plain_int(item.get("message_id")):
-                return None
-            if item.get("decision") not in {"RELEVANT", "IRRELEVANT"}:
-                return None
-        return value
-    proposals = value.get("proposals")
-    if not isinstance(proposals, list):
-        return None
-    for item in proposals:
-        if not isinstance(item, dict):
-            return None
-        if not _is_plain_int(item.get("primary_message_id")):
-            return None
-        if not isinstance(item.get("ptype"), str):
-            return None
-        if item.get("assignment_mode") not in {"EXPLICIT", "OPEN", "NONE"}:
-            return None
-        assignees = item.get("proposed_assignees")
-        if assignees is not None and (
-            not isinstance(assignees, list)
-            or any(not isinstance(token, str) for token in assignees)
-        ):
-            return None
-    return value
+def _cached_entry(
+    value: object, stage: str, expected_ids: set[int]
+) -> dict[str, Any] | None:
+    return validate_compare_cached_entry(value, stage, expected_ids)
 
 
 def _proposal_summary(proposal: Mapping[str, Any]) -> dict[str, Any]:
+    assignees = proposal["proposed_assignees"]
     return {
         "primary_message_id": proposal["primary_message_id"],
         "ptype": proposal["ptype"],
         "assignment_mode": proposal["assignment_mode"],
-        "proposed_assignees": proposal["proposed_assignees"],
+        "proposed_assignees": (
+            None
+            if assignees is None
+            else [redact_text(token) if isinstance(token, str) else token for token in assignees]
+        ),
     }
 
 
@@ -231,27 +151,39 @@ def _run_stage(
     stage: str,
     input_payload: dict[str, Any],
     model_label: str,
+    model_version: str,
     golden_hash: str,
     prompt_hash: str,
-    prompt_version: str,
     case_id: str,
     entries: dict[str, Any],
     state_path: Path,
 ) -> dict[str, Any]:
-    key = _state_key(
+    sanitized_payload = sanitize_request(stage, input_payload)
+    key = cache_key(
+        kind="compare",
+        settings=engine.settings,
         model_label=model_label,
-        golden_hash=golden_hash,
+        model_version=model_version,
         prompt_hash=prompt_hash,
-        prompt_version=prompt_version,
-        case_id=case_id,
-        stage=stage,
+        input_payload=sanitized_payload,
+        evaluation={
+            "golden_hash": golden_hash,
+            "case_id": case_id,
+            "stage": stage,
+        },
     )
-    cached = _cached_entry(entries.get(key), stage)
+    message_items = (
+        sanitized_payload["messages"]
+        if stage == "relevance"
+        else sanitized_payload["candidate_messages"]
+    )
+    expected_ids = {int(item["message_id"]) for item in message_items}
+    cached = _cached_entry(entries.get(key), stage, expected_ids)
     if cached is not None:
         return cached
     started = time.perf_counter()
     try:
-        response = engine.process(stage, input_payload)
+        response = engine.process(stage, sanitized_payload)
     except UpstreamTimeout:
         entry: dict[str, Any] = {
             "valid": False,
@@ -290,8 +222,13 @@ def _run_stage(
                 "latency_ms": latency_ms,
                 "proposals": [_proposal_summary(item) for item in response["proposals"]],
             }
-    entries[key] = entry
-    _save_state(state_path, entries)
+        entries[key] = entry
+        _save_state(state_path, entries)
+        return entry
+    # Failures are reported for this run but never cached; remove any stale
+    # failure entry so resume retries the call instead of reusing it.
+    if entries.pop(key, None) is not None:
+        _save_state(state_path, entries)
     return entry
 
 
@@ -311,10 +248,10 @@ def _metrics_for_model(
     *,
     engine: Engine,
     model_label: str,
+    model_version: str,
     cases: Sequence[GoldenCase],
     golden_hash: str,
     prompt_hash: str,
-    prompt_version: str,
     entries: dict[str, Any],
     state_path: Path,
 ) -> dict[str, float]:
@@ -335,9 +272,9 @@ def _metrics_for_model(
             stage="relevance",
             input_payload=relevance_input(case),
             model_label=model_label,
+            model_version=model_version,
             golden_hash=golden_hash,
             prompt_hash=prompt_hash,
-            prompt_version=prompt_version,
             case_id=case.case_id,
             entries=entries,
             state_path=state_path,
@@ -368,9 +305,9 @@ def _metrics_for_model(
             stage="proposals",
             input_payload=proposal_input(case, relevant_ids=predicted_relevant),
             model_label=model_label,
+            model_version=model_version,
             golden_hash=golden_hash,
             prompt_hash=prompt_hash,
-            prompt_version=prompt_version,
             case_id=case.case_id,
             entries=entries,
             state_path=state_path,
@@ -433,7 +370,7 @@ def _markdown_table(rows: Sequence[tuple[str, Mapping[str, float]]]) -> str:
         "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for label, metrics in rows:
-        escaped = label.replace("\\", "\\\\").replace("|", "\\|")
+        escaped = redact_text(label).replace("\\", "\\\\").replace("|", "\\|")
         lines.append(
             "| "
             + " | ".join(
@@ -495,7 +432,7 @@ def run_compare(
     cases = load_golden_cases()
     golden_hash = golden_digest()
     effective_timeout = timeout_seconds if timeout_seconds is not None else base.upstream_timeout
-    rows: list[tuple[str, Mapping[str, float]]] = []
+    prepared: list[tuple[str, Engine, str, str]] = []
     for label in labels:
         if dry_run:
             model_settings: Settings = replace(
@@ -513,13 +450,17 @@ def run_compare(
             )
         engine = Engine(model_settings)
         prompt_hash = _prompt_digest(engine.prompts)
+        model_version = engine.model_version()
+        prepared.append((label, engine, prompt_hash, model_version))
+    rows: list[tuple[str, Mapping[str, float]]] = []
+    for label, engine, prompt_hash, model_version in prepared:
         metrics = _metrics_for_model(
             engine=engine,
             model_label=label,
+            model_version=model_version,
             cases=cases,
             golden_hash=golden_hash,
             prompt_hash=prompt_hash,
-            prompt_version=model_settings.prompt_version,
             entries=entries,
             state_path=state_path,
         )

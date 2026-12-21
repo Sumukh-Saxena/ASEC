@@ -173,9 +173,23 @@ def _register_request_guard(app: FastAPI) -> None:
                 rejected: Response = _error_response(request, "INVALID_REQUEST")
                 _log_request(request, rejected.status_code, request_id, started)
                 return rejected
-        # Cache the raw body once: the idempotency digest is over the exact
-        # bytes the client sent, and the framework reads the same cached copy.
-        request.state.raw_body = await request.body()
+        # Cap actual bytes too: a missing or untruthful Content-Length must not
+        # let a streamed/chunked request buffer without bound.
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_BODY_BYTES:
+                rejected = _error_response(request, "INVALID_REQUEST")
+                _log_request(request, rejected.status_code, request_id, started)
+                return rejected
+            if chunk:
+                chunks.append(chunk)
+        raw_body = b"".join(chunks)
+        # Cache the exact bytes once: the idempotency digest is over what the
+        # client sent, and the framework reads the same cached copy.
+        request._body = raw_body
+        request.state.raw_body = raw_body
         response = await call_next(request)
         response.headers["X-Request-ID"] = request_id
         response.headers.update(SECURITY_HEADERS)

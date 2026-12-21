@@ -12,11 +12,11 @@ import json
 import re
 import unicodedata
 import zipfile
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from model_service import privacy as _privacy
 from model_service.errors import ConfigError
 from model_service.eval_dataset import (
     DATASET_FORMAT,
@@ -37,43 +37,10 @@ _EXPORT_LINE_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Same masking shapes as backend/masking.py (self-contained here because
-# model_service is a standalone stdlib service).
-_EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-_ROLL_NO_PATTERN = re.compile(r"(?<![A-Za-z0-9])[BMPbmp][0-9]{2}[A-Za-z]+[0-9]+(?![A-Za-z0-9])")
-_PHONE_PATTERN = re.compile(
-    r"(?<![0-9])(?:\+?91[ \t\u00a0-]*|0[ \t\u00a0.\-]?)?"
-    r"\(?[6-9][0-9]{4}\)?[ \t\u00a0]*(?:-[ \t\u00a0]*)?[0-9]{5}(?![0-9])"
-)
-_SEP = r"[ \t\u00a0.\-]"
-_INTERNATIONAL_PHONE = re.compile(r"(?<![0-9])\+(?:" + _SEP + r"?[0-9]){8,14}(?![0-9])")
-_INDIAN_PHONE_PREFIXED = re.compile(
-    r"(?<![0-9])(?:\+91|91|0)" + _SEP + r"?[6-9](?:" + _SEP + r"?[0-9]){9}(?![0-9])"
-)
-_INDIAN_PHONE_BARE = re.compile(r"(?<![0-9])[6-9](?:" + _SEP + r"?[0-9]){9}(?![0-9])")
-_AADHAAR_PATTERN = re.compile(
-    r"(?<![0-9])(?:[2-9][0-9]{11}|[2-9][0-9]{3}[ \-][0-9]{4}[ \-][0-9]{4})(?![0-9])"
-)
-_PAN_PATTERN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])")
-
-
-def _indian_flexible(match: re.Match[str]) -> str:
-    runs = re.findall(r"[0-9]+", match.group(0))
-    if runs and max(len(run) for run in runs) <= 5:
-        return "[PHONE]"
-    return match.group(0)
-
-
-_PII_RULES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
-    (_EMAIL_PATTERN, "[EMAIL]"),
-    (_ROLL_NO_PATTERN, "[ROLL_NO]"),
-    (_PHONE_PATTERN, "[PHONE]"),
-    (_INTERNATIONAL_PHONE, "[PHONE]"),
-    (_INDIAN_PHONE_PREFIXED, _indian_flexible),
-    (_INDIAN_PHONE_BARE, _indian_flexible),
-    (_AADHAAR_PATTERN, "[GOV_ID]"),
-    (_PAN_PATTERN, "[GOV_ID]"),
-)
+# Masking lives in the standalone privacy boundary; these module attributes
+# remain for existing callers and drift tests.
+_PII_RULES = _privacy._PII_RULES
+mask_pii = _privacy.mask_pii
 
 
 class RealDataError(ConfigError):
@@ -106,14 +73,6 @@ class RecoveredContext:
     messages: tuple[ContextMessage, ...]
     target_message_id: int
     export_match_index: int
-
-
-def mask_pii(text: str) -> str:
-    """Mask PII shapes before any AI call; the input string is not modified."""
-    masked = text
-    for pattern, replacement in _PII_RULES:
-        masked = pattern.sub(replacement, masked)
-    return masked
 
 
 def _normalized_text(text: str) -> str:

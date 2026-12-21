@@ -93,6 +93,7 @@ export class SessionController {
         await this.resolveConsent(token, me.person, 'restore');
       } catch (error) {
         if (error instanceof ApiError && error.kind === 'unauthorized') {
+          await this.runPush(() => this.push?.signOut(token));
           await this.clearQuietly();
           this.setState({ status: 'signedOut' });
           return;
@@ -129,6 +130,7 @@ export class SessionController {
       await this.resolveConsent(session.token, me.person, 'signIn');
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'unauthorized') {
+        await this.runPush(() => this.push?.signOut(session.token));
         await this.clearQuietly();
         this.setState({ status: 'signedOut' });
       } else {
@@ -195,6 +197,16 @@ export class SessionController {
 
   /** The client's single central 401 hook. */
   handleUnauthorized = async (): Promise<void> => {
+    let token: string | null = null;
+    try {
+      token = await this.store.load();
+    } catch {
+      token = null;
+    }
+    if (token) {
+      // Best-effort endpoint deactivation before the local session disappears.
+      await this.runPush(() => this.push?.signOut(token));
+    }
     await this.clearQuietly();
     this.setState({ status: 'signedOut' });
   };

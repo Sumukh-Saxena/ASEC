@@ -99,6 +99,7 @@ def call(
     body: bytes | None = None,
     query: str = "",
     content_length: int | None = None,
+    omit_content_length: bool = False,
     client: tuple[str, int] = ("127.0.0.1", 54321),
 ) -> ApiResponse:
     """Drive one request through the ASGI app without a network socket."""
@@ -117,7 +118,7 @@ def call(
         raw.update({key.lower(): value for key, value in headers.items()})
     if content_length is not None:
         raw["content-length"] = str(content_length)
-    elif payload is not None:
+    elif payload is not None and not omit_content_length:
         raw["content-length"] = str(len(payload))
 
     scope: dict[str, Any] = {

@@ -80,6 +80,23 @@ _DATASETS: tuple[Dataset, ...] = (
         " ORDER BY person_id, vertical_id",
     ),
     Dataset(
+        "consent_records",
+        "SELECT person_id, festival_id, notice_version, accepted_at, text_sha256"
+        " FROM consent_record ORDER BY person_id, notice_version",
+    ),
+    Dataset(
+        "person_corrections",
+        "SELECT id, person_id, old_discord_user_id_masked,"
+        " old_discord_user_id_hash, new_discord_user_id_masked,"
+        " new_discord_user_id_hash, reason, corrected_at, actor, override_flag"
+        " FROM person_correction ORDER BY id",
+    ),
+    Dataset(
+        "roster_override_audit",
+        "SELECT id, row_number, issue_code, override_flag, applied_at"
+        " FROM roster_override_audit ORDER BY id",
+    ),
+    Dataset(
         "source_groups",
         "SELECT id, discord_channel_id, vertical_id FROM source_group ORDER BY id",
     ),
@@ -218,7 +235,8 @@ _DATASETS: tuple[Dataset, ...] = (
     Dataset(
         "task_assignees",
         "SELECT id, task_id, person_id, agreement, agreed_at, work_status,"
-        " cancelled, added_at FROM task_assignee ORDER BY id",
+        " cancelled, added_at, assigned_by_person_id FROM task_assignee"
+        " ORDER BY id",
     ),
     Dataset(
         "task_attributes",
@@ -235,6 +253,30 @@ _DATASETS: tuple[Dataset, ...] = (
         "SELECT id, task_id, field_name, old_value, new_value, changed_at,"
         " actor_person_id, actor_model_id, actor_model_version, actor_role,"
         " actor_vertical_id, reason FROM task_history ORDER BY id",
+    ),
+    Dataset(
+        "festival_tasks",
+        "SELECT id, assigner_person_id, assignee_person_id, description, status,"
+        " cancellation_reason, cancelled_by_person_id, cancelled_at, created_at,"
+        " updated_at FROM festival_task ORDER BY id",
+    ),
+    Dataset(
+        "festival_task_history",
+        "SELECT id, festival_task_id, field_name, old_value, new_value, reason,"
+        " changed_at, actor_person_id, actor_role, actor_vertical_id"
+        " FROM festival_task_history ORDER BY id",
+    ),
+    Dataset(
+        "task_escalations",
+        "SELECT id, task_id, approval_request_id, reason, raised_by_person_id,"
+        " status, raised_at, updated_at, handler_person_id, title"
+        " FROM task_escalation ORDER BY id",
+    ),
+    Dataset(
+        "task_escalation_actions",
+        "SELECT id, escalation_id, action_type, old_status, new_status, details,"
+        " actor_person_id, actor_role, actor_vertical_id, acted_at"
+        " FROM task_escalation_action ORDER BY id",
     ),
     Dataset(
         "approval_requests",
@@ -254,14 +296,20 @@ _DATASETS: tuple[Dataset, ...] = (
     Dataset(
         "announcements",
         "SELECT id, proposal_id, accepted_by, accepted_at, audience_type,"
-        " audience_vertical_id, audience_ah_person_id FROM announcement"
+        " audience_vertical_id, audience_ah_person_id, content FROM announcement"
         " ORDER BY id",
+    ),
+    Dataset(
+        "announcement_audience_verticals",
+        "SELECT announcement_id, vertical_id FROM announcement_audience_vertical"
+        " ORDER BY announcement_id, vertical_id",
     ),
     Dataset(
         "notifications",
         "SELECT id, event_type, recipient_person_id, dedupe_key, proposal_id,"
-        " task_id, approval_request_id, announcement_id, delivery_state,"
-        " created_at FROM notification ORDER BY id",
+        " task_id, approval_request_id, announcement_id, festival_task_id,"
+        " festival_task_history_id, delivery_state, created_at"
+        " FROM notification ORDER BY id",
     ),
     Dataset(
         "notification_attempts",
@@ -277,6 +325,11 @@ _DATASETS: tuple[Dataset, ...] = (
         "authorization_denials",
         "SELECT id, actor_person_id, operation, subject_type, subject_id,"
         " reason, attempted_at FROM authorization_denial ORDER BY id",
+    ),
+    Dataset(
+        "fco_ah_contact_lookups",
+        "SELECT id, actor_person_id, vertical_id, looked_up_at"
+        " FROM fco_ah_contact_lookup ORDER BY id",
     ),
     Dataset(
         "latency_measurements",

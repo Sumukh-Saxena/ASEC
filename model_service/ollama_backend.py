@@ -10,6 +10,7 @@ from typing import Any
 
 from model_service.config import Settings
 from model_service.errors import UpstreamFailure, UpstreamTimeout
+from model_service.identity import GENERATION_SEED, GENERATION_TEMPERATURE
 from model_service.schemas import parse_model_json, stage_format_schema
 
 _USER_TRAILER = (
@@ -105,10 +106,10 @@ class OllamaBackend:
             "stream": False,
             "format": stage_format_schema(stage, input_payload),
             "options": {
-                "temperature": 0,
+                "temperature": GENERATION_TEMPERATURE,
                 "num_ctx": self._settings.num_ctx,
                 "num_predict": self._settings.num_predict,
-                "seed": 0,
+                "seed": GENERATION_SEED,
             },
             "keep_alive": self._settings.keep_alive,
         }

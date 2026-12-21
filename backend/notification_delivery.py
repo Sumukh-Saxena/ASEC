@@ -951,7 +951,11 @@ def list_notifications(
 
 
 def mark_read(
-    connection: sqlite3.Connection, notification_id: int, *, person_id: int
+    connection: sqlite3.Connection,
+    notification_id: int,
+    *,
+    person_id: int,
+    now: str | None = None,
 ) -> bool:
     """Mark the caller's own notification read; return False when already read.
 
@@ -976,11 +980,12 @@ def mark_read(
         )
         raise NotificationAuthorizationError("NOT_RECIPIENT")
 
+    read_at = _utc_now() if now is None else now
     with transaction(connection):
         cursor = connection.execute(
             "INSERT INTO notification_read (notification_id, read_at) VALUES (?, ?)"
             " ON CONFLICT (notification_id) DO NOTHING",
-            (notification_id, _utc_now()),
+            (notification_id, read_at),
         )
         return cursor.rowcount == 1
 

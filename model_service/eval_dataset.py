@@ -87,9 +87,7 @@ def _plain_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _text(value: object, label: str, *, allow_none: bool = False) -> str | None:
-    if value is None and allow_none:
-        return None
+def _text(value: object, label: str) -> str:
     if not isinstance(value, str) or value.strip() == "":
         raise DatasetError(f"{label} must be a non-empty string")
     return value
@@ -121,7 +119,6 @@ def _parse_metadata(raw: object) -> DatasetMetadata:
         "metadata",
     )
     vertical_name = _text(data.get("vertical_name"), "metadata.vertical_name")
-    assert vertical_name is not None
 
     categories_raw = _object(data.get("categories", {}), "metadata.categories")
     categories: dict[str, CategorySpec] = {}
@@ -190,11 +187,9 @@ def _parse_sender(raw: object, label: str, metadata: DatasetMetadata) -> tuple[s
     _exact_keys(data, {"id", "role"}, label)
     _required_keys(data, {"id"}, label)
     sender_id = _text(data["id"], f"{label}.id")
-    assert sender_id is not None
     role = data.get("role")
     if role is not None:
         role = _text(role, f"{label}.role")
-        assert role is not None
         if role not in metadata.roles:
             raise DatasetError(f"{label}.role {role!r} is not defined in metadata.roles")
     return sender_id, role
@@ -227,7 +222,6 @@ def _parse_context(
         _required_keys(item, {"sender", "content", "target"}, item_label)
         sender_id, sender_role = _parse_sender(item["sender"], f"{item_label}.sender", metadata)
         content = _text(item["content"], f"{item_label}.content")
-        assert content is not None
         timestamp = item.get("timestamp")
         if timestamp is not None:
             timestamp = _text(timestamp, f"{item_label}.timestamp")
@@ -281,16 +275,13 @@ def _parse_records(raw: object, metadata: DatasetMetadata) -> tuple[EvalRecord, 
             record_id = f"record-{ordinal + 1}"
         else:
             record_id = _text(record_id, f"{label}.id")
-            assert record_id is not None
         if record_id in seen_ids:
             raise DatasetError(f"{label}.id {record_id!r} is duplicated")
         seen_ids.add(record_id)
 
         date = _text(item["date"], f"{label}.date")
-        assert date is not None
         sender_id, sender_role = _parse_sender(item["sender"], f"{label}.sender", metadata)
         content = _text(item["content"], f"{label}.content")
-        assert content is not None
 
         annotations_raw = item.get("annotations", {})
         annotations = _object(annotations_raw, f"{label}.annotations")
@@ -304,7 +295,6 @@ def _parse_records(raw: object, metadata: DatasetMetadata) -> tuple[EvalRecord, 
         expected_relevant: bool | None = None
         if relevance_token is not None:
             relevance_token = _text(relevance_token, f"{label}.annotations.relevance")
-            assert relevance_token is not None
             if relevance_token not in metadata.relevance_labels:
                 raise DatasetError(
                     f"{label}.annotations.relevance {relevance_token!r} is not defined in "
@@ -316,7 +306,6 @@ def _parse_records(raw: object, metadata: DatasetMetadata) -> tuple[EvalRecord, 
         expected_mode: str | None = None
         if mode_token is not None:
             mode_token = _text(mode_token, f"{label}.annotations.assignment_mode")
-            assert mode_token is not None
             if mode_token not in metadata.assignment_modes:
                 raise DatasetError(
                     f"{label}.annotations.assignment_mode {mode_token!r} is not defined in "
@@ -328,7 +317,6 @@ def _parse_records(raw: object, metadata: DatasetMetadata) -> tuple[EvalRecord, 
         context_required = False
         if category is not None:
             category = _text(category, f"{label}.annotations.category")
-            assert category is not None
             if category not in metadata.categories:
                 raise DatasetError(
                     f"{label}.annotations.category {category!r} is not defined in "
@@ -348,7 +336,6 @@ def _parse_records(raw: object, metadata: DatasetMetadata) -> tuple[EvalRecord, 
             _exact_keys(source, {"file", "line"}, f"{label}.source")
             _required_keys(source, {"file", "line"}, f"{label}.source")
             source_name = _text(source["file"], f"{label}.source.file")
-            assert source_name is not None
             if not _plain_int(source["line"]) or source["line"] < 1:
                 raise DatasetError(f"{label}.source.line must be a positive integer")
             source_line = source["line"]
@@ -412,7 +399,6 @@ def parse_canonical_dataset(raw: bytes | str, *, source_name: str) -> EvalDatase
     _required_keys(dataset_raw, {"id", "version"}, f"{source_name}: dataset")
     dataset_id = _text(dataset_raw["id"], f"{source_name}: dataset.id")
     dataset_version = _text(dataset_raw["version"], f"{source_name}: dataset.version")
-    assert dataset_id is not None and dataset_version is not None
     if dataset_raw.get("description") is not None and not isinstance(
         dataset_raw.get("description"), str
     ):

@@ -185,6 +185,51 @@ def test_the_evaluation_export_carries_a_rejected_proposal(
     }
 
 
+def test_evaluation_export_masks_personal_data_in_labels(
+    harness: ApiHarness,
+) -> None:
+    """FR-REV-08 / NFR-SEC-04: exported notes and deltas never carry raw PII."""
+    phone = "+919876543210"
+    email = "synthetic.person@example.com"
+    roll = "B25CS1044"
+    proposal_id = make_proposal(
+        harness.database,
+        sender_person_id=3,
+        description=f"Call {phone}",
+    )
+    headers = _headers(harness, AH_ROLL)
+    edited = harness.call(
+        "POST",
+        f"/proposals/{proposal_id}/edits",
+        headers=headers,
+        json_body={"expected_revision_number": 0, "description": f"Email {email}"},
+    )
+    assert edited.status == 200
+    rejected = harness.call(
+        "POST",
+        f"/proposals/{proposal_id}/reject",
+        headers=headers,
+        json_body={"note": f"Reach {roll} at {phone}"},
+    )
+    assert rejected.status == 200
+
+    response = harness.call(
+        "GET", "/admin/evaluation/export", headers=_headers(harness, ADMIN_ROLL)
+    )
+
+    assert response.status == 200
+    exported = next(
+        item for item in response.json()["proposals"] if item["proposal_id"] == proposal_id
+    )
+    assert exported["note"] == "Reach [ROLL_NO] at [PHONE]"
+    delta = {item["field"]: item for item in exported["generated_final_delta"]}
+    assert delta["description"]["generated"] == "Call [PHONE]"
+    assert delta["description"]["final"] == "Email [EMAIL]"
+    raw = response.body.decode("utf-8")
+    for secret in (phone, email, roll):
+        assert secret not in raw
+
+
 def test_identity_headers_never_grant_admin(harness: ApiHarness) -> None:
     token = harness.sign_in(VOLUNTEER_ROLL)
     response = harness.call(

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from backend.masking import mask_pii
 from backend.approvals import ApprovalView, DecisionResult
 from backend.auth import AuthenticatedPerson, Session
 from backend.coordination import (
@@ -351,6 +352,17 @@ def push_endpoint_payload(endpoint_id: int, *, active: bool) -> dict[str, object
     return {"endpoint_id": endpoint_id, "active": active}
 
 
+def _mask_export_value(value: object) -> object:
+    """Recursively mask personal-data shapes in evaluation export values."""
+    if isinstance(value, str):
+        return mask_pii(value)
+    if isinstance(value, list):
+        return [_mask_export_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _mask_export_value(item) for key, item in value.items()}
+    return value
+
+
 def eval_proposal_payload(item: EvalProposal) -> dict[str, object]:
     """One labelled proposal for the Admin evaluation export (FR-REV-08)."""
     return {
@@ -360,7 +372,7 @@ def eval_proposal_payload(item: EvalProposal) -> dict[str, object]:
         "decision": item.decision,
         "decided_by": item.decided_by,
         "decided_at": item.decided_at,
-        "note": item.note,
+        "note": None if item.note is None else mask_pii(item.note),
         "revisions": [
             {
                 "revision_number": revision.revision_number,
@@ -373,8 +385,10 @@ def eval_proposal_payload(item: EvalProposal) -> dict[str, object]:
         "generated_final_delta": [
             {
                 "field": delta.field,
-                "generated": _provenance_value(delta.generated),
-                "final": _provenance_value(delta.final),
+                "generated": _mask_export_value(
+                    _provenance_value(delta.generated)
+                ),
+                "final": _mask_export_value(_provenance_value(delta.final)),
             }
             for delta in item.generated_final_delta
         ],

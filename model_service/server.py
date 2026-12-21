@@ -76,8 +76,13 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
             stage = _STAGE_PATHS.get(self.path)
             count = 0
             status = 500
+            logged = False
 
             def finish() -> None:
+                nonlocal logged
+                if logged:
+                    return
+                logged = True
                 duration_ms = int((time.perf_counter() - started) * 1000)
                 logger.info(
                     "model_service request stage=%s status=%s duration_ms=%s"
@@ -89,10 +94,19 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                     settings.model_id,
                 )
 
+            def respond(code: int, payload: object, *, close: bool = False) -> None:
+                nonlocal status
+                status = code
+                # Log before sending so the request record exists by the time
+                # the client sees the response.
+                finish()
+                self._send_json(code, payload)
+                if close:
+                    self.close_connection = True
+
             try:
                 if stage is None:
-                    status = 404
-                    self._send_json(status, {"error": "not found"})
+                    respond(404, {"error": "not found"})
                     return
                 raw_length = self.headers.get("Content-Length")
                 try:
@@ -100,11 +114,9 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                 except ValueError:
                     length = -1
                 if length < 0:
-                    status = 411
-                    self._send_json(status, {"error": "length required"})
+                    respond(411, {"error": "length required"})
                     return
                 if length > settings.max_body_bytes:
-                    status = 413
                     drain_cap = settings.max_body_bytes * 4 + 65536
                     if 0 < length <= drain_cap:
                         remaining = length
@@ -113,17 +125,14 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                             if not chunk:
                                 break
                             remaining -= len(chunk)
-                    self._send_json(status, {"error": "request too large"})
-                    self.close_connection = True
+                    respond(413, {"error": "request too large"}, close=True)
                     return
                 raw_body = self.rfile.read(length) if length else b""
                 if len(raw_body) != length:
-                    status = 400
-                    self._send_json(status, {"error": "invalid request"})
+                    respond(400, {"error": "invalid request"})
                     return
                 if not self._authorized():
-                    status = 401
-                    self._send_json(status, {"error": "unauthorized"})
+                    respond(401, {"error": "unauthorized"})
                     return
                 try:
                     validated_input = parse_envelope(
@@ -132,8 +141,7 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                         expected_prompt_version=settings.prompt_version,
                     )
                 except RequestError:
-                    status = 400
-                    self._send_json(status, {"error": "invalid request"})
+                    respond(400, {"error": "invalid request"})
                     return
                 if stage == "relevance":
                     count = len(validated_input.get("messages", []))
@@ -144,23 +152,18 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                 try:
                     response = engine.process(stage, validated_input)
                 except OutputError:
-                    status = 502
-                    self._send_json(status, {"error": "invalid model output"})
+                    respond(502, {"error": "invalid model output"})
                     return
                 except UpstreamTimeout:
-                    status = 504
-                    self._send_json(status, {"error": "model timeout"})
+                    respond(504, {"error": "model timeout"})
                     return
                 except UpstreamFailure:
-                    status = 502
-                    self._send_json(status, {"error": "model unavailable"})
+                    respond(502, {"error": "model unavailable"})
                     return
                 except Exception:
-                    status = 500
-                    self._send_json(status, {"error": "internal error"})
+                    respond(500, {"error": "internal error"})
                     return
-                status = 200
-                self._send_json(status, response)
+                respond(200, response)
             finally:
                 finish()
 

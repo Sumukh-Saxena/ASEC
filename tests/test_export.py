@@ -123,6 +123,129 @@ def test_masked_export_writes_jsonl_files_and_a_manifest(tmp_path: Path) -> None
             assert isinstance(json.loads(line), dict)
 
 
+def test_export_covers_every_domain_table_and_column(tmp_path: Path) -> None:
+    """D2: new domain tables/columns must not be silently dropped from export."""
+    import re
+
+    from backend import export as export_module
+    from backend.db.migrations import apply_migrations
+
+    database = tmp_path / "schema.db"
+    connection = connect(database)
+    try:
+        apply_migrations(connection)
+        excluded = {
+            "auth_attempt",
+            "auth_session",
+            "auth_source_attempt",
+            "idempotency_key",
+            "otp_challenge",
+            "push_endpoint",
+            "schema_migrations",
+        }
+        tables = {
+            str(row[0])
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+            if not str(row[0]).startswith("sqlite_")
+        }
+        exported_tables: set[str] = set()
+        for dataset in export_module._DATASETS:
+            match = re.search(r"\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)", dataset.sql)
+            assert match is not None, dataset.name
+            table = match.group(1)
+            exported_tables.add(table)
+            selected = {
+                str(column[0])
+                for column in connection.execute(dataset.sql).description or ()
+            }
+            all_columns = {
+                str(row[1])
+                for row in connection.execute(f"PRAGMA table_info({table})")
+            }
+            omitted = all_columns - selected
+            if table == "person":
+                assert omitted == {"roll_number"}
+            else:
+                assert not omitted, f"{dataset.name} omits {sorted(omitted)}"
+        assert exported_tables == tables - excluded
+    finally:
+        connection.close()
+
+
+def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
+    database = _database(tmp_path)
+    connection = connect(database)
+    try:
+        with connection:
+            connection.execute(
+                "INSERT INTO festival_task (assigner_person_id, assignee_person_id,"
+                " description, status, created_at, updated_at)"
+                " VALUES (2, 4, ?, 'NOT_STARTED', ?, ?)",
+                (f"Call {PHONE}", NOW, NOW),
+            )
+            task_id = int(connection.execute("SELECT MAX(id) FROM task").fetchone()[0])
+            connection.execute(
+                "UPDATE task_assignee SET assigned_by_person_id = 2 WHERE task_id = ?",
+                (task_id,),
+            )
+            announcement = connection.execute(
+                "INSERT INTO announcement (proposal_id, accepted_by, accepted_at,"
+                " audience_type, audience_vertical_id, audience_ah_person_id, content)"
+                " VALUES (NULL, 2, ?, 'FCFCO', NULL, NULL, ?)",
+                (NOW, f"Mail {EMAIL}"),
+            )
+            connection.execute(
+                "INSERT INTO announcement_audience_vertical (announcement_id, vertical_id)"
+                " VALUES (?, 1)",
+                (announcement.lastrowid,),
+            )
+            connection.execute(
+                "INSERT INTO notification (event_type, recipient_person_id, dedupe_key,"
+                " festival_task_id, created_at) VALUES ('FESTIVAL_TASK_ASSIGNED', 4,"
+                " 'export-festival-1', 1, ?)",
+                (NOW,),
+            )
+    finally:
+        connection.close()
+    destination = tmp_path / "export-new-tables"
+
+    export_database(database, destination=destination, masked=True, exported_at=NOW)
+
+    text = _all_text(destination)
+    assert PHONE not in text
+    assert EMAIL not in text
+    assert "[PHONE]" in text
+    assert "[EMAIL]" in text
+    manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
+    names = set(manifest["datasets"])
+    assert {
+        "announcement_audience_verticals",
+        "consent_records",
+        "fco_ah_contact_lookups",
+        "festival_tasks",
+        "festival_task_history",
+        "person_corrections",
+        "roster_override_audit",
+        "task_escalations",
+        "task_escalation_actions",
+    } <= names
+    assignees = json.loads(
+        (destination / "task_assignees.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert assignees["assigned_by_person_id"] == 2
+    announcement_row = json.loads(
+        (destination / "announcements.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert announcement_row["content"] == "Mail [EMAIL]"
+    notification_row = json.loads(
+        (destination / "notifications.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert "festival_task_id" in notification_row
+    assert "festival_task_history_id" in notification_row
+
+
 def test_masked_export_contains_no_personal_text_or_credentials(
     tmp_path: Path,
 ) -> None:

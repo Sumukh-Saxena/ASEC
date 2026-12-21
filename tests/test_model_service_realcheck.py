@@ -467,6 +467,38 @@ def test_mask_pii_masks_contact_and_government_shapes_only() -> None:
     assert original.startswith("Mail a.b+tag@example.test")
 
 
+def test_model_service_masking_matches_backend_masking_rules() -> None:
+    """real_dataset carries a copy of the backend masking rules; it must not drift.
+
+    model_service stays standalone, so the patterns are duplicated from
+    backend/masking.py. Both the pattern list and the behaviour on synthetic
+    shapes must stay identical, or realcheck could send unmasked personal data
+    to a model that the backend would have masked.
+    """
+    from backend.masking import _REPLACEMENTS
+    from backend.masking import mask_pii as backend_mask_pii
+    from model_service.real_dataset import _PII_RULES
+
+    assert [pattern.pattern for pattern, _ in _PII_RULES] == [
+        pattern.pattern for pattern, _ in _REPLACEMENTS
+    ]
+    samples = (
+        "Mail a.b+tag@example.test for details",
+        "Roll B25CS1044 and M24EC2001",
+        "Call +91 98765 43210 or 98765-43210 or 9876543210",
+        "Mobile 98765 43210, 98 76 54 32 10, 987 654 3210",
+        "International +7 999 123 45 67",
+        "Prefixed 91-98765-43210 and 0 98765 43210",
+        "Aadhaar 2345 6789 0123 and 234567890123",
+        "PAN ABCDE1234F",
+        "Date 15/01/2026 at 10:00 and id 123456789012345678",
+        "Adjacent 960961 9999 must not merge",
+        "Plain chatter ok thanks",
+    )
+    for sample in samples:
+        assert mask_pii(sample) == backend_mask_pii(sample), sample
+
+
 def test_realcheck_dry_run_metrics_ground_truth_and_state_resume(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -531,7 +563,7 @@ def test_realcheck_dry_run_metrics_ground_truth_and_state_resume(
         assert forbidden not in output
 
     saved = json.loads(state.read_text(encoding="utf-8"))
-    assert saved["version"] == 1
+    assert saved["version"] == 2
     assert saved["kind"] == "realcheck"
     entries = saved["entries"]
     assert len(entries) == 17
@@ -862,12 +894,16 @@ def test_realcheck_resume_skips_completed_model_calls(
     assert first_requests
     capsys.readouterr()
 
-    def fail_if_called(
+    def resume_responder(
         method: str, path: str, payload: dict[str, Any] | None
     ) -> FakeOllamaResponse:
+        if method == "GET" and path == "/api/tags":
+            return FakeOllamaResponse(
+                body={"models": [{"name": MODEL, "model": MODEL, "digest": DIGEST}]}
+            )
         raise AssertionError(f"unexpected model request: {method} {path}")
 
-    with FakeOllama(responder=fail_if_called) as upstream:
+    with FakeOllama(responder=resume_responder) as upstream:
         assert (
             run_realcheck(
                 tasks=str(tasks),
@@ -878,9 +914,9 @@ def test_realcheck_resume_skips_completed_model_calls(
             )
             == 0
         )
-        second_requests = list(upstream.requests)
+        second_paths = [item["path"] for item in upstream.requests]
     capsys.readouterr()
-    assert second_requests == []
+    assert second_paths == ["/api/tags"]
 
 
 def test_realcheck_records_failures_without_marking_invalid_as_irrelevant(
@@ -1006,21 +1042,11 @@ def test_realcheck_records_failures_without_marking_invalid_as_irrelevant(
     output = capsys.readouterr().out
     saved = json.loads(state.read_text(encoding="utf-8"))
     entries = list(saved["entries"].values())
-    assert len(entries) == 7
-    valid_entries = [entry for entry in entries if entry["valid"] is True]
-    invalid_entries = [entry for entry in entries if entry["valid"] is False]
-    assert len(valid_entries) == 2
-    assert all("decisions" in entry for entry in valid_entries)
-    assert len(invalid_entries) == 5
-    error_counts: dict[str, int] = {}
-    for entry in invalid_entries:
-        error_counts[entry["error"]] = error_counts.get(entry["error"], 0) + 1
-    assert error_counts == {
-        "invalid_json": 1,
-        "schema": 2,
-        "upstream": 1,
-        "timeout": 1,
-    }
+    # Only successful calls are cached; the five failures are reported for
+    # this run but never persisted and will be retried on resume.
+    assert len(entries) == 2
+    assert all(entry["valid"] is True for entry in entries)
+    assert all("decisions" in entry for entry in entries)
     # Failure table distinguishes stage and failure kind.
     assert "| synthetic-model:1b | isolated | relevance | 6 | 2 | 1 | 1 | 1 | 1 | 0 |" in output
     assert "| synthetic-model:1b | isolated | proposals | 1 | 0 | 0 | 1 | 0 | 0 | 0 |" in output
@@ -1030,6 +1056,261 @@ def test_realcheck_records_failures_without_marking_invalid_as_irrelevant(
     ) in output
     assert "not json at all" not in output
     assert "Synthetic description" not in output
+
+
+def _all_irrelevant_responder(
+    method: str, path: str, payload: dict[str, Any] | None
+) -> FakeOllamaResponse:
+    if method == "GET" and path == "/api/tags":
+        return FakeOllamaResponse(
+            body={"models": [{"name": MODEL, "model": MODEL, "digest": DIGEST}]}
+        )
+    if method == "POST" and path == "/api/chat":
+        assert payload is not None
+        data = _user_data({"body": payload})
+        output = {
+            "decisions": [
+                {"message_id": item["message_id"], "decision": "IRRELEVANT"}
+                for item in data["messages"]
+            ]
+        }
+        return FakeOllamaResponse(
+            body={
+                "model": MODEL,
+                "message": {"role": "assistant", "content": json.dumps(output)},
+                "done": True,
+            }
+        )
+    return FakeOllamaResponse(status=404, body={"error": "not found"})
+
+
+def _invalid_json_responder(
+    method: str, path: str, payload: dict[str, Any] | None
+) -> FakeOllamaResponse:
+    del payload
+    if method == "GET" and path == "/api/tags":
+        return FakeOllamaResponse(
+            body={"models": [{"name": MODEL, "model": MODEL, "digest": DIGEST}]}
+        )
+    if method == "POST" and path == "/api/chat":
+        return FakeOllamaResponse(
+            body={
+                "model": MODEL,
+                "message": {"role": "assistant", "content": "not json at all"},
+                "done": True,
+            }
+        )
+    return FakeOllamaResponse(status=404, body={"error": "not found"})
+
+
+def _chats(upstream: FakeOllama) -> int:
+    return sum(1 for item in upstream.requests if item["path"] == "/api/chat")
+
+
+def test_realcheck_failed_calls_are_not_persisted_and_retry_on_resume(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks, negatives = _synthetic_files(tmp_path)
+    state = tmp_path / "realcheck-retry-state.json"
+    with FakeOllama(responder=_invalid_json_responder) as upstream:
+        assert (
+            run_realcheck(
+                tasks=str(tasks),
+                negatives=str(negatives),
+                models=MODEL,
+                state=str(state),
+                env={"MODEL_SERVICE_OLLAMA_URL": upstream.url},
+            )
+            == 0
+        )
+        assert _chats(upstream) == 9
+    capsys.readouterr()
+    assert not state.exists()
+
+    with FakeOllama(responder=_all_irrelevant_responder) as upstream:
+        assert (
+            run_realcheck(
+                tasks=str(tasks),
+                negatives=str(negatives),
+                models=MODEL,
+                state=str(state),
+                env={"MODEL_SERVICE_OLLAMA_URL": upstream.url},
+            )
+            == 0
+        )
+        assert _chats(upstream) == 9
+    capsys.readouterr()
+    entries = json.loads(state.read_text(encoding="utf-8"))["entries"]
+    assert len(entries) == 9
+    assert all(entry["valid"] is True for entry in entries.values())
+
+
+def test_realcheck_stale_failed_entries_are_recomputed_and_removed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks, negatives = _synthetic_files(tmp_path)
+    state = tmp_path / "realcheck-stale-state.json"
+    with FakeOllama(responder=_all_irrelevant_responder) as upstream:
+        assert (
+            run_realcheck(
+                tasks=str(tasks),
+                negatives=str(negatives),
+                models=MODEL,
+                state=str(state),
+                env={"MODEL_SERVICE_OLLAMA_URL": upstream.url},
+            )
+            == 0
+        )
+    capsys.readouterr()
+
+    def poison_failures() -> dict[str, Any]:
+        saved = json.loads(state.read_text(encoding="utf-8"))
+        for entry in saved["entries"].values():
+            entry.clear()
+            entry.update(
+                {
+                    "valid": False,
+                    "latency_ms": 7,
+                    "error": "schema",
+                    "model_version": None,
+                }
+            )
+        state.write_text(json.dumps(saved), encoding="utf-8")
+        return saved
+
+    poison_failures()
+    with FakeOllama(responder=_all_irrelevant_responder) as upstream:
+        assert (
+            run_realcheck(
+                tasks=str(tasks),
+                negatives=str(negatives),
+                models=MODEL,
+                state=str(state),
+                env={"MODEL_SERVICE_OLLAMA_URL": upstream.url},
+            )
+            == 0
+        )
+        assert _chats(upstream) == 9
+    capsys.readouterr()
+    repaired = json.loads(state.read_text(encoding="utf-8"))["entries"]
+    assert len(repaired) == 9
+    assert all(entry["valid"] is True for entry in repaired.values())
+
+    poison_failures()
+    with FakeOllama(responder=_invalid_json_responder) as upstream:
+        assert (
+            run_realcheck(
+                tasks=str(tasks),
+                negatives=str(negatives),
+                models=MODEL,
+                state=str(state),
+                env={"MODEL_SERVICE_OLLAMA_URL": upstream.url},
+            )
+            == 0
+        )
+        assert _chats(upstream) == 9
+    capsys.readouterr()
+    # Dirty tracking must persist the removal of stale failure entries even
+    # though every retried call failed again.
+    assert json.loads(state.read_text(encoding="utf-8"))["entries"] == {}
+
+
+def test_realcheck_proposal_failure_is_not_persisted_and_retries_on_resume(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    document = _canonical_document(
+        dataset_id="proposal-retry",
+        dataset_version="1",
+        metadata={
+            "vertical_name": "Operations",
+            "categories": {"supply": {"description": None, "requires_context": False}},
+            "roles": {"LEAD": {"description": None}},
+            "relevance_labels": {"ACCEPT": True},
+            "assignment_modes": {"DIRECT": "EXPLICIT"},
+        },
+        records=[
+            {
+                "id": "r1",
+                "date": "2026-01-20",
+                "sender": {"id": "P1", "role": "LEAD"},
+                "content": "Please set up the synthetic stall",
+                "annotations": {
+                    "relevance": "ACCEPT",
+                    "assignment_mode": "DIRECT",
+                    "category": "supply",
+                },
+            }
+        ],
+    )
+    dataset = write_canonical_dataset(document, tmp_path / "proposal-retry.json")
+    state = tmp_path / "proposal-retry-state.json"
+
+    def make_responder(*, fail_proposals: bool) -> Any:
+        def responder(
+            method: str, path: str, payload: dict[str, Any] | None
+        ) -> FakeOllamaResponse:
+            if method == "GET" and path == "/api/tags":
+                return FakeOllamaResponse(
+                    body={"models": [{"name": MODEL, "model": MODEL, "digest": DIGEST}]}
+                )
+            if method == "POST" and path == "/api/chat":
+                assert payload is not None
+                data = _user_data({"body": payload})
+                if "candidate_messages" in data:
+                    if fail_proposals:
+                        return FakeOllamaResponse(status=503, body={"error": "upstream"})
+                    primary = data["candidate_messages"][0]["message_id"]
+                    output: dict[str, Any] = {"proposals": [_proposal_for(primary, data)]}
+                else:
+                    output = {
+                        "decisions": [
+                            {"message_id": item["message_id"], "decision": "RELEVANT"}
+                            for item in data["messages"]
+                        ]
+                    }
+                return FakeOllamaResponse(
+                    body={
+                        "model": MODEL,
+                        "message": {"role": "assistant", "content": json.dumps(output)},
+                        "done": True,
+                    }
+                )
+            return FakeOllamaResponse(status=404, body={"error": "not found"})
+
+        return responder
+
+    with FakeOllama(responder=make_responder(fail_proposals=True)) as upstream:
+        assert (
+            run_realcheck(
+                dataset=str(dataset),
+                models=MODEL,
+                state=str(state),
+                env={"MODEL_SERVICE_OLLAMA_URL": upstream.url},
+            )
+            == 0
+        )
+        assert _chats(upstream) == 2
+    capsys.readouterr()
+    first = json.loads(state.read_text(encoding="utf-8"))["entries"]
+    assert len(first) == 1
+    assert all(entry["valid"] is True for entry in first.values())
+
+    with FakeOllama(responder=make_responder(fail_proposals=False)) as upstream:
+        assert (
+            run_realcheck(
+                dataset=str(dataset),
+                models=MODEL,
+                state=str(state),
+                env={"MODEL_SERVICE_OLLAMA_URL": upstream.url},
+            )
+            == 0
+        )
+        assert [item["path"] for item in upstream.requests] == ["/api/tags", "/api/chat"]
+    capsys.readouterr()
+    second = json.loads(state.read_text(encoding="utf-8"))["entries"]
+    assert len(second) == 2
+    assert all(entry["valid"] is True for entry in second.values())
+    assert any("proposals" in entry for entry in second.values())
 
 
 def test_realcheck_cli_malformed_input_reports_file_and_line_and_exits_two(
@@ -1123,6 +1404,20 @@ def test_realcheck_validation_and_state_errors(tmp_path: Path) -> None:
             state=str(state),
             env={},
         )
+    for payload in (
+        {"version": 1, "kind": "realcheck", "entries": {}},
+        {"version": 2, "kind": "compare", "entries": {}},
+        {"version": 2, "entries": {}},
+    ):
+        state.write_text(json.dumps(payload), encoding="utf-8")
+        with pytest.raises(ConfigError, match="state file has an invalid shape"):
+            run_realcheck(
+                tasks=str(tasks),
+                negatives=str(negatives),
+                dry_run=True,
+                state=str(state),
+                env={},
+            )
 
 
 def test_realcheck_cli_accepts_models_list_in_dry_run(
@@ -1677,12 +1972,16 @@ def test_canonical_dataset_versions_have_distinct_identity_and_cached_state(
     assert "Dataset identity: `versioned-eval@2`" in output_v2
     assert len(json.loads(state.read_text(encoding="utf-8"))["entries"]) == 2
 
-    def fail_if_called(
+    def tags_only(
         method: str, path_: str, payload: dict[str, Any] | None
     ) -> FakeOllamaResponse:
+        if method == "GET" and path_ == "/api/tags":
+            return FakeOllamaResponse(
+                body={"models": [{"name": MODEL, "model": MODEL, "digest": DIGEST}]}
+            )
         raise AssertionError(f"unexpected model request: {method} {path_}")
 
-    with FakeOllama(responder=fail_if_called) as upstream:
+    with FakeOllama(responder=tags_only) as upstream:
         assert (
             run_realcheck(
                 dataset=str(path),
@@ -1692,7 +1991,7 @@ def test_canonical_dataset_versions_have_distinct_identity_and_cached_state(
             )
             == 0
         )
-        assert list(upstream.requests) == []
+        assert [item["path"] for item in upstream.requests] == ["/api/tags"]
     capsys.readouterr()
     assert len(json.loads(state.read_text(encoding="utf-8"))["entries"]) == 2
 
@@ -1753,3 +2052,58 @@ def test_canonical_dataset_loader_rejects_unsupported_schema_and_unknown_annotat
         bad_path.write_text(json.dumps(bad), encoding="utf-8")
         with pytest.raises(DatasetError, match=message):
             load_canonical_dataset(bad_path)
+
+
+def test_realcheck_checkpoints_once_per_completed_case(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import model_service.realcheck as realcheck_module
+
+    tasks, negatives = _synthetic_files(tmp_path)
+    export = _synthetic_export(tmp_path)
+    state = tmp_path / "batched-state.json"
+    real_save = realcheck_module._save_state
+    sizes: list[int] = []
+
+    def counted_save(path: Path, entries: Any) -> None:
+        sizes.append(len(entries))
+        real_save(path, entries)
+
+    monkeypatch.setattr(realcheck_module, "_save_state", counted_save)
+    assert (
+        run_realcheck(
+            tasks=str(tasks),
+            negatives=str(negatives),
+            dry_run=True,
+            state=str(state),
+            whatsapp_export=str(export),
+            context_window=1,
+            env={},
+        )
+        == 0
+    )
+    capsys.readouterr()
+    # 10 records = 10 cases; 17 stage entries. One atomic write per completed
+    # case, not one per stage call (which would rewrite the file 17 times).
+    assert sizes[-1] == 17
+    assert len(sizes) == 10
+    assert sizes == sorted(set(sizes))
+
+    sizes.clear()
+    assert (
+        run_realcheck(
+            tasks=str(tasks),
+            negatives=str(negatives),
+            dry_run=True,
+            state=str(state),
+            whatsapp_export=str(export),
+            context_window=1,
+            env={},
+        )
+        == 0
+    )
+    capsys.readouterr()
+    # A fully cached resume changes nothing and writes nothing.
+    assert sizes == []

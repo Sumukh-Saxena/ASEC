@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from tests.api_fixtures import (  # noqa: E402
+    NOW,
     VOLUNTEER2_ROLL,
     VOLUNTEER_ROLL,
     ApiHarness,
@@ -86,6 +87,8 @@ def test_unread_only_filters_after_a_read(harness: ApiHarness) -> None:
     )
     assert marked.status == 200
     assert marked.json() == {"notification_id": notification_id, "read": True}
+    listed = harness.call("GET", "/notifications", headers=headers).json()
+    assert listed["notifications"][0]["read_at"] == NOW
     assert harness.call(
         "GET", "/notifications?unread_only=true", headers=headers
     ).json()["notifications"] == []

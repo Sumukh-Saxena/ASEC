@@ -27,6 +27,10 @@ class Engine:
 
             self.backend = OllamaBackend(settings)
 
+    def model_version(self) -> str:
+        """Resolve the backend's model version once before cache lookups."""
+        return self.backend.model_version()
+
     def process(self, stage: str, validated_input: dict[str, Any]) -> dict[str, Any]:
         raw_output, model_version = self.backend.generate(
             stage, validated_input, self.prompts[stage]

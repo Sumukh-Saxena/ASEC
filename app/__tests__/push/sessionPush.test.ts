@@ -146,4 +146,66 @@ describe('session lifecycle with push', () => {
     await expect(controller.verifyCode('R1', '123456')).resolves.toBeUndefined();
     expect(controller.getState().status).toBe('signedIn');
   });
+
+  it('deactivates push before clearing on the central 401 hook', async () => {
+    const api = makeApi();
+    const push = makePush();
+    const { controller, store } = await signedIn(api, push);
+    push.signOut.mockImplementationOnce(async () => {
+      expect(await store.load()).toBe(TOKEN);
+    });
+
+    await controller.handleUnauthorized();
+
+    expect(push.signOut).toHaveBeenCalledWith(TOKEN);
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
+  });
+
+  it('deactivates push when restore hits a 401', async () => {
+    const api = makeApi();
+    (api.me as jest.Mock).mockRejectedValueOnce(
+      new ApiError('unauthorized', 401),
+    );
+    const push = makePush();
+    const store = new SessionStore(new MemorySecureStorage());
+    await store.save(TOKEN);
+    const controller = new SessionController({ api, store, push });
+
+    await controller.restore();
+
+    expect(push.signOut).toHaveBeenCalledWith(TOKEN);
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
+  });
+
+  it('deactivates push when the post-sign-in GET /me hits a 401', async () => {
+    const api = makeApi();
+    (api.me as jest.Mock).mockRejectedValueOnce(
+      new ApiError('unauthorized', 401),
+    );
+    const push = makePush();
+    const store = new SessionStore(new MemorySecureStorage());
+    const controller = new SessionController({ api, store, push });
+
+    await expect(controller.verifyCode('R1', '123456')).rejects.toBeInstanceOf(
+      ApiError,
+    );
+
+    expect(push.signOut).toHaveBeenCalledWith(TOKEN);
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
+  });
+
+  it('still clears the session when push sign-out fails on a 401', async () => {
+    const api = makeApi();
+    const push = makePush();
+    push.signOut.mockRejectedValueOnce(new Error('network'));
+    const { controller, store } = await signedIn(api, push);
+
+    await controller.handleUnauthorized();
+
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
+  });
 });

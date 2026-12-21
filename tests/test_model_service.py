@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import urllib.error
 import urllib.request
 from typing import Any
@@ -23,11 +24,13 @@ from backend.relevance import (
     ContextMessage,
     RelevanceRequest,
 )
+from model_service.config import load_settings
 from model_service.schemas import (
     OutputError,
     validate_model_proposals,
     validate_model_relevance,
 )
+from model_service.server import create_server
 from tests.model_service_helpers import running_model_service
 
 TS = "2026-01-01T10:00:00+00:00"
@@ -494,3 +497,97 @@ def test_logs_never_contain_message_text_ids_or_token(
         assert "987654321" not in logs
         for forbidden in ("decisions", "RELEVANT", "IRRELEVANT"):
             assert forbidden not in logs
+
+
+def test_request_is_logged_once_before_response_sent_without_sensitive_data(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    token = "synthetic-secret-token-logging"
+    marker = "SYNTHETIC_PAYLOAD_MARKER_logging"
+    settings = load_settings(
+        {"MODEL_SERVICE_MODE": "fake", "MODEL_SERVICE_API_KEY": token}
+    )
+    server = create_server(settings)
+    snapshots: list[tuple[int, list[str]]] = []
+    original_send = server.RequestHandlerClass._send_json
+
+    def recording_send(handler: Any, status: int, payload: object) -> None:
+        snapshots.append(
+            (
+                status,
+                [
+                    record.getMessage()
+                    for record in caplog.records
+                    if record.name == "model_service"
+                ],
+            )
+        )
+        original_send(handler, status, payload)
+
+    monkeypatch.setattr(server.RequestHandlerClass, "_send_json", recording_send)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+        request_input = _relevance_input([11])
+        request_input["messages"][0]["masked_content"] = f"Need help with {marker}"
+        valid_body = json.dumps(
+            {
+                "function": "relevance",
+                "contract_version": "1",
+                "model_id": MODEL_ID,
+                "prompt_version": PROMPT_VERSION,
+                "input": request_input,
+            }
+        ).encode("utf-8")
+        cases = [
+            (
+                200,
+                valid_body,
+                {"Authorization": f"Bearer {token}"},
+                1,
+            ),
+            (
+                400,
+                b"{" + marker.encode("utf-8"),
+                {"Authorization": f"Bearer {token}"},
+                0,
+            ),
+            (401, valid_body, None, 0),
+        ]
+        with caplog.at_level(logging.INFO, logger="model_service"):
+            for expected_status, body, headers, expected_messages in cases:
+                caplog.clear()
+                before = len(snapshots)
+                status, _ = _http_post(f"{base_url}/v1/relevance", body, headers=headers)
+                assert status == expected_status
+                assert len(snapshots) == before + 1
+                snapshot_status, logs_at_send = snapshots[-1]
+                assert snapshot_status == expected_status
+                # The complete request record is already emitted before the
+                # response bytes are handed to _send_json.
+                assert len(logs_at_send) == 1
+                message = logs_at_send[0]
+                assert message.startswith("model_service request stage=relevance ")
+                assert f"status={expected_status} " in message
+                assert f"messages={expected_messages} " in message
+                after = [
+                    record.getMessage()
+                    for record in caplog.records
+                    if record.name == "model_service"
+                ]
+                assert after == logs_at_send
+                for forbidden in (
+                    token,
+                    marker,
+                    "decisions",
+                    "RELEVANT",
+                    "IRRELEVANT",
+                    "Synthetic Sender",
+                ):
+                    assert forbidden not in message
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

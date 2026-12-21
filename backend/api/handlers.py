@@ -2026,6 +2026,7 @@ def mark_notification_read(
                         state.connection,
                         notification_id,
                         person_id=person.person_id,
+                        now=state.now,
                     ),
                 },
             )

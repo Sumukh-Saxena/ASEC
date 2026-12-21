@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from model_service.errors import ConfigError
 
@@ -47,7 +47,7 @@ class GoldenCase:
     expected_proposals: tuple[ExpectedProposal, ...]
 
 
-def _is_int(value: object) -> bool:
+def _is_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
@@ -126,7 +126,7 @@ def _load_case(path: Path) -> GoldenCase:
         mode = item.get("assignment_mode")
         contains = item.get("assignee_contains")
         task_type = item.get("task_type")
-        if primary not in relevant:
+        if not _is_int(primary) or primary not in relevant:
             raise ConfigError(f"golden primary id is not relevant: {case_id}")
         if ptype not in ALLOWED_PTYPES or mode not in ALLOWED_MODES:
             raise ConfigError(f"golden proposal enum is invalid: {case_id}")
