@@ -1099,23 +1099,52 @@ def _set_delivery_state(
     connection: sqlite3.Connection, notification_id: int, state: str
 ) -> None:
     connection.execute(
-        "UPDATE notification SET delivery_state = ? WHERE id = ?",
+        "UPDATE notification SET delivery_state = ?, claimed_at = NULL WHERE id = ?",
         (state, notification_id),
     )
 
 
-def _recover_sending(
-    connection: sqlite3.Connection, *, now: str, settings: NotificationSettings
-) -> None:
-    """Close claims left behind by a worker that died between send and update.
+@dataclass(frozen=True)
+class _Claim:
+    notification_id: int
+    attempt_number: int
+    claimed_at: str
 
-    The lost send is recorded as a failed attempt, so the duplicate is visible
-    in the attempt ledger (the plan's at-least-once caveat).
+
+def _recover_sending(
+    connection: sqlite3.Connection,
+    *,
+    now: str,
+    settings: NotificationSettings,
+) -> None:
+    """Return claims abandoned by a crashed worker to PENDING.
+
+    A live claim is protected by its ``claimed_at`` lease: another worker must
+    not reset a row that is currently being delivered. Only rows whose claim is
+    older than ``settings.claim_lease_seconds`` (or legacy rows with no claim
+    timestamp) are recovered. The provider call happens outside any
+    transaction, so a crash between send and the state update leaves an
+    ambiguous SENDING row: the message may or may not have been delivered.
+    Recovery records that as a failed attempt (visible in the attempt ledger)
+    and always returns the row to PENDING, even when this was the configured
+    final attempt, so an ambiguous delivery is retried instead of being
+    silently dropped. Delivery is therefore at-least-once; a duplicate
+    provider send is possible and is made explicit in the attempt ledger.
     """
+    cutoff = _parse_time(now) - timedelta(seconds=settings.claim_lease_seconds)
     rows = connection.execute(
-        "SELECT id FROM notification WHERE delivery_state = 'SENDING' ORDER BY id"
+        "SELECT id, claimed_at FROM notification"
+        " WHERE delivery_state = 'SENDING' ORDER BY id"
     ).fetchall()
     for row in rows:
+        raw_claimed_at = row["claimed_at"]
+        if raw_claimed_at is not None:
+            try:
+                claimed_at = _parse_time(str(raw_claimed_at))
+            except ValueError:
+                claimed_at = None
+            if claimed_at is not None and claimed_at > cutoff:
+                continue
         notification_id = int(row["id"])
         attempt_number = _next_attempt_number(connection, notification_id)
         _insert_attempt(
@@ -1126,12 +1155,7 @@ def _recover_sending(
             error="WORKER_CRASH_AFTER_SEND",
             recorded_at=now,
         )
-        state = (
-            "EXHAUSTED"
-            if attempt_number >= settings.max_attempts
-            else "PENDING"
-        )
-        _set_delivery_state(connection, notification_id, state)
+        _set_delivery_state(connection, notification_id, "PENDING")
 
 
 def _backoff_elapsed(
@@ -1163,7 +1187,7 @@ def _claim(
     limit: int,
     now: str,
     settings: NotificationSettings,
-) -> list[tuple[int, int]]:
+) -> list[_Claim]:
     """Select, backoff-filter and claim rows in one BEGIN IMMEDIATE transaction."""
     with transaction(connection):
         _recover_sending(connection, now=now, settings=settings)
@@ -1172,7 +1196,7 @@ def _claim(
             " WHERE delivery_state IN ('PENDING', 'FAILED')"
             " ORDER BY created_at, id"
         ).fetchall()
-        claimed: list[tuple[int, int]] = []
+        claimed: list[_Claim] = []
         for row in rows:
             if len(claimed) >= limit:
                 break
@@ -1182,14 +1206,18 @@ def _claim(
             ):
                 continue
             cursor = connection.execute(
-                "UPDATE notification SET delivery_state = 'SENDING'"
+                "UPDATE notification SET delivery_state = 'SENDING', claimed_at = ?"
                 " WHERE id = ? AND delivery_state IN ('PENDING', 'FAILED')",
-                (notification_id,),
+                (now, notification_id),
             )
             if cursor.rowcount != 1:
                 continue
             claimed.append(
-                (notification_id, _next_attempt_number(connection, notification_id))
+                _Claim(
+                    notification_id=notification_id,
+                    attempt_number=_next_attempt_number(connection, notification_id),
+                    claimed_at=now,
+                )
             )
         return claimed
 
@@ -1234,13 +1262,31 @@ def _finish(
     *,
     notification_id: int,
     attempt_number: int,
+    claimed_at: str,
     outcome: str,
     state: str,
     error: str | None,
     now: str,
     deactivate_token: tuple[int, str] | None = None,
-) -> None:
+) -> bool:
+    """Record an attempt only while this worker still owns the claim.
+
+    If the lease expired and another worker recovered/re-claimed the row while
+    the provider call was running, this stale worker must not insert a second
+    attempt with a colliding number or overwrite the new owner's state.
+    """
     with transaction(connection):
+        row = connection.execute(
+            "SELECT delivery_state, claimed_at FROM notification WHERE id = ?",
+            (notification_id,),
+        ).fetchone()
+        if (
+            row is None
+            or str(row["delivery_state"]) != "SENDING"
+            or row["claimed_at"] is None
+            or str(row["claimed_at"]) != claimed_at
+        ):
+            return False
         _insert_attempt(
             connection,
             notification_id=notification_id,
@@ -1257,6 +1303,7 @@ def _finish(
                 " WHERE person_id = ? AND token = ? AND provider = 'FCM' AND active = 1",
                 (person_id, token),
             )
+        return True
 
 
 def deliver_pending(
@@ -1289,52 +1336,57 @@ def deliver_pending(
     sent = 0
     retrying = 0
     exhausted = 0
-    for notification_id, attempt_number in claimed:
+    for claim in claimed:
+        notification_id = claim.notification_id
+        attempt_number = claim.attempt_number
         row = _notification_row(connection, notification_id)
         recipient_id = int(row["recipient_person_id"])
         person = connection.execute(
             "SELECT active FROM person WHERE id = ?", (recipient_id,)
         ).fetchone()
         if person is None or int(person["active"]) != 1:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="NO_ENDPOINT",
                 state="EXHAUSTED",
                 error="RECIPIENT_INACTIVE",
                 now=current,
-            )
-            exhausted += 1
+            ):
+                exhausted += 1
             continue
 
         token = _active_endpoint_token(connection, recipient_id)
         if token is None:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="NO_ENDPOINT",
                 state="EXHAUSTED",
                 error="NO_ACTIVE_ENDPOINT",
                 now=current,
-            )
-            exhausted += 1
+            ):
+                exhausted += 1
             continue
 
         try:
             view = render_notification(connection, notification_id)
         except NotificationRenderError:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="FAILED",
                 state="EXHAUSTED",
                 error="RENDER_ERROR",
                 now=current,
-            )
-            exhausted += 1
+            ):
+                exhausted += 1
             continue
 
         try:
@@ -1351,31 +1403,34 @@ def deliver_pending(
             deactivate = (
                 (recipient_id, token) if _is_invalid_token_error(error) else None
             )
-            _finish(
+            finished = _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="FAILED",
                 state="EXHAUSTED" if terminal else "FAILED",
                 error=_sanitized_push_error(error),
                 now=current,
                 deactivate_token=deactivate,
             )
-            if terminal:
-                exhausted += 1
-            else:
-                retrying += 1
+            if finished:
+                if terminal:
+                    exhausted += 1
+                else:
+                    retrying += 1
         else:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="SENT",
                 state="SENT",
                 error=None,
                 now=current,
-            )
-            sent += 1
+            ):
+                sent += 1
 
     return DeliveryBatch(
         attempted=len(claimed),

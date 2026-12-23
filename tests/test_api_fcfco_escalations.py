@@ -250,6 +250,134 @@ def test_uninvolved_or_disallowed_people_cannot_raise(
     assert count(harness.database, "task_escalation") == 0
 
 
+def test_an_uninvolved_raise_is_recorded(tmp_path: Path) -> None:
+    """FR-AUT-06: the per-object involvement refusal is audited."""
+    harness = _harness(tmp_path)
+    _, request_id = _pending_request(harness)
+
+    assert _raise(
+        harness, OTHER_AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id
+    ).status == 403
+
+    rows = query(
+        harness.database,
+        "SELECT operation, subject_type, subject_id, reason"
+        " FROM authorization_denial ORDER BY id",
+    )
+    assert [
+        (row["operation"], row["subject_type"], row["subject_id"], row["reason"])
+        for row in rows
+    ] == [
+        ("COORDINATION_ESCALATION_RAISE", "TASK_ESCALATION", request_id, "NOT_INVOLVED")
+    ]
+
+
+def test_a_direct_non_head_or_ah_raise_is_recorded(tmp_path: Path) -> None:
+    """FR-AUT-06: a direct service call by an active FC is still audited."""
+    from backend import festival_escalations
+
+    harness = _harness(tmp_path)
+    _, request_id = _pending_request(harness)
+    connection = connect(harness.database)
+    try:
+        with pytest.raises(
+            festival_escalations.FestivalEscalationAuthorizationError
+        ) as excinfo:
+            festival_escalations.raise_escalation(
+                connection,
+                actor_person_id=FC_ID,
+                item_type="APPROVAL_REQUEST",
+                item_id=request_id,
+                title="FC cannot raise",
+                description=None,
+                now=NOW,
+            )
+    finally:
+        connection.close()
+    assert str(excinfo.value) == "NOT_HEAD_OR_AH"
+    rows = query(
+        harness.database,
+        "SELECT operation, subject_type, subject_id, reason"
+        " FROM authorization_denial ORDER BY id",
+    )
+    assert [
+        (row["operation"], row["subject_type"], row["subject_id"], row["reason"])
+        for row in rows
+    ] == [
+        (
+            "COORDINATION_ESCALATION_RAISE",
+            "TASK_ESCALATION",
+            request_id,
+            "NOT_HEAD_OR_AH",
+        )
+    ]
+
+
+def test_direct_escalation_refusals_are_recorded_and_terminal_state_is_final(
+    tmp_path: Path,
+) -> None:
+    """FR-AUT-06 and S3: service-boundary refusals are audited; terminal stays final."""
+    from backend import festival_escalations
+
+    harness = _harness(tmp_path)
+    _, request_id = _pending_request(harness)
+    raised = _raise(
+        harness, AH_ROLL, item_type="APPROVAL_REQUEST", item_id=request_id
+    )
+    escalation_id = int(raised.json()["escalation"]["id"])
+    connection = connect(harness.database)
+    try:
+        with pytest.raises(
+            festival_escalations.FestivalEscalationAuthorizationError
+        ):
+            festival_escalations.advance_escalation(
+                connection,
+                escalation_id,
+                actor_person_id=FC_ID,
+                new_status="RECEIVED",
+                now=NOW,
+            )
+        with pytest.raises(
+            festival_escalations.FestivalEscalationAuthorizationError
+        ):
+            festival_escalations.advance_escalation(
+                connection,
+                escalation_id,
+                actor_person_id=9999,
+                new_status="RECEIVED",
+                now=NOW,
+            )
+        for status in ("RECEIVED", "UNDER_REVIEW", "COORDINATION_IN_PROGRESS", "RESOLVED"):
+            festival_escalations.advance_escalation(
+                connection,
+                escalation_id,
+                actor_person_id=FCO_ID,
+                new_status=status,
+                now=NOW,
+            )
+        with pytest.raises(festival_escalations.FestivalEscalationIneligibleError):
+            festival_escalations.advance_escalation(
+                connection,
+                escalation_id,
+                actor_person_id=FCO_ID,
+                new_status=None,  # type: ignore[arg-type]
+                now=NOW,
+            )
+    finally:
+        connection.close()
+    rows = query(
+        harness.database,
+        "SELECT operation, subject_id, reason FROM authorization_denial"
+        " WHERE subject_type = 'TASK_ESCALATION' ORDER BY id",
+    )
+    assert [
+        (row["operation"], row["subject_id"], row["reason"]) for row in rows
+    ] == [
+        ("COORDINATION_ESCALATION_STATUS", escalation_id, "NOT_FCO"),
+        ("COORDINATION_ESCALATION_STATUS", escalation_id, "INACTIVE"),
+    ]
+
+
 def test_head_of_responsible_vertical_can_escalate_live_task(tmp_path: Path) -> None:
     harness = _harness(tmp_path)
     task_id = _live_task(harness)

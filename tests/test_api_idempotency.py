@@ -207,6 +207,12 @@ def test_an_expired_key_is_treated_as_new(harness: ApiHarness) -> None:
     assert replay.body == first.body
     assert after_expiry.status == 200
     assert after_expiry.json()["created"] is False
+    rows = query(
+        harness.database,
+        "SELECT created_at, expires_at FROM idempotency_key",
+    )
+    assert len(rows) == 1
+    assert rows[0]["created_at"] == harness.clock.value
 
 
 def test_a_failed_request_is_not_stored_so_a_retry_can_succeed(
@@ -294,6 +300,111 @@ def test_cleanup_keeps_live_rows(harness: ApiHarness) -> None:
     assert json.loads(stored["response_body"])["task_id"] == task_id
 
 
+def test_keyed_operation_and_stored_response_roll_back_together(
+    harness: ApiHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = _open_task(harness)
+    headers = _headers(harness, VOLUNTEER_ROLL)
+
+    def failing_store(*args: object, **kwargs: object) -> bool:
+        raise RuntimeError("simulated store failure")
+
+    monkeypatch.setattr(idempotency, "store", failing_store)
+    response = harness.call("POST", f"/tasks/{task_id}/claims", headers=headers)
+
+    assert response.raised is not None
+    assert isinstance(response.raised, RuntimeError)
+    assert count(harness.database, "task_assignee") == 0
+    assert count(harness.database, "idempotency_key") == 0
+
+
+def test_keyed_failed_authorization_keeps_its_denial_row(
+    harness: ApiHarness,
+) -> None:
+    task_id = make_task(
+        harness.database,
+        source_vertical_id=2,
+        responsible_vertical_id=2,
+        assignment_mode="OPEN",
+        people_needed_unlimited=1,
+    )
+    headers = _headers(harness, VOLUNTEER_ROLL)
+
+    response = harness.call(
+        "POST", f"/tasks/{task_id}/claims", headers=headers
+    )
+
+    assert response.status == 403
+    assert count(harness.database, "idempotency_key") == 0
+    assert count(harness.database, "task_assignee") == 0
+    rows = query(
+        harness.database,
+        "SELECT operation, subject_type, subject_id, reason"
+        " FROM authorization_denial ORDER BY id",
+    )
+    assert [
+        (row["operation"], row["subject_type"], row["subject_id"], row["reason"])
+        for row in rows
+    ] == [("TASK_CLAIM", "TASK", task_id, "NOT_IN_VERTICAL")]
+
+
+def test_concurrent_same_key_requests_execute_the_operation_once(
+    harness: ApiHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import time
+
+    from backend import tasks as task_service
+
+    task_id = _open_task(harness)
+    headers = _headers(harness, VOLUNTEER_ROLL)
+    original_claim = task_service.claim_open_task
+    entered = threading.Event()
+    release = threading.Event()
+    calls: list[int] = []
+    lock = threading.Lock()
+
+    def paused_claim(*args: object, **kwargs: object) -> int:
+        with lock:
+            calls.append(1)
+        entered.set()
+        assert release.wait(timeout=10)
+        return original_claim(*args, **kwargs)
+
+    monkeypatch.setattr(task_service, "claim_open_task", paused_claim)
+    results: list[object] = []
+
+    def first() -> None:
+        results.append(
+            harness.call("POST", f"/tasks/{task_id}/claims", headers=headers)
+        )
+
+    def second() -> None:
+        results.append(
+            harness.call("POST", f"/tasks/{task_id}/claims", headers=headers)
+        )
+
+    first_thread = threading.Thread(target=first)
+    second_thread = threading.Thread(target=second)
+    first_thread.start()
+    assert entered.wait(timeout=10)
+    second_thread.start()
+    time.sleep(0.25)
+    assert second_thread.is_alive()
+    release.set()
+    first_thread.join(timeout=15)
+    second_thread.join(timeout=15)
+    assert not first_thread.is_alive()
+    assert not second_thread.is_alive()
+
+    assert len(calls) == 1
+    assert len(results) == 2
+    assert all(response.status == 201 for response in results)
+    assert results[0].body == results[1].body
+    assert count(harness.database, "task_assignee") == 1
+    assert count(harness.database, "idempotency_key") == 1
+
+
 def test_store_never_writes_a_non_2xx_row(harness: ApiHarness) -> None:
     """The guard is defence in depth; the contract is "only a 2xx is stored"."""
     connection = connect(harness.database)
@@ -313,6 +424,84 @@ def test_store_never_writes_a_non_2xx_row(harness: ApiHarness) -> None:
         connection.close()
     assert stored is False
     assert count(harness.database, "idempotency_key") == 0
+
+
+def test_store_never_overwrites_a_live_row(harness: ApiHarness) -> None:
+    connection = connect(harness.database)
+    try:
+        settings = IdempotencySettings()
+        first = idempotency.store(
+            connection,
+            person_id=4,
+            route_key="TASK_CLAIM",
+            key=KEY,
+            request_hash="a" * 64,
+            status=201,
+            body='{"winner":true}',
+            now=harness.clock.value,
+            settings=settings,
+        )
+        second = idempotency.store(
+            connection,
+            person_id=4,
+            route_key="TASK_CLAIM",
+            key=KEY,
+            request_hash="a" * 64,
+            status=201,
+            body='{"loser":true}',
+            now=harness.clock.value,
+            settings=settings,
+        )
+    finally:
+        connection.close()
+    assert first is True
+    assert second is False
+    stored = query(harness.database, "SELECT response_body FROM idempotency_key")[0]
+    assert stored["response_body"] == '{"winner":true}'
+
+
+def test_store_replaces_an_expired_row_atomically(harness: ApiHarness) -> None:
+    connection = connect(harness.database)
+    try:
+        settings = IdempotencySettings()
+        assert idempotency.store(
+            connection,
+            person_id=4,
+            route_key="TASK_CLAIM",
+            key=KEY,
+            request_hash="a" * 64,
+            status=201,
+            body='{"old":true}',
+            now=harness.clock.value,
+            settings=settings,
+        )
+        later = "2026-11-14T11:00:00+00:00"
+        replaced = idempotency.store(
+            connection,
+            person_id=4,
+            route_key="TASK_CLAIM",
+            key=KEY,
+            request_hash="b" * 64,
+            status=200,
+            body='{"new":true}',
+            now=later,
+            settings=settings,
+        )
+        stored = idempotency.lookup(
+            connection,
+            person_id=4,
+            route_key="TASK_CLAIM",
+            key=KEY,
+            request_hash="b" * 64,
+            now=later,
+        )
+    finally:
+        connection.close()
+    assert replaced is True
+    assert stored is not None
+    assert stored.status == 200
+    assert stored.body == '{"new":true}'
+    assert count(harness.database, "idempotency_key") == 1
 
 
 def test_a_custom_key_length_window_is_configuration(tmp_path: Path) -> None:

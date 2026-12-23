@@ -185,10 +185,8 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
                 " VALUES (2, 4, ?, 'NOT_STARTED', ?, ?)",
                 (f"Call {PHONE}", NOW, NOW),
             )
-            task_id = int(connection.execute("SELECT MAX(id) FROM task").fetchone()[0])
             connection.execute(
-                "UPDATE task_assignee SET assigned_by_person_id = 2 WHERE task_id = ?",
-                (task_id,),
+                "UPDATE task_assignee SET assigned_by_person_id = 2"
             )
             announcement = connection.execute(
                 "INSERT INTO announcement (proposal_id, accepted_by, accepted_at,"
@@ -239,11 +237,119 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
         (destination / "announcements.jsonl").read_text(encoding="utf-8").splitlines()[0]
     )
     assert announcement_row["content"] == "Mail [EMAIL]"
-    notification_row = json.loads(
-        (destination / "notifications.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    notification_rows = [
+        json.loads(line)
+        for line in (destination / "notifications.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    notification_row = next(
+        row for row in notification_rows if row["dedupe_key"] == "export-festival-1"
     )
-    assert "festival_task_id" in notification_row
-    assert "festival_task_history_id" in notification_row
+    assert notification_row["festival_task_id"] == 1
+    assert notification_row["festival_task_history_id"] is None
+
+
+def test_masked_export_preserves_json_structure_and_masks_nested_values(
+    tmp_path: Path,
+) -> None:
+    """JSON-valued columns export as JSON structures with recursive masking."""
+    database = _database(tmp_path)
+    connection = connect(database)
+    try:
+        with connection:
+            message_id = int(
+                connection.execute(
+                    "SELECT MIN(id) FROM source_message"
+                ).fetchone()[0]
+            )
+            connection.execute(
+                "UPDATE source_message SET raw_metadata = ? WHERE id = ?",
+                (
+                    json.dumps(
+                        {
+                            "author": {"email": EMAIL},
+                            "phones": [PHONE, None],
+                            "count": 2,
+                            "active": True,
+                        }
+                    ),
+                    message_id,
+                ),
+            )
+            connection.execute(
+                "UPDATE bucket SET parameters_used = ? WHERE id = 1",
+                (json.dumps({"nested": {"roll": ROLL}, "empty": None}),),
+            )
+            connection.execute(
+                "INSERT INTO replay_batch (source, file_sha256, time_zone,"
+                " started_at, outcome, counts_json)"
+                " VALUES ('synthetic', 'synthetic-sha', 'UTC', ?, 'OK', ?)",
+                (NOW, '{"broken": "' + PHONE),
+            )
+            run_id = connection.execute(
+                "INSERT INTO evaluation_run (function, model_id, model_version,"
+                " prompt_version, dataset_sha256, case_count, started_at,"
+                " metrics_json) VALUES ('RELEVANCE', 'm', '1', 'p1', 'ds', 1,"
+                " ?, ?)",
+                (NOW, json.dumps({"by_vertical": {"PR": {"accuracy": 1.0}}}),),
+            ).lastrowid
+            connection.execute(
+                "INSERT INTO evaluation_case_result (run_id, case_id,"
+                " expected_json, predicted_json, correct)"
+                " VALUES (?, 'case-1', ?, NULL, 1)",
+                (
+                    run_id,
+                    json.dumps(["ok", {"email": EMAIL}, 7, None]),
+                ),
+            )
+    finally:
+        connection.close()
+    destination = tmp_path / "export-json"
+
+    export_database(database, destination=destination, masked=True, exported_at=NOW)
+
+    messages = [
+        json.loads(line)
+        for line in (destination / "source_messages.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    message = next(row for row in messages if row["id"] == message_id)
+    assert message["raw_metadata"] == {
+        "author": {"email": "[EMAIL]"},
+        "phones": ["[PHONE]", None],
+        "count": 2,
+        "active": True,
+    }
+    buckets = [
+        json.loads(line)
+        for line in (destination / "buckets.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert buckets[0]["parameters_used"] == {
+        "nested": {"roll": "[ROLL_NO]"},
+        "empty": None,
+    }
+    replay = json.loads(
+        (destination / "replay_batches.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()[0]
+    )
+    assert isinstance(replay["counts_json"], str)
+    assert PHONE not in replay["counts_json"]
+    assert "[PHONE]" in replay["counts_json"]
+    case = json.loads(
+        (destination / "evaluation_case_results.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()[0]
+    )
+    assert case["expected_json"] == ["ok", {"email": "[EMAIL]"}, 7, None]
+    assert case["predicted_json"] is None
+    assert PHONE not in _all_text(destination)
+    assert EMAIL not in _all_text(destination)
+    assert ROLL not in _all_text(destination)
 
 
 def test_masked_export_contains_no_personal_text_or_credentials(

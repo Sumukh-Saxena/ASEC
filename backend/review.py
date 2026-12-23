@@ -52,6 +52,7 @@ from backend.notification_events import (
 from backend.notification_events import (
     stage_notification as _insert_notification,
 )
+from backend.privacy import ConsentPolicy, is_person_consented
 
 DEFAULT_ADMIN_ROLE_TOKENS = ("Admin",)
 ADMIN_ROLES_CONFIG_KEY = "ADMIN_ROLES"
@@ -2098,12 +2099,101 @@ def reject_proposal(
 # ---------------------------------------------------------------------------
 
 
+def _eval_concerned_people(
+    connection: sqlite3.Connection,
+    *,
+    proposal_id: int,
+    primary_message_id: int,
+) -> tuple[bool, frozenset[int]]:
+    """Collect everyone whose consent FR-REV-08 requires before export.
+
+    Returns ``(complete, person_ids)``. ``complete`` is False when any
+    concerned sender or assignee has no roster person: consent cannot be
+    verified for an unknown person, so the caller fails closed.
+    """
+    complete = True
+    people: set[int] = set()
+
+    message_rows = connection.execute(
+        "SELECT m.sender_person_id FROM source_message AS m"
+        " WHERE m.id = ?"
+        " UNION "
+        "SELECT m.sender_person_id FROM proposal_context_message AS pcm"
+        " JOIN source_message AS m ON m.id = pcm.message_id"
+        " WHERE pcm.proposal_id = ?",
+        (primary_message_id, proposal_id),
+    ).fetchall()
+    for row in message_rows:
+        sender = row["sender_person_id"]
+        if sender is None:
+            complete = False
+        else:
+            people.add(int(sender))
+
+    revision_rows = connection.execute(
+        "SELECT person_id FROM proposal_revision WHERE proposal_id = ?",
+        (proposal_id,),
+    ).fetchall()
+    for row in revision_rows:
+        if row["person_id"] is not None:
+            people.add(int(row["person_id"]))
+
+    assignee_rows = connection.execute(
+        "SELECT person_id FROM proposal_assignee WHERE proposal_id = ?"
+        " UNION ALL "
+        "SELECT ra.person_id FROM revision_assignee AS ra"
+        " JOIN proposal_revision AS pr ON pr.id = ra.revision_id"
+        " WHERE pr.proposal_id = ?",
+        (proposal_id, proposal_id),
+    ).fetchall()
+    for row in assignee_rows:
+        person_id = row["person_id"]
+        if person_id is None:
+            # An unresolved/flagged assignee has no person whose consent can
+            # be checked; fail closed rather than guess.
+            complete = False
+        else:
+            people.add(int(person_id))
+
+    decision = connection.execute(
+        "SELECT decided_by FROM proposal_decision WHERE proposal_id = ?",
+        (proposal_id,),
+    ).fetchone()
+    if decision is not None and decision["decided_by"] is not None:
+        people.add(int(decision["decided_by"]))
+    return complete, frozenset(people)
+
+
+def _proposal_consented(
+    connection: sqlite3.Connection,
+    *,
+    proposal_id: int,
+    primary_message_id: int,
+    consent_policy: ConsentPolicy | None,
+) -> bool:
+    """FR-REV-08 fail-closed consent check for one evaluation proposal."""
+    if consent_policy is None:
+        return False
+    complete, people = _eval_concerned_people(
+        connection,
+        proposal_id=proposal_id,
+        primary_message_id=primary_message_id,
+    )
+    if not complete:
+        return False
+    return all(
+        is_person_consented(connection, person_id=person_id, policy=consent_policy)
+        for person_id in people
+    )
+
+
 def list_reviewed_proposals_for_eval(
     connection: sqlite3.Connection,
     *,
     actor_person_id: int,
     policy: ReviewPolicy | None = None,
     config: _ConfigLike | None = None,
+    consent_policy: ConsentPolicy | None = None,
 ) -> tuple[EvalProposal, ...]:
     """Return labelled proposals with their full revision history (FR-REV-08).
 
@@ -2115,6 +2205,12 @@ def list_reviewed_proposals_for_eval(
     revision, whatever the final state) or rejected (the rejection is the
     label, even without an edit). An untouched accepted or pending proposal
     carries no reviewer label and is not exported.
+
+    FR-REV-08 consent gate: a labelled proposal is exported only when every
+    person concerned (source/context senders, revision authors, the decider
+    and resolved assignees) currently holds consent for the active notice.
+    A missing policy, an unknown sender or an unresolved assignee fails closed
+    and withholds the proposal.
     """
     policy = policy or load_review_policy(config)
     _authorize_admin(
@@ -2137,6 +2233,13 @@ def list_reviewed_proposals_for_eval(
         proposal = _proposal_row(connection, proposal_id)
         if proposal is None:  # pragma: no cover - FK guarantees the row
             raise ReviewError(f"proposal {proposal_id} not found")
+        if not _proposal_consented(
+            connection,
+            proposal_id=proposal_id,
+            primary_message_id=int(proposal["primary_message_id"]),
+            consent_policy=consent_policy,
+        ):
+            continue
         decision = connection.execute(
             "SELECT decision, decided_by, decided_at, note"
             " FROM proposal_decision WHERE proposal_id = ?",

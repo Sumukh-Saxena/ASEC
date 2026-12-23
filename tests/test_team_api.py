@@ -63,6 +63,27 @@ def _denials(harness: ApiHarness) -> list[str]:
     ]
 
 
+def test_an_inactive_head_is_refused_at_the_team_service_boundary(
+    harness: ApiHarness,
+) -> None:
+    """FR-AUT-05/06: service checks current active roster, not only HTTP auth."""
+    connection = connect(harness.database)
+    try:
+        row = connection.execute(
+            "SELECT id FROM person WHERE lower(trim(role)) = 'head' ORDER BY id LIMIT 1"
+        ).fetchone()
+        assert row is not None
+        head_id = int(row["id"])
+        connection.execute("UPDATE person SET active = 0 WHERE id = ?", (head_id,))
+        connection.commit()
+        with pytest.raises(team.TeamAuthorizationError) as excinfo:
+            team.team_overview(connection, actor_person_id=head_id)
+        assert excinfo.value.reason == "NOT_VERTICAL"
+    finally:
+        connection.close()
+    assert _denials(harness) == ["TEAM_READ"]
+
+
 def test_a_head_sees_only_the_ahs_in_their_own_vertical(
     harness: ApiHarness,
 ) -> None:

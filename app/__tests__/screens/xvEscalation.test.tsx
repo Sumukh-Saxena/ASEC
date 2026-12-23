@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import {
   AhDashboardResponse,
   ApprovalRequest,
@@ -495,6 +495,56 @@ describe('ApprovalDetailScreen escalation to FCO', () => {
     );
     expect(screen.getByText('Already approved')).toBeTruthy();
     expect(approvalMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends one FCO nudge on double tap and reuses the idempotency key on retry', async () => {
+    let attempt = 0;
+    let resolveSecond!: (value: Awaited<ReturnType<CoordinationApi['nudge']>>) => void;
+    const keys: string[] = [];
+    const nudge = jest.fn((_token, _body, key: string) => {
+      keys.push(key);
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.reject(new ApiError('network'));
+      }
+      return new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+    const coordinationApi = {
+      ...makeCoordinationApi(jest.fn()),
+      nudge,
+    } as unknown as CoordinationApi;
+    await render(
+      <ApprovalDetailScreen
+        requestId={31}
+        api={makeDashboard()}
+        getToken={async () => 'token'}
+        me={FCO}
+        coordinationApi={coordinationApi}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId('approval-nudge')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('approval-nudge'));
+    await waitFor(() =>
+      expect(screen.getByText('Could not send the nudge.')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('approval-nudge'));
+    await fireEvent.press(screen.getByTestId('approval-nudge'));
+    expect(nudge).toHaveBeenCalledTimes(2);
+    expect(keys[1]).toBe(keys[0]);
+    await act(async () => {
+      resolveSecond({
+        item_type: 'APPROVAL_REQUEST',
+        item_id: 31,
+        nudged_person_ids: [2],
+        skipped_person_ids: [],
+        notified: 1,
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByText('Nudged 1, skipped 0')).toBeTruthy(),
+    );
   });
 });
 

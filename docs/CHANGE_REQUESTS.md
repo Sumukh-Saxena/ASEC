@@ -1,8 +1,10 @@
 # Owner-approved change requests CR1-CR4 (2026-12-13)
 
 These four changes are the only approved exceptions to existing Admin/Head/AH/Volunteer
-behaviour for the FC/FCO work. `docs/SRS.md` is not modified. Requirement IDs are
-referenced, not changed: FR-AUT-04, FR-XV-02..06, FR-TSK-03/05/08/11/16.
+behaviour for the FC/FCO work. Requirement IDs are referenced, not changed: FR-AUT-04,
+FR-XV-02..06, FR-TSK-03/05/08/11/16. `docs/SRS.md` was reconciled to the approved
+FC/FCO scope on 22 Dec 2026 (see `docs/DECISIONS.md` §E); these CRs remain the
+authoritative record of the behavioural exceptions.
 
 ## CR1 - Cross-vertical creation flow
 

@@ -1,6 +1,6 @@
 # SQLite backup and restore
 
-S10 provides local, operator-run backup and recovery commands. These are operational safeguards, not a scheduled backup service or a complete disaster-recovery system. They support data integrity requirements DR-01 and the backup-retention concern in DR-07; they do not perform DR-07 deletion.
+S10 provides local, operator-run backup and recovery commands. The repository also ships Linux systemd units (`deploy/linux/asec-backup.service` and `asec-backup.timer`) that can schedule the local backup command every 15 minutes with `--keep 14`. These are operational safeguards, not off-host replication or a complete disaster-recovery system. They support data integrity requirements DR-01 and the backup-retention concern in DR-07; they do not perform DR-07 deletion (the fail-closed `backend cleanup` command is described in [KNOWN_GAPS.md](KNOWN_GAPS.md)).
 
 ## Backup
 
@@ -16,7 +16,7 @@ The command uses SQLite's online backup API, so committed WAL content is include
 
 Pruning is disabled unless `--keep N` is supplied (`N` must be positive). The ownership manifest records only verified, published copies. A candidate must match the strict filename pattern and appear exactly once in a valid manifest. If the manifest is missing, malformed, or differs from the matching files on disk, backup/pruning stops rather than guessing. `--dry-run` lists files that retention would prune and does not create a backup or delete anything.
 
-The manifest is replaced atomically after publishing a verified file. A process interruption between those operations can leave an unrecorded file; later commands detect the mismatch and refuse pruning. Keep the backup file and resolve the manifest mismatch manually before resuming retention. A hard process interruption can also leave a hidden temporary file; it is never published or pruned automatically. After confirming no backup/restore command is running, an operator may inspect and remove only that command's stale temporary artifact. Backups should be copied to a separately protected location; this command does not schedule or transfer them.
+The manifest is replaced atomically after publishing a verified file. A process interruption between those operations can leave an unrecorded file; later commands detect the mismatch and refuse pruning. Keep the backup file and resolve the manifest mismatch manually before resuming retention. A hard process interruption can also leave a hidden temporary file; it is never published or pruned automatically. After confirming no backup/restore command is running, an operator may inspect and remove only that command's stale temporary artifact. Backups should be copied to a separately protected location; the backup command and local systemd timer do not transfer them off-host.
 
 ## Restore
 
@@ -47,4 +47,4 @@ Run this drill before relying on a backup operationally, and repeat it after cha
 4. In a planned maintenance window, stop all database users, temporarily point the service configuration to the restored path, start the service, and verify the relevant workflows.
 5. Stop the service and restore the original path configuration. Keep both original and restored files until the owner confirms the drill succeeded.
 
-Do not perform the drill by replacing the live database. Choose a backup destination outside the repository and outside any cloud-synced directory. S10 does not configure a schedule, off-host replication, encryption at rest, or automated restore rollback.
+Do not perform the drill by replacing the live database. Choose a backup destination outside the repository and outside any cloud-synced directory. The repository's Linux backup timer configures only a local schedule; it does not configure off-host replication, encryption at rest, or automated restore rollback.

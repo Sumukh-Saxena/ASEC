@@ -638,21 +638,27 @@ DEFAULT_NOTIFICATION_MAX_ATTEMPTS = 5
 DEFAULT_NOTIFICATION_BACKOFF_BASE_SECONDS = 5.0
 DEFAULT_NOTIFICATION_BACKOFF_MAX_SECONDS = 300.0
 DEFAULT_NOTIFICATION_BATCH_LIMIT = 50
+#: A SENDING claim older than this is treated as abandoned by a crashed worker.
+#: The lease must exceed the provider call timeout so a live send is never
+#: reclaimed; it defaults to five minutes.
+DEFAULT_NOTIFICATION_CLAIM_LEASE_SECONDS = 300.0
 
 NOTIFICATION_MAX_ATTEMPTS_KEY = "NOTIFICATION_MAX_ATTEMPTS"
 NOTIFICATION_BACKOFF_BASE_KEY = "NOTIFICATION_BACKOFF_BASE_SECONDS"
 NOTIFICATION_BACKOFF_MAX_KEY = "NOTIFICATION_BACKOFF_MAX_SECONDS"
 NOTIFICATION_BATCH_LIMIT_KEY = "NOTIFICATION_BATCH_LIMIT"
+NOTIFICATION_CLAIM_LEASE_KEY = "NOTIFICATION_CLAIM_LEASE_SECONDS"
 
 
 @dataclass(frozen=True)
 class NotificationSettings:
-    """Validated notification retry and batch policy (O11-3, FR-NOT-04/05)."""
+    """Validated notification retry, batch and claim-lease policy (O11-3, FR-NOT-04/05)."""
 
     max_attempts: int = DEFAULT_NOTIFICATION_MAX_ATTEMPTS
     backoff_base_seconds: float = DEFAULT_NOTIFICATION_BACKOFF_BASE_SECONDS
     backoff_max_seconds: float = DEFAULT_NOTIFICATION_BACKOFF_MAX_SECONDS
     batch_limit: int = DEFAULT_NOTIFICATION_BATCH_LIMIT
+    claim_lease_seconds: float = DEFAULT_NOTIFICATION_CLAIM_LEASE_SECONDS
 
 
 def load_notification_settings(config: Config) -> NotificationSettings:
@@ -677,6 +683,9 @@ def load_notification_settings(config: Config) -> NotificationSettings:
         backoff_max_seconds=cap,
         batch_limit=_positive_int(
             config, NOTIFICATION_BATCH_LIMIT_KEY, defaults.batch_limit
+        ),
+        claim_lease_seconds=_positive_float(
+            config, NOTIFICATION_CLAIM_LEASE_KEY, defaults.claim_lease_seconds
         ),
     )
 

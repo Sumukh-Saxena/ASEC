@@ -34,6 +34,7 @@ Governing rule: AI interprets and proposes. The backend validates and stores aut
 - Tasks: explicit assignment, open assignment with a headcount, claiming, per-volunteer agreement and completion, history.
 - Cross-vertical requests with approval.
 - Notifications, role-based authorization, and dashboards for each role.
+- Festival Chief (FC) and Festival Coordinator (FCO) organisation-wide roles, promoted from FR-PM-09 by owner decision 2026-12-12 (overview, Heads directory, announcements, FC festival-task assignment, and FCO cross-vertical coordination, approval and escalation; see §3.9 and `docs/fcfco/SPEC.md`).
 
 **Post-MVP (kept in mind, not built now)**
 
@@ -42,7 +43,7 @@ Governing rule: AI interprets and proposes. The backend validates and stores aut
 - Context from before the current bucket, and context processing: episodes, duplicates, dependencies, corrections (FR-PM-03, FR-PM-04).
 - Browsing and promoting irrelevant messages (FR-PM-05), notification batching, proposals backed by several messages.
 - Source edits and deletes, attachments, full reprocessing tooling.
-- FC role, voice input, incident and emergency management.
+- Voice input, incident and emergency management.
 
 ### 1.4 Definitions
 
@@ -58,6 +59,8 @@ Governing rule: AI interprets and proposes. The backend validates and stores aut
 | Relevance decision | RELEVANT or IRRELEVANT, attached to one message. |
 | Proposal | A machine-generated candidate task or announcement. It has no authority until a human accepts it. |
 | Reviewer | The sender of a proposal’s source message. Not a separate role. |
+| Festival Chief (FC) | Organisation-wide role with a high-level overview of all verticals, the Heads directory, announcements to selected verticals, and festival-level task assignment to Heads and FCOs only. No vertical ownership or reporting line. |
+| Festival Coordinator (FCO) | Organisation-wide coordination role with cross-vertical tracking, nudges, approval authority for pending cross-vertical requests (including an audited override of a denied request), escalations, announcements, and receipt of FC festival tasks. No vertical ownership or reporting line. |
 | Task | An accepted, actionable work item with identity, creator, assignee records, state, source reference and history. |
 | Assignee record | One person’s part in a task: their agreement and their work status. |
 | Source vertical | The vertical of the group a message came from. |
@@ -113,8 +116,10 @@ The roster stores each person’s reports-to line (volunteer → AH → Head). M
 | Head | Responsible for a vertical. Can assign tasks to the whole vertical (an open task with no headcount limit), to AHs, or to individual volunteers. Issues cross-vertical tasks directly. Pushes announcements. Approves cross-vertical requests aimed at their vertical. |
 | AH | The main field role, with responsibility within their own vertical only. Assigns tasks to volunteers of that vertical, publishes open tasks, may request a cross-vertical task (needs approval), and may approve requests aimed at their vertical. Receives tasks from Heads. |
 | Volunteer | Assignee, source of communication, discussion participant. Never holds decision authority. Accepts or denies tasks, claims open tasks, updates their own work status and marks their work completed. |
+| FC | Festival Chief. Organisation-wide role added by owner decision 2026-12-12 (FR-PM-09 promoted to MVP). High-level view of all verticals, organisation-wide Heads directory with contact numbers, announcements to one or more selected verticals, and festival-level task assignment to Heads and FCOs only. No vertical ownership, no reporting line, and no authority over internal vertical tasks, cross-vertical approvals, or escalation handling. |
+| FCO | Festival Coordinator. Organisation-wide role added by owner decision 2026-12-12 (FR-PM-09 promoted to MVP). Cross-vertical tracking and nudges, announcements to selected verticals, receipt of FC festival tasks, eligibility to decide pending cross-vertical requests (including an audited override of a denied request), and handling of cross-vertical escalations. No vertical ownership or reporting line, and no authority over internal vertical task management. |
 
-The Reviewer is not a role. The reviewer of a proposal is the AH or Head who sent its source message. The FC role is removed from the MVP (FR-PM-09).
+The Reviewer is not a role. The reviewer of a proposal is the AH or Head who sent its source message. FC and FCO are organisation-wide roles with no manager and no vertical ownership; they are additive to the four roles above and do not change the FR-AUT-04 matrix. Their routes and visibility are an explicit default-deny allowlist documented in `docs/fcfco/SPEC.md` and `docs/CHANGE_REQUESTS.md`.
 
 ### 2.4 Operating context and assumptions
 
@@ -278,7 +283,7 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-TSK-13** The system shall enforce the work-status transitions in FR-TSK-06 and the agreement transitions AWAITING → ACCEPTED or DENIED.
 - **FR-TSK-14** An AI component shall never create, assign, reassign, change the status of, complete, correct or merge a task.
 - **FR-TSK-15** Tasks shall never be merged because of similar wording, a shared bucket or a shared episode.
-- **FR-TSK-16** The creator, a Head of the responsible vertical, and Admin may edit or reassign a task. Assignees are notified of changes.
+- **FR-TSK-16** The creator, a Head of the responsible vertical, and Admin may edit or reassign a task. Assignees are notified of changes. Owner-approved CR1–CR4 (`docs/CHANGE_REQUESTS.md`) refine cross-vertical creation to active AHs of the responsible vertical, allow Heads to create internal tasks for their AHs, and add the read-only team current-tasks route; the FR-AUT-04 matrix cells are unchanged.
 
 **[Figure 7 image: Task and assignee record state model]**
 
@@ -292,6 +297,8 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-XV-04** Any one of those people may approve or deny the request, with an optional message. The first decision wins. Later attempts see the decision and change nothing.
 - **FR-XV-05** On approval the task goes live to the responsible vertical’s volunteers according to its assignment mode, and the requester is notified. On denial the task never goes live, the requester is notified with the message, and the task and decision are kept.
 - **FR-XV-06** Requests, decisions and messages shall be recorded in the task history with the actor’s role and vertical.
+
+Owner-approved FC/FCO extension (`docs/fcfco/SPEC.md` and `docs/CHANGE_REQUESTS.md`): any active FCO may also decide a pending cross-vertical request and may, as an audited exception, reopen and override a denied request. Involved Heads and AHs may escalate eligible pending or live cross-vertical work to the FCO escalation inbox. The target-vertical recipients and first-decision-wins rule above are unchanged.
 
 Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV-03 to FR-XV-05).
 
@@ -315,6 +322,8 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 | Cross-vertical decision | The requester |
 | Head’s cross-vertical task created | A Head of the responsible vertical |
 | Announcement | Its audience |
+
+The FC/FCO extension adds notifications for FC festival-task assignment and status changes, FCO coordination nudges, and FCO escalation receipt and status changes, as specified in `docs/fcfco/SPEC.md`.
 
 - **FR-NOT-02** In the MVP there is one notification per proposal, with no batching. [Batching is Post-MVP, FR-PM-06.]
 - **FR-NOT-03** Notification wording shall match the real state. “Assigned to X, awaiting acceptance” is different from “X accepted”.
@@ -352,6 +361,10 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 | View processing records, model results, configuration | Yes | — | — | — |
 | Change roster data | Yes | — | — | — |
 
+The matrix remains the four-role baseline and is not widened by the FC/FCO extension. FC and FCO operations are non-matrix routes with explicit role allowlists (`NON_MATRIX_ROUTE_OPERATIONS`), and FCO approval authority adds an additional decider for pending cross-vertical requests without changing the target-vertical recipients or first-decision-wins rule.
+
+- **FR-PM-09** (promoted from Post-MVP to MVP by owner decision 2026-12-12) FC and FCO roles: organisation-wide overview and Heads directory; announcements to selected verticals; FC festival-level task assignment to Heads and FCOs only; FCO cross-vertical tracking, nudges, approval authority, escalation handling, and receipt of FC tasks. See `docs/fcfco/SPEC.md`.
+
 ### 3.10 App and dashboards
 
 - **FR-UI-01** Volunteer functions (view, claim, accept or deny, update status) shall work on Android or iOS
@@ -362,6 +375,7 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 - **FR-UI-06** The review screen shall show AI-inferred and unverified values as unconfirmed, and placeholders clearly.
 - **FR-UI-07** The app contains no authority logic. All decisions are made by the backend.
 - **FR-UI-08** [Optional] A web dashboard shall provide the AH, Head and Admin dashboards (FR-UI-03, FR-UI-04, FR-UI-05) in a browser, using the same backend API as the mobile app.
+- FC and FCO have organisation-wide app screens and API read models for their overview, directory, announcement, festival-task, coordination and escalation functions; see `docs/fcfco/SPEC.md`.
 
 ### 3.11 Post-MVP requirements
 
@@ -373,7 +387,6 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 - **FR-PM-06** Notification batching for rapid-fire messages.
 - **FR-PM-07** Proposals backed by several primary source messages.
 - **FR-PM-08** Source edit and delete versions, attachments, and full reprocessing and recovery tooling.
-- **FR-PM-09** An FC role for communication between Heads and FCs.
 - **FR-PM-10** Voice input through the same ingestion path, and incident and emergency management.
 
 ## 4. Data Requirements
@@ -479,8 +492,10 @@ Figure 10 shows one AI call, from masking to retry or permanent failure.
 - **NFR-SEC-02** Source evidence, processing records and audit history shall be protected from unauthorized access or change.
 - **NFR-SEC-03** Phone numbers and message content are visible to a person only for people below them in the roster hierarchy. Admin sees everyone, a Head sees everyone in their vertical, and an AH sees the volunteers who report to them. A volunteer sees only their own messages and tasks. Exceptions:
   - (a) a task’s creator sees the contact details of its assignees,
-  - (b) the review screen shows the reviewer the other messages in the proposal’s bucket, and
-  - (c) an approval request (FR-XV-03) shows the approver the task description and the requester’s note, not the source chat.
+  - (b) the review screen shows the reviewer the other messages in the proposal’s bucket,
+  - (c) an approval request (FR-XV-03) shows the approver the task description and the requester’s note, not the source chat,
+  - (d) a person sees the contact details of their own direct manager (`reports_to`), and
+  - (e) per the FC/FCO extension (`docs/fcfco/SPEC.md`), FC and FCO see active Heads’ contact details in the organisation-wide Heads directory, and an FCO sees active AH contact details in one selected vertical through the audited lookup route.
 - **NFR-SEC-04** Messages contain personal data such as names, phone numbers and ID details. Before any AI call, phone numbers, email addresses and government-ID-like numbers shall be masked. The originals stay in the backend only.
 - **NFR-SEC-05** The AI models are self-hosted, on Google Colab or a local machine for the small MVP run. Colab is Google-operated infrastructure, so text sent there is masked (NFR-SEC-04) exactly as for any hosted service.
 - **NFR-SEC-06** All communication between the app and the backend shall use HTTPS. An OTP shall expire after 5 minutes and allow at most 5 attempts. OTP requests and sign-in attempts shall be rate limited per person and per source address. A signed-in session shall expire 7 days after sign-in. Deactivating a person (FR-AUT-07) shall revoke their sessions immediately. OTP codes shall never be written to logs.

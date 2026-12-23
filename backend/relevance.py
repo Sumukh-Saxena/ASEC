@@ -316,11 +316,16 @@ class RelevanceOutcome(enum.Enum):
     paused in AWAITING_RECOVERY (legal edge) and the next pass retries.
     ``EXHAUSTED``: the attempt budget is consumed; the bucket is FAILED and
     returns only via manual re-queue (:func:`requeue_failed_bucket`).
+    ``WITHHELD``: every member message was excluded by the active consent
+    policy, so no model call was made, no attempt or decision was recorded,
+    and the bucket was left in its current state for a later pass (it is
+    classified automatically if consent is later recorded).
     """
 
     CLASSIFIED = "CLASSIFIED"
     RETRYING = "RETRYING"
     EXHAUSTED = "EXHAUSTED"
+    WITHHELD = "WITHHELD"
 
 
 @dataclass(frozen=True)
@@ -362,15 +367,18 @@ class _AttemptResult:
     """Internal result of one attempt execution.
 
     ``attempt_id`` is ``None`` exactly when nothing was written: either the
-    budget guard refused (``superseded`` False) or a competing writer's
+    budget guard refused (``superseded`` False), a competing writer's
     committed SUCCEEDED attempt already exists for this bucket
-    (``superseded`` True — first writer wins; this pass never adds to it).
+    (``superseded`` True — first writer wins; this pass never adds to it),
+    or consent excluded every member message so no model call was made
+    (``withheld`` True).
     """
 
     attempt_id: int | None
     classified: bool
     decision_count: int
     superseded: bool = False
+    withheld: bool = False
 
 
 def _utc_now() -> str:
@@ -757,6 +765,24 @@ def _run_attempt(
         max_messages_per_call,
         consent_policy=consent_policy,
     )
+    if consent_policy is not None and all(
+        not request.messages for request in requests
+    ):
+        # Consent excluded every member message. A genuinely empty bucket
+        # (no bucket_message rows) keeps its documented zero-decision
+        # attempt below; a non-empty bucket whose messages were all withheld
+        # must not be sent to a model or recorded as a successful pass.
+        has_members = connection.execute(
+            "SELECT 1 FROM bucket_message WHERE bucket_id = ? LIMIT 1",
+            (bucket_id,),
+        ).fetchone()
+        if has_members is not None:
+            return _AttemptResult(
+                attempt_id=None,
+                classified=False,
+                decision_count=0,
+                withheld=True,
+            )
     started_at = _utc_now()
     failure: Exception | None = None
     sent: list[RelevanceRequest] = []
@@ -985,6 +1011,16 @@ def _process_bucket(
         max_messages_per_call,
         consent_policy=consent_policy,
     )
+    if primary_result.withheld:
+        # Every member message was withheld by consent: no model call, no
+        # attempt, no decision, no lifecycle transition. The bucket stays
+        # discoverable so a later pass classifies it once consent exists.
+        return BucketOutcome(
+            bucket_id=bucket_id,
+            status=RelevanceOutcome.WITHHELD,
+            attempt_ids=(),
+            decision_count=0,
+        )
     if primary_result.attempt_id is None:
         if primary_result.superseded:
             return None
@@ -1013,6 +1049,13 @@ def _process_bucket(
         max_messages_per_call,
         consent_policy=consent_policy,
     )
+    if fallback_result.withheld:
+        return BucketOutcome(
+            bucket_id=bucket_id,
+            status=RelevanceOutcome.WITHHELD,
+            attempt_ids=tuple(created),
+            decision_count=0,
+        )
     if fallback_result.attempt_id is None:
         if fallback_result.superseded:
             return None
@@ -1114,6 +1157,13 @@ def run_relevance_pass(
     A configured limit never cuts a message: a bucket larger than the limit
     is split into contiguous parts and every part must validate before the
     decisions merge.
+
+    When ``consent_policy`` is supplied and excludes every member message of
+    a non-empty bucket, the bucket is reported with status ``WITHHELD``: no
+    model call, attempt, decision or lifecycle transition is recorded, and
+    the bucket remains discoverable so a later pass classifies it once
+    consent is recorded. A bucket with no member messages at all keeps its
+    documented zero-decision attempt.
     """
     if (
         isinstance(max_attempts_per_bucket, bool)

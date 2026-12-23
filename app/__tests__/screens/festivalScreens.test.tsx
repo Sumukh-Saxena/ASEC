@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import {
   FestivalTask,
   FestivalTaskAssigneesResponse,
   FestivalTaskResponse,
 } from '../../src/api/contract';
+import { ApiError } from '../../src/api/errors';
 import { FestivalApi } from '../../src/festival/festivalApi';
 import {
   AhContactLookupScreen,
@@ -443,5 +444,176 @@ describe('S5b festival screens', () => {
     expect(screen.getByText('Status: CANCELLED')).toBeTruthy();
     expect(screen.queryByTestId('festival-task-status-30')).toBeNull();
     expect(screen.queryByTestId('festival-task-cancel-30')).toBeNull();
+  });
+
+  it('publishes an announcement once on double tap and reuses the idempotency key on retry', async () => {
+    let attempt = 0;
+    let resolveSecond!: (value: {
+      announcement: typeof announcement;
+      notification_count: number;
+    }) => void;
+    const keys: string[] = [];
+    const api = baseApi({
+      publishAnnouncement: jest.fn((_token, _body, key: string) => {
+        keys.push(key);
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject(new ApiError('network'));
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }),
+    });
+    const onPublished = jest.fn();
+    await render(
+      <FestivalAnnouncementsScreen
+        api={api}
+        mode="compose"
+        verticals={verticals}
+        getToken={getToken}
+        canManage
+        onPublished={onPublished}
+      />,
+    );
+    await fireEvent.changeText(
+      screen.getByTestId('announcement-content'),
+      'Briefing at 9',
+    );
+    await fireEvent.press(screen.getByText('Logistics'));
+    await fireEvent.press(screen.getByTestId('announcement-publish'));
+    await waitFor(() =>
+      expect(screen.getByText('Could not publish the announcement.')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('announcement-publish'));
+    await fireEvent.press(screen.getByTestId('announcement-publish'));
+    expect(api.publishAnnouncement).toHaveBeenCalledTimes(2);
+    expect(keys[1]).toBe(keys[0]);
+    await act(async () => {
+      resolveSecond({ announcement, notification_count: 1 });
+    });
+    await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('Announcement sent')).toBeTruthy();
+  });
+
+  it('cancels a festival task once on double tap and reuses the idempotency key on retry', async () => {
+    let attempt = 0;
+    let resolveSecond!: (value: FestivalTaskResponse) => void;
+    const keys: string[] = [];
+    const api = baseApi({
+      cancelTask: jest.fn((_token, _id, _body, key: string) => {
+        keys.push(key);
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject(new ApiError('network'));
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }),
+    });
+    await render(
+      <FestivalTaskListScreen
+        api={api}
+        mode="assignedByMe"
+        getToken={getToken}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('festival-task-cancel-30'));
+    await waitFor(() =>
+      expect(screen.getByText('Could not cancel the task.')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('festival-task-cancel-30'));
+    await fireEvent.press(screen.getByTestId('festival-task-cancel-30'));
+    expect(api.cancelTask).toHaveBeenCalledTimes(2);
+    expect(keys[1]).toBe(keys[0]);
+    await act(async () => {
+      resolveSecond({ festival_task: { ...task, status: 'CANCELLED' } });
+    });
+    await waitFor(() => expect(api.assignedTasksByMe).toHaveBeenCalledTimes(2));
+  });
+
+  it('advances a festival task once on double tap and reuses the idempotency key on retry', async () => {
+    let attempt = 0;
+    let resolveSecond!: (value: FestivalTaskResponse) => void;
+    const keys: string[] = [];
+    const api = baseApi({
+      updateTaskStatus: jest.fn((_token, _id, _body, key: string) => {
+        keys.push(key);
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject(new ApiError('network'));
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }),
+    });
+    await render(
+      <FestivalTaskDetailScreen
+        api={api}
+        mode="assignedToMe"
+        taskId={30}
+        getToken={getToken}
+        onBack={jest.fn()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
+    await fireEvent.press(screen.getByTestId('festival-task-status-30'));
+    await waitFor(() =>
+      expect(screen.getByText('Could not update the task.')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('festival-task-status-30'));
+    await fireEvent.press(screen.getByTestId('festival-task-status-30'));
+    expect(api.updateTaskStatus).toHaveBeenCalledTimes(2);
+    expect(keys[1]).toBe(keys[0]);
+    await act(async () => {
+      resolveSecond({ festival_task: { ...task, status: 'IN_PROGRESS' } });
+    });
+    await waitFor(() => expect(api.assignedTasksToMe).toHaveBeenCalledTimes(2));
+  });
+
+  it('creates one festival task on double tap and reuses the idempotency key on retry', async () => {
+    let attempt = 0;
+    let resolveSecond!: (value: FestivalTaskResponse) => void;
+    const keys: string[] = [];
+    const api = baseApi({
+      createTask: jest.fn((_token, _body, key: string) => {
+        keys.push(key);
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject(new ApiError('network'));
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }),
+    });
+    const onCreated = jest.fn();
+    await render(
+      <FestivalTaskCreateScreen
+        api={api}
+        getToken={getToken}
+        onCreated={onCreated}
+      />,
+    );
+    await fireEvent.press(await screen.findByText('Coordinator One (FCO)'));
+    await fireEvent.changeText(
+      screen.getByTestId('festival-task-description'),
+      'Run the checkpoint',
+    );
+    await fireEvent.press(screen.getByTestId('festival-task-create'));
+    await waitFor(() =>
+      expect(screen.getByText('Could not assign the task.')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('festival-task-create'));
+    await fireEvent.press(screen.getByTestId('festival-task-create'));
+    expect(api.createTask).toHaveBeenCalledTimes(2);
+    expect(keys[1]).toBe(keys[0]);
+    await act(async () => {
+      resolveSecond({ festival_task: task });
+    });
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
   });
 });

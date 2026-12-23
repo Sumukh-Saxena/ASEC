@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import {
   CoordinationPendingRequest,
   CoordinationTaskDetail,
   CoordinationTrackingResponse,
   Escalation,
 } from '../../src/api/contract';
+import { ApiError } from '../../src/api/errors';
 import { CoordinationApi } from '../../src/coordination/coordinationApi';
 import {
   CoordinationScreen,
@@ -732,5 +733,98 @@ describe('S5c coordination screens', () => {
         expect.any(String),
       ),
     );
+  });
+
+  it('sends one nudge on double tap and reuses the idempotency key on retry', async () => {
+    let attempt = 0;
+    let resolveSecond!: (value: Awaited<ReturnType<CoordinationApi['nudge']>>) => void;
+    const keys: string[] = [];
+    const api = baseApi({
+      nudge: jest.fn((_token, _body, key: string) => {
+        keys.push(key);
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject(new ApiError('network'));
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }),
+    });
+    await render(<CoordinationScreen api={api} getToken={getToken} />);
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('coordination-nudge-APPROVAL_REQUEST-5'),
+      ).toBeTruthy(),
+    );
+    await fireEvent.press(
+      screen.getByTestId('coordination-nudge-APPROVAL_REQUEST-5'),
+    );
+    await waitFor(() =>
+      expect(screen.getByText('Could not send the nudge.')).toBeTruthy(),
+    );
+    await fireEvent.press(
+      screen.getByTestId('coordination-nudge-APPROVAL_REQUEST-5'),
+    );
+    await fireEvent.press(
+      screen.getByTestId('coordination-nudge-APPROVAL_REQUEST-5'),
+    );
+    expect(api.nudge).toHaveBeenCalledTimes(2);
+    expect(keys[1]).toBe(keys[0]);
+    await act(async () => {
+      resolveSecond({
+        item_type: 'APPROVAL_REQUEST',
+        item_id: 5,
+        nudged_person_ids: [2],
+        skipped_person_ids: [],
+        notified: 1,
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByText('Nudged 1, skipped 0')).toBeTruthy(),
+    );
+  });
+
+  it('advances an escalation once on double tap and reuses the idempotency key on retry', async () => {
+    let attempt = 0;
+    let resolveSecond!: (value: { escalation: Escalation }) => void;
+    const keys: string[] = [];
+    const api = baseApi({
+      updateEscalationStatus: jest.fn((_token, _id, _body, key: string) => {
+        keys.push(key);
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject(new ApiError('network'));
+        }
+        return new Promise((resolve) => {
+          resolveSecond = resolve;
+        });
+      }),
+    });
+    await render(
+      <EscalationDetailScreen
+        api={api}
+        escalationId={9}
+        getToken={getToken}
+        onBack={jest.fn()}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('escalation-advance')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('escalation-advance'));
+    await waitFor(() =>
+      expect(screen.getByText('Could not update the escalation.')).toBeTruthy(),
+    );
+    await fireEvent.press(screen.getByTestId('escalation-advance'));
+    await fireEvent.press(screen.getByTestId('escalation-advance'));
+    expect(api.updateEscalationStatus).toHaveBeenCalledTimes(2);
+    expect(keys[1]).toBe(keys[0]);
+    await act(async () => {
+      resolveSecond({
+        escalation: { ...escalation, status: 'RECEIVED' },
+      });
+    });
+    await waitFor(() => expect(api.escalation).toHaveBeenCalledTimes(2));
   });
 });

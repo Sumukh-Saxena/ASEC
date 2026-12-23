@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -316,6 +316,11 @@ export function FestivalAnnouncementsScreen({
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(mode !== 'compose');
   const [error, setError] = useState<unknown>(null);
+  const [publishing, setPublishing] = useState(false);
+  const publishInFlightRef = useRef(false);
+  const publishKeyRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -343,24 +348,32 @@ export function FestivalAnnouncementsScreen({
   }, [load, mode, canManage, refreshKey]);
 
   const publish = useCallback(async () => {
-    if (!canManage || !content.trim()) {
+    if (!canManage || !content.trim() || publishInFlightRef.current) {
       return;
     }
     if (!allVerticals && selected.length === 0) {
       setMessage('Select at least one vertical.');
       return;
     }
+    const body = {
+      content: content.trim(),
+      vertical_ids: allVerticals ? null : selected,
+      all_verticals: allVerticals,
+    };
+    const signature = JSON.stringify(body);
+    if (publishKeyRef.current?.signature !== signature) {
+      publishKeyRef.current = { signature, key: newIdempotencyKey() };
+    }
+    publishInFlightRef.current = true;
+    setPublishing(true);
     try {
       const token = await requireToken(getToken);
       await api.publishAnnouncement(
         token,
-        {
-          content: content.trim(),
-          vertical_ids: allVerticals ? null : selected,
-          all_verticals: allVerticals,
-        },
-        newIdempotencyKey(),
+        body,
+        publishKeyRef.current.key,
       );
+      publishKeyRef.current = null;
       setMessage('Announcement sent');
       setContent('');
       setSelected([]);
@@ -372,6 +385,9 @@ export function FestivalAnnouncementsScreen({
           ? caught.code
           : 'Could not publish the announcement.',
       );
+    } finally {
+      publishInFlightRef.current = false;
+      setPublishing(false);
     }
   }, [allVerticals, api, canManage, content, getToken, onPublished, selected]);
 
@@ -448,6 +464,8 @@ export function FestivalAnnouncementsScreen({
             <Button
               label="Publish"
               testID="announcement-publish"
+              loading={publishing}
+              disabled={publishing}
               onPress={() => {
                 publish().catch(() => undefined);
               }}
@@ -505,23 +523,32 @@ export function FestivalTaskCreateScreen({
   const [description, setDescription] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
+  const createInFlightRef = useRef(false);
+  const createKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const create = useCallback(async () => {
-    if (selected === null || !description.trim() || saving) {
+    if (
+      selected === null ||
+      !description.trim() ||
+      createInFlightRef.current
+    ) {
       return;
     }
+    const body = {
+      assignee_person_id: selected,
+      description: description.trim(),
+    };
+    const signature = JSON.stringify(body);
+    if (createKeyRef.current?.signature !== signature) {
+      createKeyRef.current = { signature, key: newIdempotencyKey() };
+    }
+    createInFlightRef.current = true;
     setSaving(true);
     setMessage('');
     try {
       const token = await requireToken(getToken);
-      await api.createTask(
-        token,
-        {
-          assignee_person_id: selected,
-          description: description.trim(),
-        },
-        newIdempotencyKey(),
-      );
+      await api.createTask(token, body, createKeyRef.current.key);
+      createKeyRef.current = null;
       onCreated();
     } catch (caught) {
       setMessage(
@@ -530,9 +557,10 @@ export function FestivalTaskCreateScreen({
           : 'Could not assign the task.',
       );
     } finally {
+      createInFlightRef.current = false;
       setSaving(false);
     }
-  }, [api, description, getToken, onCreated, saving, selected]);
+  }, [api, description, getToken, onCreated, selected]);
 
   return (
     <ScrollView
@@ -614,6 +642,11 @@ export function FestivalTaskListScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const inFlightRef = useRef(false);
+  const actionKeyRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -638,9 +671,20 @@ export function FestivalTaskListScreen({
 
   const cancel = useCallback(
     async (taskId: number) => {
+      if (inFlightRef.current) {
+        return;
+      }
+      const signature = `cancel:${taskId}`;
+      if (actionKeyRef.current?.signature !== signature) {
+        actionKeyRef.current = { signature, key: newIdempotencyKey() };
+      }
+      inFlightRef.current = true;
+      setBusy(true);
+      setMessage('');
       try {
         const token = await requireToken(getToken);
-        await api.cancelTask(token, taskId, {}, newIdempotencyKey());
+        await api.cancelTask(token, taskId, {}, actionKeyRef.current.key);
+        actionKeyRef.current = null;
         await load();
       } catch (caught) {
         setMessage(
@@ -648,6 +692,9 @@ export function FestivalTaskListScreen({
             ? caught.code
             : 'Could not cancel the task.',
         );
+      } finally {
+        inFlightRef.current = false;
+        setBusy(false);
       }
     },
     [api, getToken, load],
@@ -656,17 +703,25 @@ export function FestivalTaskListScreen({
   const advance = useCallback(
     async (task: FestivalTask) => {
       const action = statusAction(task);
-      if (!action) {
+      if (!action || inFlightRef.current) {
         return;
       }
+      const signature = `status:${task.id}:${action.status}`;
+      if (actionKeyRef.current?.signature !== signature) {
+        actionKeyRef.current = { signature, key: newIdempotencyKey() };
+      }
+      inFlightRef.current = true;
+      setBusy(true);
+      setMessage('');
       try {
         const token = await requireToken(getToken);
         await api.updateTaskStatus(
           token,
           task.id,
           { status: action.status },
-          newIdempotencyKey(),
+          actionKeyRef.current.key,
         );
+        actionKeyRef.current = null;
         await load();
       } catch (caught) {
         setMessage(
@@ -674,6 +729,9 @@ export function FestivalTaskListScreen({
             ? caught.code
             : 'Could not update the task.',
         );
+      } finally {
+        inFlightRef.current = false;
+        setBusy(false);
       }
     },
     [api, getToken, load],
@@ -722,6 +780,7 @@ export function FestivalTaskListScreen({
                   variant="destructive"
                   label="Cancel task"
                   testID={`festival-task-cancel-${item.id}`}
+                  disabled={busy}
                   onPress={() => {
                     cancel(item.id).catch(() => undefined);
                   }}
@@ -731,6 +790,7 @@ export function FestivalTaskListScreen({
                 <Button
                   label={action.label}
                   testID={`festival-task-status-${item.id}`}
+                  disabled={busy}
                   onPress={() => {
                     advance(item).catch(() => undefined);
                   }}
@@ -767,6 +827,11 @@ export function FestivalTaskDetailScreen({
   const [error, setError] = useState<unknown>(null);
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const inFlightRef = useRef(false);
+  const actionKeyRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -792,15 +857,22 @@ export function FestivalTaskDetailScreen({
   }, [load]);
 
   const cancel = useCallback(async () => {
+    if (inFlightRef.current) {
+      return;
+    }
+    const trimmed = reason.trim();
+    const body = trimmed === '' ? {} : { reason: trimmed };
+    const signature = `cancel:${taskId}:${JSON.stringify(body)}`;
+    if (actionKeyRef.current?.signature !== signature) {
+      actionKeyRef.current = { signature, key: newIdempotencyKey() };
+    }
+    inFlightRef.current = true;
+    setBusy(true);
+    setMessage('');
     try {
       const token = await requireToken(getToken);
-      const trimmed = reason.trim();
-      await api.cancelTask(
-        token,
-        taskId,
-        trimmed === '' ? {} : { reason: trimmed },
-        newIdempotencyKey(),
-      );
+      await api.cancelTask(token, taskId, body, actionKeyRef.current.key);
+      actionKeyRef.current = null;
       setReason('');
       await load();
     } catch (caught) {
@@ -809,25 +881,36 @@ export function FestivalTaskDetailScreen({
           ? caught.code
           : 'Could not cancel the task.',
       );
+    } finally {
+      inFlightRef.current = false;
+      setBusy(false);
     }
   }, [api, getToken, load, reason, taskId]);
 
   const advance = useCallback(async () => {
-    if (!task) {
+    if (!task || inFlightRef.current) {
       return;
     }
     const action = statusAction(task);
     if (!action) {
       return;
     }
+    const signature = `status:${task.id}:${action.status}`;
+    if (actionKeyRef.current?.signature !== signature) {
+      actionKeyRef.current = { signature, key: newIdempotencyKey() };
+    }
+    inFlightRef.current = true;
+    setBusy(true);
+    setMessage('');
     try {
       const token = await requireToken(getToken);
       await api.updateTaskStatus(
         token,
         task.id,
         { status: action.status },
-        newIdempotencyKey(),
+        actionKeyRef.current.key,
       );
+      actionKeyRef.current = null;
       await load();
     } catch (caught) {
       setMessage(
@@ -835,6 +918,9 @@ export function FestivalTaskDetailScreen({
           ? caught.code
           : 'Could not update the task.',
       );
+    } finally {
+      inFlightRef.current = false;
+      setBusy(false);
     }
   }, [api, getToken, load, task]);
 
@@ -889,6 +975,7 @@ export function FestivalTaskDetailScreen({
                 variant="destructive"
                 label="Cancel task"
                 testID={`festival-task-cancel-${task.id}`}
+                disabled={busy}
                 onPress={() => {
                   cancel().catch(() => undefined);
                 }}
@@ -899,6 +986,7 @@ export function FestivalTaskDetailScreen({
             <Button
               label={action.label}
               testID={`festival-task-status-${task.id}`}
+              disabled={busy}
               onPress={() => {
                 advance().catch(() => undefined);
               }}

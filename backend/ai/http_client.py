@@ -424,9 +424,15 @@ def _tuple_of_text(value: object, label: str) -> tuple[str, ...] | None:
     return tuple(items)
 
 
+def _required_text_array(value: object, label: str) -> tuple[str, ...]:
+    """Validate a contract field that must be a JSON array, never null."""
+    parsed = _tuple_of_text(value, label)
+    if parsed is None:
+        raise AdapterContractError(f"{label} must be a JSON array")
+    return parsed
+
+
 def _attributes(value: object) -> tuple[tuple[str, str | None], ...]:
-    if value is None:
-        return ()
     if not isinstance(value, (list, tuple)):
         raise AdapterContractError("attributes must be a JSON array")
     parsed: list[tuple[str, str | None]] = []
@@ -475,11 +481,8 @@ def _parse_proposals(data: object) -> ProposalResponse:
                 suggested_responsible_vertical=proposal.get(
                     "suggested_responsible_vertical"
                 ),
-                affected_verticals=(
-                    _tuple_of_text(
-                        proposal.get("affected_verticals"), "affected_verticals"
-                    )
-                    or ()
+                affected_verticals=_required_text_array(
+                    proposal.get("affected_verticals"), "affected_verticals"
                 ),
                 attributes=_attributes(proposal.get("attributes")),
             )

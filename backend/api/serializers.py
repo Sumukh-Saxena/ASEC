@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from backend.masking import mask_pii
 from backend.approvals import ApprovalView, DecisionResult
 from backend.auth import AuthenticatedPerson, Session
 from backend.coordination import (
@@ -44,6 +43,7 @@ from backend.dashboards import (
 from backend.festival_announcements import FestivalAnnouncementView
 from backend.festival_escalations import EscalationSummary
 from backend.festival_tasks import FestivalTaskView
+from backend.masking import mask_pii
 from backend.notification_delivery import NotificationView
 from backend.review import (
     AcceptResult,

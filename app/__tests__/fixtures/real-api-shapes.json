@@ -1,7 +1,7 @@
 {
   "description": "Structure fixture recorded by scripts/integration.js against the real backend (`python -m backend serve-api --dev-otp` on a freshly seeded fake database). Field names and types only; every value here is synthetic and none is a real token, code, phone number or person.",
-  "recordedAt": "2026-12-07",
-  "backendCommand": "python -m backend seed-fake --db <temp>/seed.db; ASEC_DB_PATH=<temp>/seed.db python -m backend serve-api --dev-otp",
+  "recordedAt": "2026-12-23",
+  "backendCommand": "python -m backend seed-fake --db <temp>/seed.db; ASEC_DB_PATH=<temp>/seed.db API_RATE_LIMIT_HMAC_KEY=<synthetic dev value> python -m backend serve-api --dev-otp",
   "responses": {
     "GET /me/manager": {
       "status": 200,
@@ -34,12 +34,15 @@
           "source_vertical_name": "Synthetic vertical",
           "task_description": "Synthetic task",
           "task_type": "CROSS_VERTICAL",
-          "assignment_mode": "OPEN",
-          "people_needed": 2,
+          "assignment_mode": "EXPLICIT",
+          "people_needed": null,
           "people_needed_unlimited": false,
           "created_at": "2000-01-01T00:00:00+00:00",
+          "elapsed_seconds": 12,
+          "stale": false,
           "decision": null,
-          "decision_message": null
+          "decision_message": null,
+          "escalation": null
         }]
       }
     },
@@ -58,12 +61,15 @@
           "source_vertical_name": "Synthetic vertical",
           "task_description": "Synthetic task",
           "task_type": "CROSS_VERTICAL",
-          "assignment_mode": "OPEN",
-          "people_needed": 2,
+          "assignment_mode": "EXPLICIT",
+          "people_needed": null,
           "people_needed_unlimited": false,
           "created_at": "2000-01-01T00:00:00+00:00",
+          "elapsed_seconds": 12,
+          "stale": false,
           "decision": null,
-          "decision_message": null
+          "decision_message": null,
+          "escalation": null
         }
       }
     },
@@ -95,16 +101,30 @@
             "creator_id": 1,
             "creator_role": "AH",
             "description": "Synthetic task",
-            "assignment_mode": "OPEN",
-            "people_needed": 2,
+            "assignment_mode": "EXPLICIT",
+            "people_needed": null,
             "people_needed_unlimited": false,
             "cancellation": "ACTIVE",
             "version": 1,
             "accepted_count": 0,
             "completed_count": 0,
-            "my_assignment": null
+            "my_assignment": null,
+            "escalation": null
           },
-          "assignees": []
+          "assignees": [
+            {
+              "person": {
+                "id": 12,
+                "name": "Synthetic AH",
+                "role": "AH",
+                "vertical_ids": [2],
+                "phone": "+15550100012"
+              },
+              "agreement": "AWAITING",
+              "work_status": "NOT_STARTED",
+              "cancelled": false
+            }
+          ]
         }],
         "people": [{ "id": 1, "name": "Synthetic Name", "role": "Volunteer", "vertical_ids": [2], "phone": "+15550100000" }],
         "approvals": [],
@@ -118,14 +138,15 @@
           "creator_id": 1,
           "creator_role": "AH",
           "description": "Synthetic task",
-          "assignment_mode": "OPEN",
-          "people_needed": 2,
+          "assignment_mode": "EXPLICIT",
+          "people_needed": null,
           "people_needed_unlimited": false,
           "cancellation": "ACTIVE",
           "version": 1,
           "accepted_count": 0,
           "completed_count": 0,
-          "my_assignment": null
+          "my_assignment": null,
+          "escalation": null
         }],
         "counts": { "review_queue": 0, "tasks": 1, "people": 1, "approvals": 0, "cross_vertical_tasks": 1 },
         "attention": { "pending_review": 0, "approvals": 0, "active_tasks": 1 },
@@ -146,14 +167,15 @@
           "creator_id": 1,
           "creator_role": "AH",
           "description": "Synthetic task",
-          "assignment_mode": "OPEN",
-          "people_needed": 2,
+          "assignment_mode": "EXPLICIT",
+          "people_needed": null,
           "people_needed_unlimited": false,
           "cancellation": "ACTIVE",
           "version": 1,
           "accepted_count": 0,
           "completed_count": 0,
-          "my_assignment": null
+          "my_assignment": null,
+          "escalation": null
         }
       }
     },
@@ -256,7 +278,8 @@
           "version": 1,
           "accepted_count": 0,
           "completed_count": 0,
-          "my_assignment": null
+          "my_assignment": null,
+          "escalation": null
         }
       }
     },
@@ -280,7 +303,8 @@
           "version": 2,
           "accepted_count": 0,
           "completed_count": 0,
-          "my_assignment": null
+          "my_assignment": null,
+          "escalation": null
         }
       }
     },
@@ -304,7 +328,8 @@
           "version": 3,
           "accepted_count": 0,
           "completed_count": 0,
-          "my_assignment": null
+          "my_assignment": null,
+          "escalation": null
         }
       }
     },
@@ -331,8 +356,10 @@
             "completed_count": 0,
             "my_assignment": {
               "agreement": "AWAITING",
-              "work_status": "NOT_STARTED"
-            }
+              "work_status": "NOT_STARTED",
+              "assigned_by": { "person_id": 4, "name": "Synthetic AH", "role": "AH" }
+            },
+            "escalation": null
           }
         ],
         "limit": 50,
@@ -361,8 +388,10 @@
           "completed_count": 0,
           "my_assignment": {
             "agreement": "AWAITING",
-            "work_status": "NOT_STARTED"
-          }
+            "work_status": "NOT_STARTED",
+            "assigned_by": { "person_id": 4, "name": "Synthetic AH", "role": "AH" }
+          },
+          "escalation": null
         }
       }
     },
@@ -389,8 +418,10 @@
             "completed_count": 0,
             "my_assignment": {
               "agreement": "AWAITING",
-              "work_status": "NOT_STARTED"
-            }
+              "work_status": "NOT_STARTED",
+              "assigned_by": { "person_id": 4, "name": "Synthetic AH", "role": "AH" }
+            },
+            "escalation": null
           }
         ],
         "open_tasks": [],
@@ -439,15 +470,29 @@
               "creator_role": "AH",
               "description": "Synthetic task",
               "assignment_mode": "EXPLICIT",
-              "people_needed": 2,
+              "people_needed": null,
               "people_needed_unlimited": false,
               "cancellation": "ACTIVE",
               "version": 1,
               "accepted_count": 0,
               "completed_count": 0,
-              "my_assignment": null
+              "my_assignment": null,
+              "escalation": null
             },
-            "assignees": []
+            "assignees": [
+              {
+                "person": {
+                  "id": 7,
+                  "name": "Synthetic Name",
+                  "role": "Volunteer",
+                  "vertical_ids": [1],
+                  "phone": "+15550100000"
+                },
+                "agreement": "AWAITING",
+                "work_status": "NOT_STARTED",
+                "cancelled": false
+              }
+            ]
           }
         ],
         "volunteers": [

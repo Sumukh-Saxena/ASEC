@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import sys
 
 from model_service.config import load_settings
@@ -66,6 +67,12 @@ def _serve() -> int:
         return 2
     host, port = server.server_address[:2]
     logging.getLogger("model_service").info("model_service listening host=%s port=%s", host, port)
+
+    def _stop(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt
+
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _stop)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

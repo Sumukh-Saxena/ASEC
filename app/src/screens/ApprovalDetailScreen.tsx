@@ -42,6 +42,8 @@ export function ApprovalDetailScreen({
   const [nudgeMessage, setNudgeMessage] = useState<string | null>(null);
   const decisionInFlightRef = useRef(false);
   const decisionKeyRef = useRef<{ signature: string; key: string } | null>(null);
+  const nudgeInFlightRef = useRef(false);
+  const nudgeKeyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,7 +70,11 @@ export function ApprovalDetailScreen({
   }, [load]);
 
   const decide = async (decision: 'APPROVED' | 'DENIED') => {
-    if (decisionInFlightRef.current || approval?.decision !== null) {
+    if (
+      decisionInFlightRef.current ||
+      nudgeInFlightRef.current ||
+      approval?.decision !== null
+    ) {
       return;
     }
     decisionInFlightRef.current = true;
@@ -184,6 +190,24 @@ export function ApprovalDetailScreen({
             disabled={busy}
             onPress={() => {
               (async () => {
+                if (
+                  nudgeInFlightRef.current ||
+                  decisionInFlightRef.current
+                ) {
+                  return;
+                }
+                const body = {
+                  item_type: 'APPROVAL_REQUEST' as const,
+                  item_id: approval.request_id,
+                };
+                const signature = JSON.stringify(body);
+                if (nudgeKeyRef.current?.signature !== signature) {
+                  nudgeKeyRef.current = {
+                    signature,
+                    key: newIdempotencyKey(),
+                  };
+                }
+                nudgeInFlightRef.current = true;
                 setBusy(true);
                 setNudgeMessage(null);
                 try {
@@ -191,12 +215,10 @@ export function ApprovalDetailScreen({
                   if (!token) return;
                   const result = await coordinationApi.nudge(
                     token,
-                    {
-                      item_type: 'APPROVAL_REQUEST',
-                      item_id: approval.request_id,
-                    },
-                    newIdempotencyKey(),
+                    body,
+                    nudgeKeyRef.current.key,
                   );
+                  nudgeKeyRef.current = null;
                   setNudgeMessage(
                     `Nudged ${result.notified}, skipped ${result.skipped_person_ids.length}`,
                   );
@@ -207,6 +229,7 @@ export function ApprovalDetailScreen({
                       : 'Could not send the nudge.',
                   );
                 } finally {
+                  nudgeInFlightRef.current = false;
                   setBusy(false);
                 }
               })().catch(() => undefined);

@@ -92,36 +92,33 @@ def attempts_page(
 
 def _roll_number_index(
     connection: sqlite3.Connection,
-) -> dict[str, tuple[int, str]]:
-    """Map SHA-256(roll number) to ``(person_id, roll_number)``.
+) -> dict[str, int]:
+    """Map SHA-256(roll number) to ``person_id``.
 
     ``auth_attempt`` stores only the hash (the roster lookup key), so the
-    Admin read joins in Python. The hash is the same unsalted SHA-256 the auth
-    service writes; no code, token or attempt reason beyond the outcome class
-    is returned.
+    Admin read joins in Python. The plaintext roll number is never loaded into
+    the response: it is the login credential (project safeguard beyond
+    NFR-SEC-04/EIR-03).
     """
-    index: dict[str, tuple[int, str]] = {}
+    index: dict[str, int] = {}
     for row in connection.execute(
         "SELECT id, roll_number FROM person WHERE roll_number IS NOT NULL"
     ).fetchall():
         roll_number = str(row["roll_number"])
         canonical = roll_number.strip().casefold()
-        index[hashlib.sha256(canonical.encode("utf-8")).hexdigest()] = (
-            int(row["id"]),
-            roll_number,
-        )
+        index[hashlib.sha256(canonical.encode("utf-8")).hexdigest()] = int(row["id"])
     return index
 
 
 def otp_deliveries_page(
     connection: sqlite3.Connection, *, limit: int, offset: int = 0
 ) -> tuple[dict[str, Any], ...]:
-    """Newest OTP delivery outcomes, newest first, never the code.
+    """Newest OTP delivery outcomes, newest first, never the code or roll number.
 
     ``outcome`` is the sanitised class recorded by :func:`backend.auth._deliver`
     (SENT, DM_CLOSED, USER_NOT_FOUND, RATE_LIMITED, BOT_AUTH_FAILED,
     TRANSPORT_ERROR or HTTP_<n>). A row whose roster person is no longer
-    present keeps ``None`` for both identity fields.
+    present keeps ``None`` for ``person_id``.
     """
     rows = connection.execute(
         "SELECT id, roll_number_hash, attempted_at, reason FROM auth_attempt"
@@ -132,12 +129,10 @@ def otp_deliveries_page(
     index = _roll_number_index(connection)
     deliveries: list[dict[str, Any]] = []
     for row in rows:
-        person = index.get(str(row["roll_number_hash"]))
         deliveries.append(
             {
                 "id": int(row["id"]),
-                "person_id": None if person is None else person[0],
-                "roll_number": None if person is None else person[1],
+                "person_id": index.get(str(row["roll_number_hash"])),
                 "outcome": None if row["reason"] is None else str(row["reason"]),
                 "attempted_at": str(row["attempted_at"]),
             }

@@ -433,6 +433,28 @@ def test_bad_bearer_token_and_oversized_body() -> None:
         assert status == 413
 
 
+def test_authentication_precedes_route_lookup_and_body_handling() -> None:
+    env = {
+        "MODEL_SERVICE_MODE": "fake",
+        "MODEL_SERVICE_API_KEY": "synthetic-api-key-1234567890",
+        "MODEL_SERVICE_MAX_BODY_BYTES": "512",
+    }
+    with running_model_service(env) as base_url:
+        unknown = f"{base_url}/v1/unknown"
+        assert _http_post(unknown, b"{}")[0] == 401
+        assert (
+            _http_post(
+                unknown,
+                b"{}",
+                headers={"Authorization": "Bearer synthetic-api-key-1234567890"},
+            )[0]
+            == 404
+        )
+        # An unauthenticated oversized body is rejected as unauthorized before
+        # the server reveals the body limit.
+        assert _http_post(f"{base_url}/v1/relevance", b"x" * 1000)[0] == 401
+
+
 def test_model_id_mismatch_is_rejected_by_real_adapter() -> None:
     with running_model_service({"MODEL_SERVICE_MODE": "fake"}) as base_url:
         wrong = _adapter(base_url, model_id="another-model")

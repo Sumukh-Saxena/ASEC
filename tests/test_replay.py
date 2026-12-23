@@ -556,6 +556,42 @@ def test_a_failed_import_is_recorded_as_a_failed_batch(
     assert len(_messages(conn)) == 1
 
 
+def test_a_concurrent_batch_creation_does_not_surface_a_raw_integrity_error(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F6: a stale SELECT followed by a UNIQUE conflict re-reads the batch."""
+    _group(conn, 1, "chan-1")
+    path = _write_export(tmp_path, [_line()])
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    conn.execute(
+        "INSERT INTO replay_batch (source, file_sha256, time_zone, started_at,"
+        " finished_at, outcome, counts_json)"
+        " VALUES ('replay', ?, ?, ?, NULL, 'FAILED', '{}')",
+        (digest, replay.DEFAULT_REPLAY_TIME_ZONE, _iso(0)),
+    )
+    real = replay._existing_batch
+    calls = {"n": 0}
+
+    def stale_then_real(
+        connection: sqlite3.Connection, file_sha256: str, time_zone: str
+    ) -> sqlite3.Row | None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return None
+        return real(connection, file_sha256, time_zone)
+
+    monkeypatch.setattr(replay, "_existing_batch", stale_then_real)
+
+    batch = import_export(conn, path, group_map={"OG PR": "chan-1"})
+
+    assert batch.already_imported is False
+    assert batch.outcome == "COMPLETED"
+    assert conn.execute("SELECT COUNT(*) FROM replay_batch").fetchone()[0] == 1
+    row = conn.execute("SELECT * FROM replay_batch").fetchone()
+    assert row is not None and row["outcome"] == "COMPLETED"
+    assert calls["n"] == 2
+
+
 def test_replay_refuses_a_group_clock_already_in_live_mode(
     conn: sqlite3.Connection, tmp_path: Path
 ) -> None:

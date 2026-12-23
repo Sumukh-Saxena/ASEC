@@ -34,6 +34,7 @@ from typing import Protocol
 
 from backend.config import Config, load_config
 from backend.db.connection import transaction
+from backend.privacy import ConsentPolicy
 from backend.proposals import (
     PROPOSAL_PROMPT,
     ProposalDraft,
@@ -2270,18 +2271,21 @@ def export_correction_table(
     actor_person_id: int,
     policy: ReviewPolicy | None = None,
     config: Config | None = None,
+    consent_policy: ConsentPolicy | None = None,
 ) -> CorrectionTable:
     """Read the reviewed proposals and export correction/review-burden counts.
 
-    Reviewed proposals come from the existing FR-REV-08 reader. Only the
-    proposal's pinned model provenance is read directly; no domain table is
-    written.
+    Reviewed proposals come from the existing FR-REV-08 reader, including its
+    fail-closed consent precondition: without an active consent policy nothing
+    is exported. Only the proposal's pinned model provenance is read directly;
+    no domain table is written.
     """
     proposals = list_reviewed_proposals_for_eval(
         connection,
         actor_person_id=actor_person_id,
         policy=policy,
         config=config,
+        consent_policy=consent_policy,
     )
     provenance: dict[int, ModelVersionIdentity] = {}
     if proposals:

@@ -127,8 +127,10 @@ def store(
 ) -> bool:
     """Store one successful response; a non-2xx is never stored.
 
-    Returns True when this call inserted the row. A concurrent request that
-    won the unique key keeps its row and this call does nothing.
+    Returns True when this call inserted the row (or atomically replaced an
+    expired row for the same key). A live row that won the unique key keeps
+    its stored response and this call does nothing (returns False), so two
+    concurrent requests never overwrite each other's response.
     """
     if not 200 <= status < 300:
         return False
@@ -137,7 +139,13 @@ def store(
             "INSERT INTO idempotency_key (person_id, route_key, key,"
             " request_hash, response_status, response_body, created_at,"
             " expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT (person_id, route_key, key) DO NOTHING",
+            " ON CONFLICT (person_id, route_key, key) DO UPDATE SET"
+            " request_hash = excluded.request_hash,"
+            " response_status = excluded.response_status,"
+            " response_body = excluded.response_body,"
+            " created_at = excluded.created_at,"
+            " expires_at = excluded.expires_at"
+            " WHERE idempotency_key.expires_at <= ?",
             (
                 person_id,
                 route_key,
@@ -147,6 +155,7 @@ def store(
                 body,
                 now,
                 _expiry(now, settings),
+                now,
             ),
         )
         return cursor.rowcount == 1

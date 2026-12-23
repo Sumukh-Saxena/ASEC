@@ -14,6 +14,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from backend.db.connection import connect  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH_ROLL,
@@ -41,6 +42,36 @@ def harness(tmp_path: Path) -> ApiHarness:
 
 def _headers(harness: ApiHarness, roll: str) -> dict[str, str]:
     return {"authorization": f"Bearer {harness.sign_in(roll)}"}
+
+
+def _eval_harness(tmp_path: Path) -> ApiHarness:
+    """A harness with an active privacy notice and consented concerned people."""
+    notice = tmp_path / "notice.txt"
+    notice.write_text("Synthetic evaluation notice\n", encoding="utf-8")
+    built = build_harness(
+        tmp_path,
+        config=api_config(
+            {
+                "PRIVACY_NOTICE_VERSION": "notice-v1",
+                "PRIVACY_NOTICE_FILE": str(notice),
+            }
+        ),
+    )
+    seed_world(built.database)
+    digest = hashlib.sha256(notice.read_bytes()).hexdigest()
+    connection = connect(built.database)
+    try:
+        with connection:
+            for person_id in (3, 4):
+                connection.execute(
+                    "INSERT INTO consent_record (person_id, festival_id,"
+                    " notice_version, accepted_at, text_sha256)"
+                    " VALUES (?, 'default', 'notice-v1', ?, ?)",
+                    (person_id, NOW, digest),
+                )
+    finally:
+        connection.close()
+    return built
 
 
 @pytest.mark.parametrize(
@@ -146,8 +177,9 @@ def test_a_bad_admin_page_is_a_422(harness: ApiHarness) -> None:
 
 
 def test_the_evaluation_export_carries_a_rejected_proposal(
-    harness: ApiHarness,
+    tmp_path: Path,
 ) -> None:
+    harness = _eval_harness(tmp_path)
     proposal_id = make_proposal(
         harness.database,
         sender_person_id=3,
@@ -186,9 +218,10 @@ def test_the_evaluation_export_carries_a_rejected_proposal(
 
 
 def test_evaluation_export_masks_personal_data_in_labels(
-    harness: ApiHarness,
+    tmp_path: Path,
 ) -> None:
     """FR-REV-08 / NFR-SEC-04: exported notes and deltas never carry raw PII."""
+    harness = _eval_harness(tmp_path)
     phone = "+919876543210"
     email = "synthetic.person@example.com"
     roll = "B25CS1044"
@@ -296,16 +329,16 @@ def test_an_admin_reads_sanitised_otp_outcomes_newest_first(
         "DM_CLOSED",
     ]
     assert deliveries[0]["person_id"] is None
-    assert deliveries[0]["roll_number"] is None
-    assert deliveries[1]["roll_number"] == VOLUNTEER_ROLL
+    assert deliveries[1]["person_id"] == 4
     assert deliveries[2]["person_id"] == 3
     assert set(deliveries[0]) == {
         "id",
         "person_id",
-        "roll_number",
         "outcome",
         "attempted_at",
     }
+    assert "roll_number" not in response.body.decode("utf-8")
+    assert VOLUNTEER_ROLL not in response.body.decode("utf-8")
     assert "code" not in response.body.decode("utf-8")
 
 

@@ -105,6 +105,12 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                     self.close_connection = True
 
             try:
+                # Authenticate before route lookup or body handling: an
+                # unauthenticated POST learns nothing about paths, body limits
+                # or validation, and unknown paths return 401 before 404.
+                if not self._authorized():
+                    respond(401, {"error": "unauthorized"})
+                    return
                 if stage is None:
                     respond(404, {"error": "not found"})
                     return
@@ -130,9 +136,6 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                 raw_body = self.rfile.read(length) if length else b""
                 if len(raw_body) != length:
                     respond(400, {"error": "invalid request"})
-                    return
-                if not self._authorized():
-                    respond(401, {"error": "unauthorized"})
                     return
                 try:
                     validated_input = parse_envelope(

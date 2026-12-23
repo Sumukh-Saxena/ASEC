@@ -95,7 +95,7 @@ from backend.api.serializers import (
 )
 from backend.api.source_rate_limit import consume_source_attempt
 from backend.auth import AuthenticatedPerson
-from backend.db.connection import connect_readonly
+from backend.db.connection import connect_readonly, transaction
 from backend.db.migrations import MigrationError, schema_is_current
 from backend.heartbeat import ProcessName, read_heartbeat
 from backend.review import AssigneeSelection, ProposalEdit
@@ -647,6 +647,15 @@ def _run_mutation(
     Without the header nothing changes. With it, a replay returns the stored
     status and body without calling the service, a different request under the
     same key is a 422 ``IDEMPOTENCY_KEY_REUSED``, and only a 2xx is stored.
+
+    A keyed mutation runs inside one outer ``BEGIN IMMEDIATE`` transaction:
+    the replay lookup, the service's own (savepoint) transaction and the stored
+    response either all commit together or not at all. Serializing keyed
+    writers on the same database also means a concurrent request with the same
+    key waits and then replays the winner instead of executing the work twice.
+    A mapped domain/authorization failure still commits the outer transaction
+    so a denial recorded after the failed service savepoint survives
+    (FR-AUT-06), while the service's own writes were already rolled back.
     """
     raw_key = request.headers.get(idempotency.KEY_HEADER)
     if raw_key is None:
@@ -658,40 +667,77 @@ def _run_mutation(
     digest = idempotency.request_hash(
         request.method, request.url.path, _raw_body(request)
     )
-    try:
-        stored = idempotency.lookup(
-            state.connection,
-            person_id=person.person_id,
-            route_key=operation,
-            key=key,
-            request_hash=digest,
-            now=state.now,
-        )
-    except idempotency.IdempotencyKeyReused as error:
-        raise ApiError("IDEMPOTENCY_KEY_REUSED") from error
-    if stored is not None:
-        return Response(
-            content=stored.body,
-            status_code=stored.status,
-            media_type="application/json",
-        )
-
-    status, payload = _execute(work)
-    body = _canonical(payload)
-    idempotency.store(
-        state.connection,
-        person_id=person.person_id,
-        route_key=operation,
-        key=key,
-        request_hash=digest,
-        status=status,
-        body=body,
-        now=state.now,
-        settings=settings,
-    )
-    return Response(
-        content=body, status_code=status, media_type="application/json"
-    )
+    stored_response: Response | None = None
+    pending_error: ApiError | None = None
+    status = 0
+    body: str | None = None
+    with transaction(state.connection):
+        try:
+            stored = idempotency.lookup(
+                state.connection,
+                person_id=person.person_id,
+                route_key=operation,
+                key=key,
+                request_hash=digest,
+                now=state.now,
+            )
+        except idempotency.IdempotencyKeyReused as error:
+            raise ApiError("IDEMPOTENCY_KEY_REUSED") from error
+        if stored is not None:
+            stored_response = Response(
+                content=stored.body,
+                status_code=stored.status,
+                media_type="application/json",
+            )
+        else:
+            try:
+                status, payload = _execute(work)
+            except ApiError as error:
+                # Commit the outer transaction below to preserve any denial
+                # row recorded in its own savepoint after the failed service
+                # transaction rolled back (FR-AUT-06).
+                pending_error = error
+            else:
+                body = _canonical(payload)
+                stored_now = idempotency.store(
+                    state.connection,
+                    person_id=person.person_id,
+                    route_key=operation,
+                    key=key,
+                    request_hash=digest,
+                    status=status,
+                    body=body,
+                    now=state.now,
+                    settings=settings,
+                )
+                if not stored_now and 200 <= status < 300:
+                    # Another request with the same key committed first (or
+                    # the row is still live). Return the winner's stored
+                    # response rather than this request's body.
+                    try:
+                        winner = idempotency.lookup(
+                            state.connection,
+                            person_id=person.person_id,
+                            route_key=operation,
+                            key=key,
+                            request_hash=digest,
+                            now=state.now,
+                        )
+                    except idempotency.IdempotencyKeyReused as error:
+                        raise ApiError("IDEMPOTENCY_KEY_REUSED") from error
+                    if winner is not None:
+                        stored_response = Response(
+                            content=winner.body,
+                            status_code=winner.status,
+                            media_type="application/json",
+                        )
+    if pending_error is not None:
+        raise pending_error
+    if stored_response is not None:
+        return stored_response
+    if body is None:
+        raise ApiError("INTERNAL_ERROR")
+    return Response(content=body, status_code=status, media_type="application/json")
 
 
 def _raw_body(request: Request) -> bytes:
@@ -1314,7 +1360,9 @@ def list_festival_task_assignees(
     """FC-only read of active Head/FCO identities without contact fields."""
     with _request_state(request) as state:
         _authorize(state.connection, person, "FESTIVAL_TASK_ASSIGNEES")
-        assignees = festival_tasks.list_assignable_people(state.connection)
+        assignees = festival_tasks.list_assignable_people(
+            state.connection, actor_person_id=person.person_id
+        )
     return {"assignees": assignees}
 
 
@@ -2313,6 +2361,11 @@ def admin_evaluation_export(
                             state.connection,
                             actor_person_id=person.person_id,
                             config=request.app.state.config,
+                            consent_policy=privacy.consent_policy_from_notice(
+                                request.app.state.privacy_notice,
+                                festival_id=request.app.state.festival_id,
+                                required=True,
+                            ),
                         )
                     ]
                 },

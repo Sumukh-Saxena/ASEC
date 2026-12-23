@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -207,6 +207,15 @@ export function CoordinationScreen({
   );
   const [overrideNote, setOverrideNote] = useState('');
   const [overrideBusy, setOverrideBusy] = useState(false);
+  const [nudgeBusy, setNudgeBusy] = useState(false);
+  const nudgeInFlightRef = useRef(false);
+  const nudgeKeyRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
+  const overrideInFlightRef = useRef(false);
+  const overrideKeyRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -227,19 +236,33 @@ export function CoordinationScreen({
 
   const nudge = useCallback(
     async (itemType: 'APPROVAL_REQUEST' | 'TASK', itemId: number) => {
+      if (nudgeInFlightRef.current) {
+        return;
+      }
+      const body = { item_type: itemType, item_id: itemId };
+      const signature = JSON.stringify(body);
+      if (nudgeKeyRef.current?.signature !== signature) {
+        nudgeKeyRef.current = { signature, key: newIdempotencyKey() };
+      }
+      nudgeInFlightRef.current = true;
+      setNudgeBusy(true);
       setMessage('');
       try {
         const token = await requireToken(getToken);
         const result = await api.nudge(
           token,
-          { item_type: itemType, item_id: itemId },
-          newIdempotencyKey(),
+          body,
+          nudgeKeyRef.current.key,
         );
+        nudgeKeyRef.current = null;
         setMessage(
           `Nudged ${result.notified}, skipped ${result.skipped_person_ids.length}`,
         );
       } catch (caught) {
         setMessage(errorText(caught, 'Could not send the nudge.'));
+      } finally {
+        nudgeInFlightRef.current = false;
+        setNudgeBusy(false);
       }
     },
     [api, getToken],
@@ -247,23 +270,30 @@ export function CoordinationScreen({
 
   const confirmOverride = useCallback(
     async (requestId: number) => {
-      if (overrideBusy) {
+      if (overrideInFlightRef.current) {
         return;
       }
+      const trimmed = overrideNote.trim();
+      const body = {
+        decision: 'APPROVED' as const,
+        ...(trimmed ? { message: trimmed } : {}),
+      };
+      const signature = JSON.stringify({ requestId, ...body });
+      if (overrideKeyRef.current?.signature !== signature) {
+        overrideKeyRef.current = { signature, key: newIdempotencyKey() };
+      }
+      overrideInFlightRef.current = true;
       setOverrideBusy(true);
       setMessage('');
       try {
         const token = await requireToken(getToken);
-        const trimmed = overrideNote.trim();
         await api.overrideApproval(
           token,
           requestId,
-          {
-            decision: 'APPROVED',
-            ...(trimmed ? { message: trimmed } : {}),
-          },
-          newIdempotencyKey(),
+          body,
+          overrideKeyRef.current.key,
         );
+        overrideKeyRef.current = null;
         setOverrideRequestId(null);
         setOverrideNote('');
         setMessage('Request override approved.');
@@ -271,10 +301,11 @@ export function CoordinationScreen({
       } catch (caught) {
         setMessage(errorText(caught, 'Could not override the denial.'));
       } finally {
+        overrideInFlightRef.current = false;
         setOverrideBusy(false);
       }
     },
-    [api, getToken, load, overrideBusy, overrideNote],
+    [api, getToken, load, overrideNote],
   );
 
   if (loading) {
@@ -351,6 +382,7 @@ export function CoordinationScreen({
                   variant="secondary"
                   label="Nudge"
                   testID={`coordination-nudge-APPROVAL_REQUEST-${item.request_id}`}
+                  disabled={nudgeBusy}
                   onPress={() => {
                     nudge('APPROVAL_REQUEST', item.request_id).catch(
                       () => undefined,
@@ -483,6 +515,7 @@ export function CoordinationScreen({
                 variant="secondary"
                 label="Nudge"
                 testID={`coordination-nudge-TASK-${item.task_id}`}
+                disabled={nudgeBusy}
                 onPress={() => {
                   nudge('TASK', item.task_id).catch(() => undefined);
                 }}
@@ -647,6 +680,10 @@ export function EscalationDetailScreen({
   const [overrideNote, setOverrideNote] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const inFlightRef = useRef(false);
+  const actionKeyRef = useRef<{ signature: string; key: string } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -671,6 +708,19 @@ export function EscalationDetailScreen({
       status: Exclude<EscalationStatus, 'ESCALATED_TO_FCO'>,
       note?: string,
     ) => {
+      if (inFlightRef.current) {
+        return;
+      }
+      const body = note ? { status, note } : { status };
+      const signature = JSON.stringify({
+        action: 'advance',
+        escalationId,
+        ...body,
+      });
+      if (actionKeyRef.current?.signature !== signature) {
+        actionKeyRef.current = { signature, key: newIdempotencyKey() };
+      }
+      inFlightRef.current = true;
       setBusy(true);
       setMessage('');
       try {
@@ -678,9 +728,10 @@ export function EscalationDetailScreen({
         await api.updateEscalationStatus(
           token,
           escalationId,
-          note ? { status, note } : { status },
-          newIdempotencyKey(),
+          body,
+          actionKeyRef.current.key,
         );
+        actionKeyRef.current = null;
         if (note) {
           setResolveNote('');
         }
@@ -688,6 +739,7 @@ export function EscalationDetailScreen({
       } catch (caught) {
         setMessage(errorText(caught, 'Could not update the escalation.'));
       } finally {
+        inFlightRef.current = false;
         setBusy(false);
       }
     },
@@ -695,54 +747,75 @@ export function EscalationDetailScreen({
   );
 
   const nudgeEscalation = useCallback(async () => {
-    if (!escalation?.task || busy) {
+    if (!escalation?.task || inFlightRef.current) {
       return;
     }
+    const useApproval =
+      Boolean(escalation.approval_request_id) &&
+      escalation.task.approval_state === 'PENDING';
+    const body = {
+      item_type: (useApproval ? 'APPROVAL_REQUEST' : 'TASK') as
+        | 'APPROVAL_REQUEST'
+        | 'TASK',
+      item_id: useApproval
+        ? Number(escalation.approval_request_id)
+        : escalation.task.id,
+    };
+    const signature = JSON.stringify({ action: 'nudge', ...body });
+    if (actionKeyRef.current?.signature !== signature) {
+      actionKeyRef.current = { signature, key: newIdempotencyKey() };
+    }
+    inFlightRef.current = true;
     setBusy(true);
     setMessage('');
     try {
       const token = await requireToken(getToken);
-      const useApproval =
-        Boolean(escalation.approval_request_id) &&
-        escalation.task.approval_state === 'PENDING';
       const result = await api.nudge(
         token,
-        {
-          item_type: useApproval ? 'APPROVAL_REQUEST' : 'TASK',
-          item_id: useApproval
-            ? Number(escalation.approval_request_id)
-            : escalation.task.id,
-        },
-        newIdempotencyKey(),
+        body,
+        actionKeyRef.current.key,
       );
+      actionKeyRef.current = null;
       setMessage(
         `Nudged ${result.notified}, skipped ${result.skipped_person_ids.length}`,
       );
     } catch (caught) {
       setMessage(errorText(caught, 'Could not send the nudge.'));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
-  }, [api, busy, escalation, getToken]);
+  }, [api, escalation, getToken]);
 
   const confirmEscalationOverride = useCallback(async () => {
-    if (!escalation?.approval_request_id || busy) {
+    if (!escalation?.approval_request_id || inFlightRef.current) {
       return;
     }
+    const trimmed = overrideNote.trim();
+    const body = {
+      decision: 'APPROVED' as const,
+      ...(trimmed ? { message: trimmed } : {}),
+    };
+    const signature = JSON.stringify({
+      action: 'override',
+      requestId: escalation.approval_request_id,
+      ...body,
+    });
+    if (actionKeyRef.current?.signature !== signature) {
+      actionKeyRef.current = { signature, key: newIdempotencyKey() };
+    }
+    inFlightRef.current = true;
     setBusy(true);
     setMessage('');
     try {
       const token = await requireToken(getToken);
-      const trimmed = overrideNote.trim();
       await api.overrideApproval(
         token,
         escalation.approval_request_id,
-        {
-          decision: 'APPROVED',
-          ...(trimmed ? { message: trimmed } : {}),
-        },
-        newIdempotencyKey(),
+        body,
+        actionKeyRef.current.key,
       );
+      actionKeyRef.current = null;
       setConfirmingOverride(false);
       setOverrideNote('');
       setMessage('Request override approved.');
@@ -750,15 +823,26 @@ export function EscalationDetailScreen({
     } catch (caught) {
       setMessage(errorText(caught, 'Could not override the denial.'));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
-  }, [api, busy, escalation, getToken, load, overrideNote]);
+  }, [api, escalation, getToken, load, overrideNote]);
 
   const saveAction = useCallback(async () => {
     const trimmed = details.trim();
-    if (!trimmed || busy) {
+    if (!trimmed || inFlightRef.current) {
       return;
     }
+    const body = { details: trimmed };
+    const signature = JSON.stringify({
+      action: 'note',
+      escalationId,
+      ...body,
+    });
+    if (actionKeyRef.current?.signature !== signature) {
+      actionKeyRef.current = { signature, key: newIdempotencyKey() };
+    }
+    inFlightRef.current = true;
     setBusy(true);
     setMessage('');
     try {
@@ -766,17 +850,19 @@ export function EscalationDetailScreen({
       await api.addEscalationAction(
         token,
         escalationId,
-        { details: trimmed },
-        newIdempotencyKey(),
+        body,
+        actionKeyRef.current.key,
       );
+      actionKeyRef.current = null;
       setDetails('');
       await load();
     } catch (caught) {
       setMessage(errorText(caught, 'Could not record the action.'));
     } finally {
+      inFlightRef.current = false;
       setBusy(false);
     }
-  }, [api, busy, details, escalationId, getToken, load]);
+  }, [api, details, escalationId, getToken, load]);
 
   const fullView = Boolean(escalation?.task);
   const next = escalation ? NEXT_STATUS[escalation.status] : null;

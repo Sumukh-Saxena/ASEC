@@ -76,10 +76,17 @@ class PersonTasks:
 
 
 def _role(connection: sqlite3.Connection, person_id: int) -> str:
+    """The person's role, or "" when the person is missing or inactive.
+
+    Service-layer authorization uses this as its active check too, so an
+    inactive actor can never be treated as a Head or AH (FR-AUT-05/06).
+    """
     row = connection.execute(
-        "SELECT role FROM person WHERE id = ?", (person_id,)
+        "SELECT role, active FROM person WHERE id = ?", (person_id,)
     ).fetchone()
-    return "" if row is None else str(row["role"]).strip()
+    if row is None or int(row["active"]) != 1:
+        return ""
+    return str(row["role"]).strip()
 
 
 def _vertical_ids(

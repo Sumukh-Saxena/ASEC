@@ -101,13 +101,18 @@ class CrashingSender:
 
 
 def _settings(
-    *, max_attempts: int = 5, base: float = 5.0, cap: float = 300.0
+    *,
+    max_attempts: int = 5,
+    base: float = 5.0,
+    cap: float = 300.0,
+    claim_lease_seconds: float = 300.0,
 ) -> NotificationSettings:
     return NotificationSettings(
         max_attempts=max_attempts,
         backoff_base_seconds=base,
         backoff_max_seconds=cap,
         batch_limit=50,
+        claim_lease_seconds=claim_lease_seconds,
     )
 
 
@@ -393,8 +398,25 @@ def test_crash_between_send_and_state_update_is_visible_in_attempts(
     assert _attempts(conn, notification_id) == []
     assert len(crashing.calls) == 1
 
+    # A live claim is not stolen before its lease expires.
+    early_sender = FakePushSender()
+    early = deliver_pending(
+        conn,
+        push=early_sender,
+        now="2026-11-01T10:04:59+00:00",
+        settings=_settings(),
+    )
+    assert early.attempted == 0
+    assert early_sender.calls == []
+    assert _state(conn, notification_id) == "SENDING"
+
     normal = FakePushSender()
-    batch = deliver_pending(conn, push=normal, now=_T0, settings=_settings())
+    batch = deliver_pending(
+        conn,
+        push=normal,
+        now="2026-11-01T10:05:00+00:00",
+        settings=_settings(),
+    )
 
     assert batch.sent == 1
     assert len(normal.calls) == 1
@@ -405,6 +427,88 @@ def test_crash_between_send_and_state_update_is_visible_in_attempts(
         (2, "SENT", None),
     ]
     assert conn.execute("SELECT COUNT(*) FROM notification").fetchone()[0] == 1
+
+
+def test_crash_on_the_final_attempt_is_retried_not_exhausted(
+    conn: sqlite3.Connection,
+) -> None:
+    """Ambiguous delivery is never silently dropped when the last attempt crashed."""
+    notification_id = _notification(conn)
+    _register(conn)
+    crashing = CrashingSender()
+    settings = _settings(max_attempts=1)
+
+    with pytest.raises(SimulatedCrash):
+        deliver_pending(conn, push=crashing, now=_T0, settings=settings)
+
+    assert _state(conn, notification_id) == "SENDING"
+
+    normal = FakePushSender()
+    batch = deliver_pending(
+        conn,
+        push=normal,
+        now="2026-11-01T10:05:00+00:00",
+        settings=settings,
+    )
+
+    assert batch.sent == 1
+    assert len(normal.calls) == 1
+    assert _state(conn, notification_id) == "SENT"
+    attempts = _attempts(conn, notification_id)
+    assert [(row["attempt_number"], row["outcome"], row["error"]) for row in attempts] == [
+        (1, "FAILED", "WORKER_CRASH_AFTER_SEND"),
+        (2, "SENT", None),
+    ]
+
+
+def test_concurrent_workers_claim_a_notification_once(tmp_path: Path) -> None:
+    """BEGIN IMMEDIATE claiming lets only one worker send each notification."""
+    import threading
+
+    database = tmp_path / "concurrent.db"
+    setup = connect(database)
+    try:
+        apply_migrations(setup)
+        seed_roster(setup)
+        seed_message_chain(setup)
+        add_proposal(setup, 1, description=BODY_MARKER)
+        add_task(setup, 1, proposal_id=1, description=BODY_MARKER)
+        add_assignee(setup, task_id=1, person_id=3, agreement="AWAITING")
+        _notification(setup)
+        _register(setup)
+    finally:
+        setup.close()
+
+    shared_sender = FakePushSender()
+    results: list[Any] = []
+
+    def worker() -> None:
+        connection = connect(database)
+        try:
+            results.append(
+                deliver_pending(
+                    connection, push=shared_sender, now=_T0, settings=_settings()
+                )
+            )
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(shared_sender.calls) == 1
+    assert sum(batch.sent for batch in results) == 1
+    verify = connect(database)
+    try:
+        state = verify.execute(
+            "SELECT delivery_state FROM notification"
+        ).fetchone()["delivery_state"]
+        assert state == "SENT"
+    finally:
+        verify.close()
 
 
 def test_batch_limit_caps_claimed_rows(conn: sqlite3.Connection) -> None:
@@ -445,6 +549,89 @@ def test_exhausted_row_still_appears_unread_in_the_in_app_list(
     assert views[0].read_at is None
 
 
+def test_legacy_null_claim_is_recovered(conn: sqlite3.Connection) -> None:
+    """A pre-0040 SENDING row has no claim timestamp and is treated as stale."""
+    notification_id = _notification(conn)
+    _register(conn)
+    crashing = CrashingSender()
+    with pytest.raises(SimulatedCrash):
+        deliver_pending(conn, push=crashing, now=_T0, settings=_settings())
+    conn.execute(
+        "UPDATE notification SET claimed_at = NULL WHERE id = ?",
+        (notification_id,),
+    )
+    normal = FakePushSender()
+
+    batch = deliver_pending(conn, push=normal, now=_T0, settings=_settings())
+
+    assert batch.sent == 1
+    assert _state(conn, notification_id) == "SENT"
+    attempts = _attempts(conn, notification_id)
+    assert [(row["attempt_number"], row["outcome"], row["error"]) for row in attempts] == [
+        (1, "FAILED", "WORKER_CRASH_AFTER_SEND"),
+        (2, "SENT", None),
+    ]
+
+
+def test_stale_worker_finish_cannot_overwrite_new_claim(tmp_path: Path) -> None:
+    """A worker whose lease expired must not clobber the new owner's outcome."""
+    database = tmp_path / "stale-worker.db"
+    setup = connect(database)
+    try:
+        apply_migrations(setup)
+        seed_roster(setup)
+        seed_message_chain(setup)
+        add_proposal(setup, 1, description=BODY_MARKER)
+        add_task(setup, 1, proposal_id=1, description=BODY_MARKER)
+        add_assignee(setup, task_id=1, person_id=3, agreement="AWAITING")
+        notification_id = _notification(setup)
+        _register(setup)
+    finally:
+        setup.close()
+
+    replacement = FakePushSender()
+
+    class ReclaimingSender(FakePushSender):
+        def send(self, **kwargs: Any) -> str | None:
+            second_connection = connect(database)
+            try:
+                deliver_pending(
+                    second_connection,
+                    push=replacement,
+                    now="2026-11-01T10:05:01+00:00",
+                    settings=_settings(),
+                )
+            finally:
+                second_connection.close()
+            return super().send(**kwargs)
+
+    slow = ReclaimingSender()
+    first = connect(database)
+    try:
+        batch = deliver_pending(
+            first, push=slow, now=_T0, settings=_settings()
+        )
+        assert batch.attempted == 1
+        assert batch.sent == 0
+    finally:
+        first.close()
+
+    verify = connect(database)
+    try:
+        assert _state(verify, notification_id) == "SENT"
+        attempts = _attempts(verify, notification_id)
+        assert [
+            (row["attempt_number"], row["outcome"], row["error"])
+            for row in attempts
+        ] == [
+            (1, "FAILED", "WORKER_CRASH_AFTER_SEND"),
+            (2, "SENT", None),
+        ]
+    finally:
+        verify.close()
+    assert len(replacement.calls) == 1
+
+
 def test_notification_settings_defaults_are_the_owner_values() -> None:
     settings = NotificationSettings()
 
@@ -452,6 +639,7 @@ def test_notification_settings_defaults_are_the_owner_values() -> None:
     assert settings.backoff_base_seconds == 5.0
     assert settings.backoff_max_seconds == 300.0
     assert settings.batch_limit == 50
+    assert settings.claim_lease_seconds == 300.0
 
 
 def test_notification_settings_are_configuration() -> None:
@@ -461,6 +649,7 @@ def test_notification_settings_are_configuration() -> None:
             "NOTIFICATION_BACKOFF_BASE_SECONDS": "2.5",
             "NOTIFICATION_BACKOFF_MAX_SECONDS": "90",
             "NOTIFICATION_BATCH_LIMIT": "20",
+            "NOTIFICATION_CLAIM_LEASE_SECONDS": "600",
         }
     )
 
@@ -470,6 +659,7 @@ def test_notification_settings_are_configuration() -> None:
     assert settings.backoff_base_seconds == 2.5
     assert settings.backoff_max_seconds == 90.0
     assert settings.batch_limit == 20
+    assert settings.claim_lease_seconds == 600.0
 
 
 def test_notification_settings_blank_values_keep_defaults() -> None:
@@ -497,6 +687,8 @@ def test_notification_settings_blank_values_keep_defaults() -> None:
          "NOTIFICATION_BACKOFF_MAX_SECONDS": "9"},
         {"NOTIFICATION_BATCH_LIMIT": "0"},
         {"NOTIFICATION_BATCH_LIMIT": "many"},
+        {"NOTIFICATION_CLAIM_LEASE_SECONDS": "0"},
+        {"NOTIFICATION_CLAIM_LEASE_SECONDS": "never"},
     ],
 )
 def test_notification_settings_reject_invalid_values(

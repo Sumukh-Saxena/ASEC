@@ -43,7 +43,58 @@ The server binds to `127.0.0.1:9000` by default. Check it with:
 curl http://127.0.0.1:9000/healthz
 ```
 
-Set `MODEL_SERVICE_API_KEY` to require `Authorization: Bearer <key>` on POST endpoints. The comparison uses constant-time comparison; do not place the key in source code, logs, tests or documentation.
+Set `MODEL_SERVICE_API_KEY` to require `Authorization: Bearer <key>` on POST endpoints. The comparison uses constant-time comparison; do not place the key in source code, logs, tests or documentation. POST authentication runs before route lookup and body handling: an unauthenticated request to any POST path (known or unknown) receives `401` without reading the body, and only an authenticated unknown path receives `404`. `GET /healthz` remains unauthenticated for local readiness checks.
+
+### Linux/systemd deployment
+
+`deploy/linux/asec-model.service` is the systemd unit for the model service. It follows the same deployment layout as the API, worker and delivery units:
+
+- checkout/venv at `/opt/asec` (`WorkingDirectory=/opt/asec` makes `python -m model_service` importable),
+- service user/group `asec`,
+- shared environment file `/etc/asec/asec.env` (mode `0600`, owned by `root:asec` or `asec:asec` as appropriate),
+- logs go to the journal via stderr; `ProtectSystem=strict`, `ProtectHome=true`, `PrivateTmp=true`, `NoNewPrivileges=true` and `UMask=0077` apply,
+- no writable state directory is needed: the HTTP service is stateless.
+
+Install and start (run as root on the target Linux host):
+
+```sh
+install -m 0644 deploy/linux/asec-model.service /etc/systemd/system/asec-model.service
+systemctl daemon-reload
+systemctl enable --now asec-model.service
+```
+
+Required settings in `/etc/asec/asec.env` for production Ollama mode:
+
+```sh
+MODEL_SERVICE_MODE=ollama
+MODEL_SERVICE_HOST=127.0.0.1
+MODEL_SERVICE_PORT=9000
+MODEL_SERVICE_API_KEY=<same value as AI_API_KEY>
+MODEL_SERVICE_PROMPT_VERSION=prompt-v2
+MODEL_SERVICE_OLLAMA_URL=http://127.0.0.1:11434
+MODEL_SERVICE_OLLAMA_MODEL=qwen2.5:3b
+AI_BASE_URL=http://127.0.0.1:9000
+AI_API_KEY=<same value as MODEL_SERVICE_API_KEY>
+AI_MODEL_ID=qwen2.5:3b
+AI_PROMPT_VERSION=prompt-v2
+```
+
+Deployment arrangements:
+
+- **Same host as the backend, local Ollama:** the defaults above bind the model service to loopback only. The backend reaches it at `http://127.0.0.1:9000`. Ollama itself may run as a separate host service; if you want systemd ordering against a local `ollama.service`, add a drop-in with `After=ollama.service` and `Wants=ollama.service`. The model service does not hard-require a local Ollama unit because Ollama may be remote.
+- **Same host as the backend, remote Ollama:** set `MODEL_SERVICE_OLLAMA_URL` to the reachable Ollama URL (for example a private-network or TLS-terminated address). Do not expose the model service itself beyond loopback unless the backend runs on another host.
+- **Backend and model service on different hosts:** bind `MODEL_SERVICE_HOST` to a private interface address and restrict the port with the host firewall to the backend host; require `MODEL_SERVICE_API_KEY` and set the backend's `AI_BASE_URL` to the reachable model-service address. Never publish the model service through the public Caddy reverse proxy.
+- The backend worker retries model failures through its existing `AI_MAX_ATTEMPTS`/timeout policy, so ordering between `asec-api`, `asec-worker` and `asec-model` is not a startup dependency; start the model service before or alongside the worker. Ollama is never assumed to be installed on the same machine.
+
+Operational checks:
+
+```sh
+systemctl status asec-model.service
+curl -fsS http://127.0.0.1:9000/healthz
+journalctl -u asec-model.service -n 50 --no-pager
+```
+
+`/healthz` reports only that the HTTP service is up; it does not call Ollama or load a model. The first real request in Ollama mode resolves `/api/tags` and may be slow while the model loads. The service stops accepting requests on `SIGTERM` (`systemctl stop`); restart it after changing prompt files, environment settings or the Ollama model behind an unchanged tag because the resolved digest is cached per process. The unit and instructions target Linux/systemd generally; they have not been verified against the actual IITJ server's OS, architecture or runtime constraints.
 
 ### Environment variables
 
@@ -346,7 +397,7 @@ The compatibility flags route through the same importer, so existing PR Markdown
 
 ### Known limitation: evaluation `instructions` differ from production
 
-`compare` and `realcheck` send `DEFAULT_INSTRUCTIONS` (`model_service/golden_cases.py`) as the request `instructions` for both stages. The service prompt files restate the stage rules in different words; they do not change the request `instructions` field. The backend pipeline sends `CLASSIFICATION_POLICY` for relevance and `PROPOSAL_PROMPT` for proposals (`backend/relevance.py`, `backend/proposals.py`), so evaluation requests are not identical to production requests. The tuned `prompt-v2` numbers in the prompt tuning log were measured with `DEFAULT_INSTRUCTIONS` and remain historical. The current cache identity covers sanitized instructions through the request digest, prompt text/version, resolved model version, generation settings and evaluation metadata, so changing instructions, prompts, models or generation settings invalidates affected cached calls; there is no separate masking-ruleset version, so bump `CACHE_IDENTITY_VERSION` or use a fresh checkpoint if masking rules change without otherwise altering request content. Aligning evaluation requests with production instructions changes evaluation inputs and would make the tuned numbers not directly comparable; this needs an owner decision and Ollama retuning, so it is left explicit rather than changed silently.
+`compare` and `realcheck` send `DEFAULT_INSTRUCTIONS` (`model_service/golden_cases.py`) as the request `instructions` for both stages. The service prompt files restate the stage rules in different words; they do not change the request `instructions` field. The backend pipeline sends `CLASSIFICATION_POLICY` for relevance and `PROPOSAL_PROMPT` for proposals (`backend/relevance.py`, `backend/proposals.py`), so evaluation requests are not identical to production requests. The tuned `prompt-v2` numbers in the prompt tuning log were measured with `DEFAULT_INSTRUCTIONS` and remain historical. The current cache identity covers sanitized instructions through the request digest, prompt text/version, resolved model version, generation settings and evaluation metadata, so changing instructions, prompts, models or generation settings invalidates affected cached calls. The identity hashes the sanitized request payload, so any masking-ruleset change that changes the sanitized request also changes the cache key automatically; no separate masking-ruleset version is needed for correctness. Aligning evaluation requests with production instructions changes evaluation inputs and would make the tuned numbers not directly comparable; this needs an owner decision and Ollama retuning, so it is left explicit rather than changed silently.
 
 Run the checks with:
 

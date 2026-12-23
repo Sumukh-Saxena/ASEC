@@ -498,6 +498,20 @@ def test_extra_decision_keys_are_a_contract_error() -> None:
         adapter.classify(_relevance_request())
 
 
+@pytest.mark.parametrize("field", ["affected_verticals", "attributes"])
+def test_null_required_proposal_arrays_are_contract_errors(field: str) -> None:
+    """Null is not silently coerced to an empty array by the adapter."""
+    body = _proposal_body()
+    body["proposals"][0][field] = None
+    transport = FakeTransport([_json_response(body)])
+    adapter = _adapter(transport)
+
+    with pytest.raises(AdapterContractError):
+        adapter.generate(_proposal_request())
+
+    assert len(transport.requests) == 1
+
+
 def test_4xx_is_not_retried() -> None:
     transport = FakeTransport([_raw_response(b"bad request", status=400)])
     sleep = RecordingSleep()

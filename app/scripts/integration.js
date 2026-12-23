@@ -374,7 +374,14 @@ async function main() {
   log(`python: ${path.relative(REPO_ROOT, python)}`);
   log(`temp dir: ${tempDir} (outside the repository)`);
 
-  const serverEnv = { ...process.env, ASEC_DB_PATH: database };
+  const serverEnv = {
+    ...process.env,
+    ASEC_DB_PATH: database,
+    // serve-api requires a limiter key even on a fresh fake database. Pin a
+    // synthetic development value so the check never depends on (or reads
+    // from) a real secret environment.
+    API_RATE_LIMIT_HMAC_KEY: 'app-integration-synthetic-hmac-key-not-a-secret',
+  };
   delete serverEnv.ASEC_PRODUCTION;
 
   let server = null;
@@ -649,15 +656,26 @@ async function main() {
             fail(`POST /auth/verify (responsible Head) failed: ${JSON.stringify(describeError(headSession.error))}`);
           } else {
             const headToken = headSession.value.token;
-            const crossTask = await attempt(() => taskApi.create(ahToken, {
-              source_vertical_id: verticalId,
-              task_type: 'CROSS_VERTICAL',
-              responsible_vertical_id: targetVertical.id,
-              assignment_mode: 'OPEN',
-              description: 'Integration cross vertical approval',
-              assignee_person_ids: [],
-              people_needed: 2,
-            }, real.client.newIdempotencyKey()));
+            const targetAhs = await attempt(() => dashboardApi.ahs(ahToken, targetVertical.id));
+            if (!targetAhs.ok || targetAhs.value.ahs.length === 0) {
+              fail(
+                `S4 approval setup failed: ${
+                  targetAhs.ok
+                    ? 'no active AH found for the responsible vertical'
+                    : JSON.stringify(describeError(targetAhs.error))
+                }`,
+              );
+            }
+            const crossTask = !targetAhs.ok || targetAhs.value.ahs.length === 0
+              ? { ok: false, error: new Error('no responsible-vertical AH available') }
+              : await attempt(() => taskApi.create(ahToken, {
+                  source_vertical_id: verticalId,
+                  task_type: 'CROSS_VERTICAL',
+                  responsible_vertical_id: targetVertical.id,
+                  assignment_mode: 'EXPLICIT',
+                  description: 'Integration cross vertical approval',
+                  assignee_person_ids: [targetAhs.value.ahs[0].person_id],
+                }, real.client.newIdempotencyKey()));
             if (!crossTask.ok) {
               fail(`compiled-client POST /tasks (cross-vertical) rejected: ${JSON.stringify(describeError(crossTask.error))}`);
             } else {

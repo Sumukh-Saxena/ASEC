@@ -32,7 +32,7 @@ from pathlib import Path
 from backend.masking import mask_pii
 
 #: Manifest format tag; bump it when the on-disk shape changes.
-MANIFEST_FORMAT = "asec-export/1"
+MANIFEST_FORMAT = "asec-export/2"
 MANIFEST_NAME = "manifest.json"
 
 #: The repository root (``backend/export.py`` -> ``backend`` -> repo root). An
@@ -50,6 +50,7 @@ class Dataset:
 
     name: str
     sql: str
+    json_columns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,7 @@ _DATASETS: tuple[Dataset, ...] = (
         " reply_reference, raw_metadata, flag_late, flag_unmapped,"
         " flag_unknown_sender, flag_unclassified, time_basis"
         " FROM source_message ORDER BY id",
+        ("raw_metadata",),
     ),
     Dataset(
         "message_mentions",
@@ -133,6 +135,7 @@ _DATASETS: tuple[Dataset, ...] = (
         "SELECT id, group_id, predecessor_bucket_id, start_event_timestamp,"
         " end_event_timestamp, parameters_used, processing_state"
         " FROM bucket ORDER BY id",
+        ("parameters_used",),
     ),
     Dataset(
         "bucket_messages",
@@ -150,6 +153,7 @@ _DATASETS: tuple[Dataset, ...] = (
         "SELECT id, attempt_id, masking_ruleset_version, policy_version,"
         " masked_request, request_sha256, captured_at"
         " FROM relevance_attempt_input ORDER BY id",
+        ("masked_request",),
     ),
     Dataset(
         "relevance_decisions",
@@ -168,6 +172,7 @@ _DATASETS: tuple[Dataset, ...] = (
         " masked_request, request_sha256, raw_response, response_sha256,"
         " raw_response_truncated, rejected_items, captured_at"
         " FROM proposal_attempt_input ORDER BY id",
+        ("masked_request", "raw_response", "rejected_items"),
     ),
     Dataset(
         "proposals",
@@ -204,6 +209,7 @@ _DATASETS: tuple[Dataset, ...] = (
         " changed_at, description, assignment_mode, proposed_assignees_text,"
         " people_needed, people_needed_unlimited, task_type,"
         " suggested_responsible_vertical_id FROM proposal_revision ORDER BY id",
+        ("changed_fields",),
     ),
     Dataset(
         "revision_assignees",
@@ -308,7 +314,7 @@ _DATASETS: tuple[Dataset, ...] = (
         "notifications",
         "SELECT id, event_type, recipient_person_id, dedupe_key, proposal_id,"
         " task_id, approval_request_id, announcement_id, festival_task_id,"
-        " festival_task_history_id, delivery_state, created_at"
+        " festival_task_history_id, delivery_state, claimed_at, created_at"
         " FROM notification ORDER BY id",
     ),
     Dataset(
@@ -341,17 +347,20 @@ _DATASETS: tuple[Dataset, ...] = (
         "replay_batches",
         "SELECT id, source, file_sha256, time_zone, started_at, finished_at,"
         " outcome, counts_json FROM replay_batch ORDER BY id",
+        ("counts_json",),
     ),
     Dataset(
         "evaluation_runs",
         "SELECT id, function, model_id, model_version, prompt_version,"
         " dataset_sha256, case_count, started_at, finished_at, metrics_json"
         " FROM evaluation_run ORDER BY id",
+        ("metrics_json",),
     ),
     Dataset(
         "evaluation_case_results",
         "SELECT id, run_id, case_id, expected_json, predicted_json, correct"
         " FROM evaluation_case_result ORDER BY id",
+        ("expected_json", "predicted_json"),
     ),
     Dataset(
         "system_controls",
@@ -407,6 +416,40 @@ def _record(row: sqlite3.Row) -> dict[str, object]:
     return {key: row[key] for key in row.keys()}
 
 
+def _mask_json_value(value: object) -> object:
+    """Recursively mask every string value while preserving JSON structure.
+
+    Non-string scalars (numbers, booleans, null) are returned unchanged.
+    Object keys are structural identifiers and are not rewritten.
+    """
+    if isinstance(value, str):
+        return mask_pii(value)
+    if isinstance(value, dict):
+        return {key: _mask_json_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_json_value(item) for item in value]
+    return value
+
+
+def _masked_record(dataset: Dataset, record: dict[str, object]) -> dict[str, object]:
+    masked: dict[str, object] = {}
+    for key, value in record.items():
+        if key in dataset.json_columns and isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except (TypeError, ValueError):
+                # Malformed stored JSON is not silently dropped: fall back to
+                # text masking so the row still exports with no raw PII.
+                masked[key] = mask_pii(value)
+            else:
+                masked[key] = _mask_json_value(parsed)
+        elif isinstance(value, str):
+            masked[key] = mask_pii(value)
+        else:
+            masked[key] = value
+    return masked
+
+
 def _export_dataset(
     connection: sqlite3.Connection,
     *,
@@ -422,10 +465,7 @@ def _export_dataset(
     for row in rows:
         record = _record(row)
         if masked:
-            record = {
-                key: mask_pii(value) if isinstance(value, str) else value
-                for key, value in record.items()
-            }
+            record = _masked_record(dataset, record)
         lines.append(
             json.dumps(record, ensure_ascii=False, sort_keys=True, default=str)
         )

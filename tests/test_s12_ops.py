@@ -70,9 +70,50 @@ def test_environment_example_contains_keys_only() -> None:
         "PRIVACY_NOTICE_VERSION",
         "PRIVACY_NOTICE_FILE",
         "FCM_PROJECT_ID",
+        "AUTH_SOURCE_RATE_WINDOW_SECONDS",
+        "API_SOURCE_RATE_MAX_RECORDS",
+        "ALERT_HEALTH_WINDOW_MINUTES",
+        "ALERT_OLDEST_BUCKET_SECONDS",
+        "ALERT_UNKNOWN_SENDER_COUNT",
+        "ALERT_UNMAPPED_COUNT",
+        "ALERT_SILENT_GROUP_MINUTES",
+        "ALERT_DELIVERY_FAILURE_COUNT",
+        "ALERT_EVENT_HOURS_START",
+        "ALERT_EVENT_HOURS_END",
+        "ALERT_TIME_ZONE",
+        "NOTIFICATION_CLAIM_LEASE_SECONDS",
+        "MODEL_SERVICE_MODE",
+        "MODEL_SERVICE_HOST",
+        "MODEL_SERVICE_PORT",
+        "MODEL_SERVICE_API_KEY",
+        "MODEL_SERVICE_PROMPT_VERSION",
+        "MODEL_SERVICE_OLLAMA_URL",
+        "MODEL_SERVICE_OLLAMA_MODEL",
+        "MODEL_SERVICE_OLLAMA_NUM_CTX",
+        "MODEL_SERVICE_OLLAMA_NUM_PREDICT",
+        "MODEL_SERVICE_OLLAMA_KEEP_ALIVE",
+        "MODEL_SERVICE_OLLAMA_TIMEOUT_SECONDS",
+        "MODEL_SERVICE_FAKE_MODEL_ID",
+        "MODEL_SERVICE_MAX_BODY_BYTES",
     }
     assert required <= {line.split("=", maxsplit=1)[0] for line in lines}
     assert "FCM_SERVICE_ACCOUNT_JSON=" in example
+
+
+def test_model_service_unit_is_stateless_hardened_and_not_public() -> None:
+    unit = _read("deploy/linux/asec-model.service")
+    assert "User=asec" in unit
+    assert "Group=asec" in unit
+    assert "EnvironmentFile=/etc/asec/asec.env" in unit
+    assert "WorkingDirectory=/opt/asec" in unit
+    assert "ExecStart=/opt/asec/.venv/bin/python -m model_service serve" in unit
+    assert "Restart=on-failure" in unit
+    assert "TimeoutStopSec=" in unit
+    assert "NoNewPrivileges=true" in unit
+    assert "ProtectSystem=strict" in unit
+    assert "ProtectHome=true" in unit
+    assert "PrivateTmp=true" in unit
+    assert "ReadWritePaths" not in unit
 
 
 def test_windows_tasks_cover_all_processes_with_restart_and_safe_preview() -> None:
@@ -90,6 +131,7 @@ def test_caddy_example_uses_https_and_forwards_to_loopback_api() -> None:
     assert "https://" in caddy.lower()
     assert "reverse_proxy 127.0.0.1:8000" in caddy
     assert "header_up X-Forwarded-For" in caddy
+    assert 'Strict-Transport-Security "max-age=31536000"' in caddy
 
 
 def test_runbook_covers_s12_operating_and_drill_requirements() -> None:
@@ -111,6 +153,38 @@ def test_runbook_covers_s12_operating_and_drill_requirements() -> None:
         "production",
     ):
         assert phrase in runbook
+
+
+def test_deployment_docs_cover_model_service_backup_cleanup_and_hsts() -> None:
+    runbook = _read("docs/RUNBOOK.md")
+    model_doc = _read("docs/MODEL_SERVICE.md")
+    checklist = _read("docs/PRE_FEST_CHECKLIST.md")
+    context = _read("docs/ASEC_Context_Prompt.md")
+
+    assert "asec-model" in runbook
+    assert "asec-model.service" in model_doc
+    assert "MODEL_SERVICE_OLLAMA_URL" in model_doc
+    assert "asec-backup.timer" in runbook
+    assert "asec-cleanup.timer" in runbook
+    assert "disabled" in runbook
+    assert "Strict-Transport-Security" in runbook
+
+    assert "asec-model.service" in checklist
+    assert "asec-cleanup.timer" in checklist
+    assert "Strict-Transport-Security" in checklist
+
+    assert "0001-0040" in context
+    assert "asec-model" in context
+    assert "off_host_cleanup_unimplemented" in context
+    assert "NOTIFICATION_CLAIM_LEASE_SECONDS" in context
+    assert "crash window" not in context
+
+
+def test_cleanup_is_fail_closed_and_includes_consent_record() -> None:
+    from backend.cleanup import FESTIVAL_TABLES, OFF_HOST_CLEANUP_IMPLEMENTED
+
+    assert OFF_HOST_CLEANUP_IMPLEMENTED is False
+    assert "consent_record" in FESTIVAL_TABLES
 
 
 def test_ci_pins_every_action_to_a_full_sha() -> None:

@@ -8,12 +8,13 @@
 - [ ] `/etc/asec/asec.env` populated from `deploy/asec.env.example` under root control (`0600` or `0640` group `asec`), including `ASEC_PRODUCTION=true`, `ASEC_DB_PATH`, `FESTIVAL_ID`, `FESTIVAL_END_DATE`, `API_RATE_LIMIT_HMAC_KEY`, `API_TRUSTED_PROXY_CIDRS`, `READYZ_EXPECT_WORKER=true`, `READYZ_EXPECT_DELIVERY=true`, `DISCORD_BOT_TOKEN`, and AI provider settings.
 - [ ] `/etc/asec/firebase-service-account.json` provisioned as root-owned mode `0600` (matching the Android app's `google-services.json` Firebase project).
 - [ ] Legal/institute-reviewed privacy notice placed at `PRIVACY_NOTICE_FILE` with `LEGAL REVIEW REQUIRED` removed and `PRIVACY_NOTICE_VERSION` set.
-- [ ] Caddy reverse proxy configured from `deploy/Caddyfile.example` with the real API domain, automatic HTTPS enabled, and `API_TRUSTED_PROXY_CIDRS` restricted to the proxy's loopback/peer CIDR.
+- [ ] Caddy reverse proxy configured from `deploy/Caddyfile.example` with the real API domain, automatic HTTPS enabled, `API_TRUSTED_PROXY_CIDRS` restricted to the proxy's loopback/peer CIDR, and HSTS (`Strict-Transport-Security`) confirmed on a real HTTPS response.
 - [ ] Systemd units (`asec-api.service`, `asec-worker.service`, `asec-deliver.service`, `asec-backup.service`, `asec-backup.timer`) installed and enabled.
+- [ ] If using the self-hosted model service: `asec-model.service` installed and enabled, `MODEL_SERVICE_*` keys populated in `/etc/asec/asec.env` (including `MODEL_SERVICE_OLLAMA_URL` for Ollama), backend `AI_BASE_URL`/`AI_MODEL_ID`/`AI_PROMPT_VERSION`/`AI_API_KEY` match the model service, and `GET http://127.0.0.1:9000/healthz` returns `200` (see `docs/MODEL_SERVICE.md`).
 - [ ] Keep `asec-cleanup.timer` disabled. Off-host backup deletion is not implemented, so cleanup must remain fail-closed and must not run automatically.
 
 ## 2. Database Migration
-- [ ] All services using `ASEC_DB_PATH` (`asec-api`, `asec-worker`, `asec-deliver`) confirmed stopped before migrating.
+- [ ] All services using `ASEC_DB_PATH` (`asec-api`, `asec-worker`, `asec-deliver`) confirmed stopped before migrating. The model service is stateless and does not use the database.
 - [ ] Dry-run reviewed: `python -m backend migrate --db <db-path> --backup-dir <backup-dir> --dry-run`.
 - [ ] Migration applied: `python -m backend migrate --db <db-path> --backup-dir <backup-dir>` (verifies and publishes a pre-migration backup first).
 - [ ] Schema currency confirmed with zero pending migrations.
@@ -35,6 +36,7 @@
 ## 5. Worker Health Checks
 - [ ] `asec-worker` (`run-live`) logs show successful Discord polling cycles without `DiscordAdapterError` or `sqlite3.Error`.
 - [ ] `asec-deliver` (`deliver`) logs show preflight passed (`FcmPushSender` signed token) and delivery ticks running without `PushProviderNotConfigured`.
+- [ ] If using the self-hosted model service: `asec-model.service` is active, `GET /healthz` on the model service is OK, and backend worker logs show no persistent model-call failures.
 - [ ] Admin backlog view (`GET /admin/backlog`) and `/admin/system` show expected state (processing and delivery not paused).
 - [ ] Host clock verified via NTP (`timedatectl status`).
 

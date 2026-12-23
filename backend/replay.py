@@ -140,7 +140,20 @@ def import_export(
     existing = _existing_batch(connection, file_sha256, time_zone)
     already_imported = existing is not None and str(existing["outcome"]) == "COMPLETED"
     if existing is None:
-        batch_id = _start_batch(connection, source, file_sha256, time_zone, counts)
+        try:
+            batch_id = _start_batch(
+                connection, source, file_sha256, time_zone, counts
+            )
+        except sqlite3.IntegrityError:
+            # A concurrent import created the batch after our SELECT; re-read
+            # the committed row instead of surfacing a raw UNIQUE violation.
+            existing = _existing_batch(connection, file_sha256, time_zone)
+            if existing is None:
+                raise
+            batch_id = int(existing["id"])
+            already_imported = str(existing["outcome"]) == "COMPLETED"
+            if not already_imported:
+                _restart_batch(connection, batch_id, counts)
     else:
         batch_id = int(existing["id"])
         if not already_imported:

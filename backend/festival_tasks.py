@@ -22,7 +22,11 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from backend.authorization import AuthorizationError, require_active_actor
+from backend.authorization import (
+    AuthorizationError,
+    record_denial,
+    require_active_actor,
+)
 from backend.db.connection import transaction
 from backend.notification_events import (
     EVENT_FESTIVAL_TASK_ASSIGNED,
@@ -143,9 +147,16 @@ def _require_roles(
         raise FestivalTaskAuthorizationError(exc.reason) from exc
     role = str(actor["role"]).strip().casefold()
     if role not in roles:
-        raise FestivalTaskAuthorizationError(
-            REASON_NOT_FC if roles == frozenset({"fc"}) else REASON_NOT_ASSIGNEE
+        reason = REASON_NOT_FC if roles == frozenset({"fc"}) else REASON_NOT_ASSIGNEE
+        record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=operation,
+            subject_type=SUBJECT_TYPE_FESTIVAL_TASK,
+            subject_id=subject_id,
+            reason=reason,
         )
+        raise FestivalTaskAuthorizationError(reason)
     return actor
 
 
@@ -335,8 +346,17 @@ def list_assigned_by(
     )
 
 
-def list_assignable_people(connection: sqlite3.Connection) -> tuple[dict[str, object], ...]:
+def list_assignable_people(
+    connection: sqlite3.Connection, *, actor_person_id: int
+) -> tuple[dict[str, object], ...]:
     """Return active Head/FCO identities for an FC assignment picker."""
+    _require_roles(
+        connection,
+        actor_person_id,
+        frozenset({"fc"}),
+        operation=OPERATION_FESTIVAL_TASK_ASSIGNEES,
+        subject_id=None,
+    )
     rows = connection.execute(
         "SELECT id AS person_id, name, role FROM person"
         " WHERE active = 1 AND lower(trim(role)) IN ('head', 'fco')"
@@ -382,6 +402,19 @@ def update_festival_task_status(
         operation=OPERATION_FESTIVAL_TASK_STATUS,
         subject_id=task_id,
     )
+    # Ownership is immutable, so check it before the transaction: a refusal
+    # must be recorded outside the rejected operation's rollback (FR-AUT-06).
+    owner = _task_row(connection, task_id)
+    if owner is not None and int(owner["assignee_person_id"]) != actor_person_id:
+        record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=OPERATION_FESTIVAL_TASK_STATUS,
+            subject_type=SUBJECT_TYPE_FESTIVAL_TASK,
+            subject_id=task_id,
+            reason=REASON_NOT_ASSIGNEE,
+        )
+        raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNEE)
     with transaction(connection):
         row = _task_row(connection, task_id)
         if row is None:
@@ -453,6 +486,19 @@ def cancel_festival_task(
         operation=OPERATION_FESTIVAL_TASK_CANCEL,
         subject_id=task_id,
     )
+    # Ownership is immutable; record a refusal before the transaction rolls
+    # back (FR-AUT-06).
+    owner = _task_row(connection, task_id)
+    if owner is not None and int(owner["assigner_person_id"]) != actor_person_id:
+        record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=OPERATION_FESTIVAL_TASK_CANCEL,
+            subject_type=SUBJECT_TYPE_FESTIVAL_TASK,
+            subject_id=task_id,
+            reason=REASON_NOT_ASSIGNER,
+        )
+        raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNER)
     reason_text: str | None = None
     if reason is not None:
         reason_text = reason.strip()

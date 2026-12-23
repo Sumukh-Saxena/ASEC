@@ -48,6 +48,7 @@ from backend.evaluation import (
     wilson_interval,
     write_correction_table,
 )
+from backend.privacy import ConsentPolicy
 from backend.proposals import (
     ProposalDraft,
     ProposalGenerationRequest,
@@ -1310,6 +1311,13 @@ def test_write_correction_table_writes_the_same_exported_table(
     assert path.read_text(encoding="utf-8") == format_correction_table(table)
 
 
+REVIEW_CONSENT = ConsentPolicy(
+    festival_id="default",
+    notice_version="notice-v1",
+    text_sha256="b" * 64,
+)
+
+
 def _seed_review_world(connection: sqlite3.Connection) -> None:
     connection.execute("INSERT INTO vertical (id, name) VALUES (1, 'PR')")
     connection.execute(
@@ -1322,6 +1330,16 @@ def _seed_review_world(connection: sqlite3.Connection) -> None:
     )
     connection.execute(
         "INSERT INTO person_vertical (person_id, vertical_id) VALUES (5, 1)"
+    )
+    connection.execute(
+        "INSERT INTO consent_record (person_id, festival_id, notice_version,"
+        " accepted_at, text_sha256) VALUES (5, ?, ?, ?, ?)",
+        (
+            REVIEW_CONSENT.festival_id,
+            REVIEW_CONSENT.notice_version,
+            "2026-01-01T00:00:00+00:00",
+            REVIEW_CONSENT.text_sha256,
+        ),
     )
     connection.execute(
         "INSERT INTO bucket (id, group_id, start_event_timestamp,"
@@ -1448,7 +1466,11 @@ def test_export_correction_table_reads_existing_reviewed_proposals(
             decided_at="2026-01-02T10:00:00+00:00",
         )
 
-        table = export_correction_table(connection, actor_person_id=5)
+        table = export_correction_table(
+            connection,
+            actor_person_id=5,
+            consent_policy=REVIEW_CONSENT,
+        )
 
         assert [
             (row.model_id, row.model_version, row.prompt_version)
