@@ -42,6 +42,7 @@ from backend import (
     festival_announcements,
     festival_escalations,
     festival_tasks,
+    leave_requests,
     notification_delivery,
     privacy,
     review,
@@ -394,6 +395,24 @@ class PushEndpointBody(BaseModel):
     provider: Literal["FCM"] = "FCM"
 
 
+class LeaveRequestCreateBody(BaseModel):
+    """``POST /leave-requests`` (FR-ROS-07)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vertical_id: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class LeaveRequestDecisionBody(BaseModel):
+    """``POST /leave-requests/{request_id}/decision`` (FR-ROS-07)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["APPROVED", "DECLINED"]
+    note: str | None = Field(default=None, max_length=500)
+
+
 class AddVolunteerBody(BaseModel):
     """``POST /team/volunteers`` (FR-ROS-04): name and roll number only."""
 
@@ -425,6 +444,7 @@ _DOMAIN_ERRORS = (
     notification_delivery.NotificationError,
     team.TeamError,
     volunteer_roster.VolunteerRosterError,
+    leave_requests.LeaveRequestError,
 )
 
 
@@ -607,6 +627,7 @@ def _api_error(error: Exception) -> ApiError:
             festival_escalations.FestivalEscalationNotFoundError,
             notification_delivery.NotificationNotFoundError,
             volunteer_roster.VolunteerRosterNotFoundError,
+            leave_requests.LeaveRequestNotFoundError,
         ),
     ):
         return ApiError("NOT_FOUND")
@@ -623,6 +644,7 @@ def _api_error(error: Exception) -> ApiError:
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
             volunteer_roster.VolunteerRosterAuthorizationError,
+            leave_requests.LeaveRequestAuthorizationError,
         ),
     ):
         return ApiError("FORBIDDEN")
@@ -642,6 +664,7 @@ def _api_error(error: Exception) -> ApiError:
             festival_escalations.FestivalEscalationIneligibleError,
             festival_escalations.FestivalEscalationConflictError,
             volunteer_roster.VolunteerRosterConflictError,
+            leave_requests.LeaveRequestConflictError,
         ),
     ):
         return ApiError("CONFLICT")
@@ -655,6 +678,7 @@ def _api_error(error: Exception) -> ApiError:
             festival_announcements.InvalidFestivalAnnouncementError,
             festival_escalations.InvalidFestivalEscalationError,
             volunteer_roster.VolunteerRosterValidationError,
+            leave_requests.LeaveRequestValidationError,
         ),
     ):
         return ApiError("INVALID_REQUEST")
@@ -2315,6 +2339,95 @@ def remove_team_volunteer(
             }
 
         return _run_mutation(request, state, person, "VOLUNTEER_REMOVE", work)
+
+
+def _leave_request_payload(view: leave_requests.LeaveRequestView) -> dict[str, object]:
+    return {
+        "id": view.id,
+        "person_id": view.person_id,
+        "person_name": view.person_name,
+        "vertical_id": view.vertical_id,
+        "vertical_name": view.vertical_name,
+        "manager_id": view.manager_id,
+        "status": view.status,
+        "reason": view.reason,
+        "requested_at": view.requested_at,
+        "decided_by": view.decided_by,
+        "decided_at": view.decided_at,
+        "decision_note": view.decision_note,
+    }
+
+
+@router.post("/leave-requests", status_code=201)
+def create_leave_request(
+    body: LeaveRequestCreateBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-07: volunteer requests to leave one vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "LEAVE_REQUEST_CREATE")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = leave_requests.create_leave_request(
+                state.connection,
+                actor_person_id=person.person_id,
+                vertical_id=body.vertical_id,
+                reason=body.reason,
+                now=state.now,
+            )
+            return 201, {"leave_request": _leave_request_payload(view)}
+
+        return _run_mutation(request, state, person, "LEAVE_REQUEST_CREATE", work)
+
+
+@router.get("/leave-requests")
+def list_leave_requests(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FR-ROS-07: volunteer sees own; AH sees pending requests to decide."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "LEAVE_REQUEST_LIST")
+        _status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "leave_requests": [
+                        _leave_request_payload(v)
+                        for v in leave_requests.list_leave_requests(
+                            state.connection, actor_person_id=person.person_id
+                        )
+                    ]
+                },
+            )
+        )
+    return payload
+
+
+@router.post("/leave-requests/{request_id}/decision")
+def decide_leave_request(
+    request_id: int,
+    body: LeaveRequestDecisionBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-07: AH approves or declines a volunteer's leave request."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "LEAVE_REQUEST_DECIDE", request_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = leave_requests.decide_leave_request(
+                state.connection,
+                actor_person_id=person.person_id,
+                request_id=request_id,
+                decision=body.decision,
+                note=body.note,
+                now=state.now,
+            )
+            return 200, {"leave_request": _leave_request_payload(view)}
+
+        return _run_mutation(request, state, person, "LEAVE_REQUEST_DECIDE", work)
 
 
 @router.get("/team/{person_id}/members")

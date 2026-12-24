@@ -1357,6 +1357,9 @@ export const ENDPOINTS = {
   teamPersonTasks: { method: 'GET', path: '/team/{person_id}/tasks', operation: 'team_person_tasks_team__person_id__tasks_get', sessionBearing: true },
   addVolunteer: { method: 'POST', path: '/team/volunteers', operation: 'add_team_volunteer_team_volunteers_post', sessionBearing: true },
   removeVolunteer: { method: 'DELETE', path: '/team/volunteers/{person_id}', operation: 'remove_team_volunteer_team_volunteers__person_id__delete', sessionBearing: true },
+  createLeaveRequest: { method: 'POST', path: '/leave-requests', operation: 'create_leave_request_leave_requests_post', sessionBearing: true },
+  listLeaveRequests: { method: 'GET', path: '/leave-requests', operation: 'list_leave_requests_leave_requests_get', sessionBearing: true },
+  decideLeaveRequest: { method: 'POST', path: '/leave-requests/{request_id}/decision', operation: 'decide_leave_request_leave_requests__request_id__decision_post', sessionBearing: true },
 } as const;
 
 export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];
