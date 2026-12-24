@@ -1422,6 +1422,7 @@ class DiscordIntegrationSettings:
     client_id: str | None = None
     client_secret: str | None = None
     public_key: str | None = None
+    bot_token: str | None = None
     oauth_state_ttl_seconds: int = DEFAULT_DISCORD_OAUTH_STATE_TTL_SECONDS
 
 
@@ -1435,6 +1436,7 @@ def load_discord_integration_settings(config: Config) -> DiscordIntegrationSetti
 
     client_id = _optional_text(config, DISCORD_CLIENT_ID_KEY)
     client_secret = _optional_text(config, DISCORD_CLIENT_SECRET_KEY)
+    bot_token = _optional_text(config, DISCORD_BOT_TOKEN_KEY)
 
     public_key = _optional_text(config, DISCORD_PUBLIC_KEY_KEY)
     if public_key is not None:
@@ -1456,6 +1458,7 @@ def load_discord_integration_settings(config: Config) -> DiscordIntegrationSetti
         client_id=client_id,
         client_secret=client_secret,
         public_key=public_key,
+        bot_token=bot_token,
         oauth_state_ttl_seconds=ttl,
     )
 

@@ -37,6 +37,7 @@ from backend.notification_events import (
     EVENT_ANNOUNCEMENT,
     EVENT_ASSIGNEE_ACCEPTED,
     EVENT_ASSIGNEE_DENIED,
+    EVENT_ASSIGNEE_REMOVED_FROM_VERTICAL,
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_CROSS_VERTICAL_REQUEST,
     EVENT_FCO_COORDINATION_NUDGE,
@@ -45,6 +46,8 @@ from backend.notification_events import (
     EVENT_FESTIVAL_TASK_ASSIGNED,
     EVENT_FESTIVAL_TASK_STATUS_CHANGED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
+    EVENT_LEAVE_REQUEST_CREATED,
+    EVENT_LEAVE_REQUEST_DECIDED,
     EVENT_OPEN_TASK_AVAILABLE,
     EVENT_PROPOSAL_READY,
     EVENT_TASK_ASSIGNED,
@@ -52,6 +55,7 @@ from backend.notification_events import (
     EVENT_TASK_DECLINED,
     EVENT_TASK_EDITED,
     EVENT_TASK_REASSIGNED,
+    EVENT_VOLUNTEER_SHARED_VERTICAL,
     EVENT_WORK_COMPLETED,
     announcement_key,
     stage_notification,
@@ -908,6 +912,74 @@ def _render_event(
             "Festival task updated",
             f"Festival task {status}: {task['description']}",
             f"/festival-tasks/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_VOLUNTEER_SHARED_VERTICAL:
+        subject_id = row["subject_person_id"]
+        if subject_id is None:
+            raise NotificationRenderError(
+                f"notification {int(row['id'])} missing subject_person_id"
+            )
+        person_row = _subject_row(connection, "person", int(subject_id))
+        return (
+            "Volunteer added to another vertical",
+            f"{person_row['name']} ({person_row['roll_number']}) was added to another vertical.",
+            "/team",
+        )
+
+    if event_type == EVENT_ASSIGNEE_REMOVED_FROM_VERTICAL:
+        task = _task_row(connection, int(row["task_id"]))
+        return (
+            "Volunteer removed from task",
+            f"A volunteer was removed from task: {_task_description(task)}",
+            f"/tasks/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_LEAVE_REQUEST_CREATED:
+        leave_id = row["leave_request_id"]
+        if leave_id is None:
+            raise NotificationRenderError(
+                f"notification {int(row['id'])} missing leave_request_id"
+            )
+        lr = connection.execute(
+            "SELECT lr.id, p.name AS person_name, v.name AS vertical_name"
+            " FROM vertical_leave_request AS lr"
+            " JOIN person AS p ON p.id = lr.person_id"
+            " JOIN vertical AS v ON v.id = lr.vertical_id"
+            " WHERE lr.id = ?",
+            (int(leave_id),),
+        ).fetchone()
+        if lr is None:
+            raise NotificationRenderError(
+                f"leave request {int(leave_id)} not found for notification {int(row['id'])}"
+            )
+        return (
+            "Leave request",
+            f"{lr['person_name']} requested to leave {lr['vertical_name']}.",
+            "/team",
+        )
+
+    if event_type == EVENT_LEAVE_REQUEST_DECIDED:
+        leave_id = row["leave_request_id"]
+        if leave_id is None:
+            raise NotificationRenderError(
+                f"notification {int(row['id'])} missing leave_request_id"
+            )
+        lr = connection.execute(
+            "SELECT lr.id, lr.status, v.name AS vertical_name"
+            " FROM vertical_leave_request AS lr"
+            " JOIN vertical AS v ON v.id = lr.vertical_id"
+            " WHERE lr.id = ?",
+            (int(leave_id),),
+        ).fetchone()
+        if lr is None:
+            raise NotificationRenderError(
+                f"leave request {int(leave_id)} not found for notification {int(row['id'])}"
+            )
+        return (
+            "Leave request updated",
+            f"Your request to leave {lr['vertical_name']} was {lr['status']}.",
+            "/settings",
         )
 
     raise NotificationRenderError(f"no renderer for event type {event_type!r}")

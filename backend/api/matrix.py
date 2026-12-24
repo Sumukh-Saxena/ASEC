@@ -35,6 +35,19 @@ REASON_NOT_OWNER = "NOT_OWNER"
 REASON_NOT_VERTICAL = "NOT_VERTICAL"
 REASON_INACTIVE = "INACTIVE"
 REASON_NOT_RECIPIENT = "NOT_RECIPIENT"
+REASON_PHONE_REQUIRED = "PHONE_REQUIRED"
+
+#: Operations a Volunteer may call before completing phone onboarding.
+PHONE_ONBOARDING_EXEMPT_OPERATIONS = frozenset(
+    {
+        "ME",
+        "ME_PHONE_UPDATE",
+        "AUTH_LOGOUT",
+        "DISCORD_OAUTH_START",
+        "ME_CONSENT_READ",
+        "ME_CONSENT_ACCEPT",
+    }
+)
 
 #: The only reason tokens a route-level denial may carry (plan §4.4).
 STABLE_REASONS = frozenset(
@@ -44,6 +57,7 @@ STABLE_REASONS = frozenset(
         REASON_NOT_VERTICAL,
         REASON_INACTIVE,
         REASON_NOT_RECIPIENT,
+        REASON_PHONE_REQUIRED,
     }
 )
 
@@ -1056,7 +1070,7 @@ def authorize_route(
         return
 
     person = connection.execute(
-        "SELECT role, active FROM person WHERE id = ?", (person_id,)
+        "SELECT role, active, phone FROM person WHERE id = ?", (person_id,)
     ).fetchone()
     if person is None or int(person["active"]) != 1:
         record_denial(
@@ -1080,3 +1094,18 @@ def authorize_route(
             reason=row.denial_reason,
         )
         raise RouteAuthorizationError(row.denial_reason)
+
+    if (
+        role == "Volunteer"
+        and operation not in PHONE_ONBOARDING_EXEMPT_OPERATIONS
+        and (person["phone"] is None or str(person["phone"]).strip() == "")
+    ):
+        record_denial(
+            connection,
+            actor_person_id=person_id,
+            operation=row.name,
+            subject_type=row.subject_type,
+            subject_id=subject_id,
+            reason=REASON_PHONE_REQUIRED,
+        )
+        raise RouteAuthorizationError(REASON_PHONE_REQUIRED)

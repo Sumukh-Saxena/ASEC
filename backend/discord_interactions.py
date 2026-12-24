@@ -91,23 +91,23 @@ def handle_interaction(
         return {"type": 1}
 
     interaction_id = str(payload.get("id") or "").strip()
-    if interaction_id:
-        cached = connection.execute(
-            "SELECT response_json FROM discord_interaction WHERE interaction_id = ?",
-            (interaction_id,),
-        ).fetchone()
-        if cached is not None:
-            parsed = json.loads(str(cached["response_json"]))
-            if isinstance(parsed, dict):
-                return parsed
+    with transaction(connection):
+        if interaction_id:
+            cached = connection.execute(
+                "SELECT response_json FROM discord_interaction WHERE interaction_id = ?",
+                (interaction_id,),
+            ).fetchone()
+            if cached is not None:
+                parsed = json.loads(str(cached["response_json"]))
+                if isinstance(parsed, dict):
+                    return parsed
 
-    reply = _dispatch_command(
-        connection, payload=payload, configured_guild_id=configured_guild_id
-    )
-    if interaction_id:
-        with transaction(connection):
+        reply = _dispatch_command(
+            connection, payload=payload, configured_guild_id=configured_guild_id
+        )
+        if interaction_id:
             connection.execute(
-                "INSERT OR IGNORE INTO discord_interaction"
+                "INSERT INTO discord_interaction"
                 " (interaction_id, response_json, created_at)"
                 " VALUES (?, ?, ?)",
                 (interaction_id, json.dumps(reply), now),

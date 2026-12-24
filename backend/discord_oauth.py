@@ -57,7 +57,7 @@ class DiscordOAuthClient(Protocol):
     def get_user_id(self, *, access_token: str) -> str: ...
 
     def is_guild_member(
-        self, *, access_token: str, guild_id: str
+        self, *, discord_user_id: str, guild_id: str, bot_token: str
     ) -> bool: ...
 
 
@@ -110,23 +110,24 @@ class UrllibDiscordOAuthClient:
             raise DiscordOAuthError(REASON_OAUTH_FAILED)
         return user_id
 
-    def is_guild_member(self, *, access_token: str, guild_id: str) -> bool:
+    def is_guild_member(
+        self, *, discord_user_id: str, guild_id: str, bot_token: str
+    ) -> bool:
         req = urllib.request.Request(
-            f"{DISCORD_API_BASE}/users/@me/guilds",
-            headers={"Authorization": f"Bearer {access_token}"},
+            f"{DISCORD_API_BASE}/guilds/{urllib.parse.quote(guild_id, safe='')}"
+            f"/members/{urllib.parse.quote(discord_user_id, safe='')}",
+            headers={"Authorization": f"Bot {bot_token}"},
             method="GET",
         )
         try:
             with urllib.request.urlopen(req, timeout=10) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.URLError, json.JSONDecodeError, OSError) as error:
+                return int(getattr(resp, "status", 200)) == 200
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return False
             raise DiscordOAuthError(REASON_OAUTH_FAILED) from error
-        if not isinstance(payload, list):
-            return False
-        return any(
-            isinstance(guild, dict) and str(guild.get("id")) == guild_id
-            for guild in payload
-        )
+        except (urllib.error.URLError, OSError) as error:
+            raise DiscordOAuthError(REASON_OAUTH_FAILED) from error
 
 
 @dataclass(frozen=True)
@@ -167,7 +168,12 @@ def start_link(
     now: str,
 ) -> StartLinkResult:
     """Create a single-use OAuth2 state token and return the Discord authorize URL."""
-    if not settings.client_id or not settings.client_secret or not settings.guild_id:
+    if (
+        not settings.client_id
+        or not settings.client_secret
+        or not settings.guild_id
+        or not settings.bot_token
+    ):
         raise DiscordOAuthError(REASON_NOT_CONFIGURED)
 
     with transaction(connection):
@@ -201,7 +207,7 @@ def start_link(
             "client_id": settings.client_id,
             "redirect_uri": redirect_uri,
             "response_type": "code",
-            "scope": "identify guilds",
+            "scope": "identify",
             "state": raw_state,
         }
     )
@@ -222,7 +228,12 @@ def handle_callback(
     client: DiscordOAuthClient | None = None,
 ) -> CallbackConfirmation:
     """Validate single-use state, exchange code, check guild membership, return confirmation."""
-    if not settings.client_id or not settings.client_secret or not settings.guild_id:
+    if (
+        not settings.client_id
+        or not settings.client_secret
+        or not settings.guild_id
+        or not settings.bot_token
+    ):
         raise DiscordOAuthError(REASON_NOT_CONFIGURED)
     if state.strip() == "" or code.strip() == "":
         raise DiscordOAuthError(REASON_INVALID_STATE)
@@ -259,7 +270,9 @@ def handle_callback(
     )
     discord_user_id = oauth_client.get_user_id(access_token=access_token)
     if not oauth_client.is_guild_member(
-        access_token=access_token, guild_id=settings.guild_id
+        discord_user_id=discord_user_id,
+        guild_id=settings.guild_id,
+        bot_token=settings.bot_token,
     ):
         raise DiscordOAuthError(
             REASON_NOT_GUILD_MEMBER,

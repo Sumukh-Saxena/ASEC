@@ -2,6 +2,8 @@ export type PushRouteIntent =
   | { kind: 'task'; taskId: number }
   | { kind: 'approval'; requestId: number }
   | { kind: 'escalation'; escalationId: number }
+  | { kind: 'team' }
+  | { kind: 'settings' }
   | { kind: 'inbox'; bannerMessage?: string };
 
 const REVIEW_NOT_SUPPORTED_MESSAGE = 'Review is not in this version.';
@@ -39,11 +41,23 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
       return { kind: 'escalation', escalationId };
     }
   }
+  if (trimmed === '/team') {
+    return { kind: 'team' };
+  }
+  if (trimmed === '/settings') {
+    return { kind: 'settings' };
+  }
   return { kind: 'inbox' };
 }
 
 export type PushNavigateFn = (
-  screen: 'TaskDetail' | 'ApprovalDetail' | 'EscalationDetail' | 'Notifications',
+  screen:
+    | 'TaskDetail'
+    | 'ApprovalDetail'
+    | 'EscalationDetail'
+    | 'Team'
+    | 'Settings'
+    | 'Notifications',
   params?: {
     taskId?: number;
     requestId?: number;
@@ -66,6 +80,14 @@ export function dispatchPushIntent(
   }
   if (intent.kind === 'escalation') {
     navigate('EscalationDetail', { escalationId: intent.escalationId });
+    return;
+  }
+  if (intent.kind === 'team') {
+    navigate('Team');
+    return;
+  }
+  if (intent.kind === 'settings') {
+    navigate('Settings');
     return;
   }
   navigate('Notifications', { bannerMessage: intent.bannerMessage });

@@ -424,8 +424,14 @@ class _FakeOAuthClient:
     def get_user_id(self, *, access_token: str) -> str:
         return "999999999999999999"
 
-    def is_guild_member(self, *, access_token: str, guild_id: str) -> bool:
-        return guild_id == GUILD_ID
+    def is_guild_member(
+        self, *, discord_user_id: str, guild_id: str, bot_token: str
+    ) -> bool:
+        return (
+            guild_id == GUILD_ID
+            and discord_user_id == "999999999999999999"
+            and bot_token == "bot-tok-1"
+        )
 
 
 def test_discord_oauth_single_use_confirm_no_overwrite(tmp_path: Path) -> None:
@@ -438,6 +444,7 @@ def test_discord_oauth_single_use_confirm_no_overwrite(tmp_path: Path) -> None:
         guild_id=GUILD_ID,
         client_id="client-1",
         client_secret="secret-1",
+        bot_token="bot-tok-1",
         oauth_state_ttl_seconds=600,
     )
     start = discord_oauth.start_link(
@@ -447,6 +454,8 @@ def test_discord_oauth_single_use_confirm_no_overwrite(tmp_path: Path) -> None:
         settings=settings,
         now=NOW,
     )
+    assert "scope=identify" in start.authorize_url
+    assert "guilds" not in start.authorize_url
     raw_state = start.authorize_url.split("state=")[1].split("&")[0]
 
     conf = discord_oauth.handle_callback(

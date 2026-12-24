@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from collections.abc import Iterator, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -26,7 +28,13 @@ from backend.auth import (
     revoke_session,
     sign_in_with_google,
 )
-from backend.config import AuthSettings, Config, ConfigError, load_dev_login_settings
+from backend.config import (
+    AuthSettings,
+    Config,
+    ConfigError,
+    load_auth_settings,
+    load_dev_login_settings,
+)
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
 
@@ -198,3 +206,186 @@ def test_dev_login_and_config_guards(conn: sqlite3.Connection) -> None:
         )
     assert exc.value.reason == REASON_INVALID_REQUEST
     assert REASON_DEV_LOGIN_DISABLED == "DEV_LOGIN_DISABLED"
+
+
+def _shift(iso: str, seconds: int) -> str:
+    return (datetime.fromisoformat(iso) + timedelta(seconds=seconds)).astimezone(UTC).isoformat()
+
+
+def test_session_token_is_returned_once_and_only_its_sha256_is_stored(
+    conn: sqlite3.Connection,
+) -> None:
+    session = sign_in_with_google(
+        conn,
+        id_token="tok-hash",
+        allowed_email_domain=DOMAIN,
+        firebase_project_id=PROJECT,
+        now=NOW,
+        settings=AuthSettings(),
+        verifier=lambda _t, *, project_id: _claims(),
+    )
+    token = session.token
+    assert isinstance(token, str)
+    assert len(token) >= 43
+    rows = conn.execute("SELECT * FROM auth_session").fetchall()
+    assert len(rows) == 1
+    assert str(rows[0]["token_hash"]) == hashlib.sha256(token.encode("utf-8")).hexdigest()
+    stored = "\n".join(str(value) for value in tuple(rows[0]))
+    assert token not in stored
+    assert token not in repr(session)
+    assert token not in str(session)
+
+
+def test_session_expires_seven_days_after_sign_in(
+    conn: sqlite3.Connection,
+) -> None:
+    session = sign_in_with_google(
+        conn,
+        id_token="tok-exp",
+        allowed_email_domain=DOMAIN,
+        firebase_project_id=PROJECT,
+        now=NOW,
+        settings=AuthSettings(),
+        verifier=lambda _t, *, project_id: _claims(),
+    )
+    person = authenticate(conn, session.token, now=_shift(NOW, 7 * 24 * 60 * 60 - 1))
+    assert person.person_id == 1
+    with pytest.raises(AuthError) as raised:
+        authenticate(conn, session.token, now=_shift(NOW, 7 * 24 * 60 * 60))
+    assert raised.value.reason == REASON_AUTHENTICATION_FAILED
+
+
+def test_unknown_revoked_expired_and_inactive_sessions_share_one_error(
+    conn: sqlite3.Connection,
+) -> None:
+    def _login(tok: str) -> str:
+        return sign_in_with_google(
+            conn,
+            id_token=tok,
+            allowed_email_domain=DOMAIN,
+            firebase_project_id=PROJECT,
+            now=NOW,
+            settings=AuthSettings(),
+            verifier=lambda _t, *, project_id: _claims(),
+        ).token
+
+    revoked = _login("t1")
+    revoke_session(conn, revoked, now=NOW)
+    expired = _login("t2")
+    inactive_token = _login("t3")
+    conn.execute("UPDATE person SET active = 0 WHERE id = 1")
+
+    reasons: list[str] = []
+    messages: list[str] = []
+    for token, now in (
+        ("not-a-real-token", NOW),
+        (revoked, NOW),
+        (expired, _shift(NOW, 7 * 24 * 60 * 60 + 1)),
+        (inactive_token, NOW),
+    ):
+        with pytest.raises(AuthError) as raised:
+            authenticate(conn, token, now=now)
+        reasons.append(raised.value.reason)
+        messages.append(str(raised.value))
+
+    assert reasons == [REASON_AUTHENTICATION_FAILED] * 4
+    assert len(set(messages)) == 1
+
+
+def test_authenticate_reads_the_current_role_and_verticals_from_the_database(
+    conn: sqlite3.Connection,
+) -> None:
+    session = sign_in_with_google(
+        conn,
+        id_token="tok-role",
+        allowed_email_domain=DOMAIN,
+        firebase_project_id=PROJECT,
+        now=NOW,
+        settings=AuthSettings(),
+        verifier=lambda _t, *, project_id: _claims(),
+    )
+    conn.execute("INSERT INTO vertical (id, name) VALUES (2, 'ATS')")
+    conn.execute("DELETE FROM person_vertical WHERE person_id = 1")
+    conn.execute("UPDATE person SET role = 'AH' WHERE id = 1")
+    conn.execute(
+        "INSERT INTO person_vertical (person_id, vertical_id, reports_to, created_at)"
+        " VALUES (1, 1, NULL, ?)",
+        (NOW,),
+    )
+    conn.execute(
+        "INSERT INTO person_vertical (person_id, vertical_id, reports_to, created_at)"
+        " VALUES (1, 2, NULL, ?)",
+        (NOW,),
+    )
+    person = authenticate(conn, session.token, now=NOW)
+    assert person.role == "AH"
+    assert person.vertical_ids == (1, 2)
+
+
+def test_auth_settings_are_configuration() -> None:
+    settings = load_auth_settings(
+        Config(
+            {
+                "AUTH_OTP_TTL_SECONDS": "120",
+                "AUTH_OTP_MAX_ATTEMPTS": "4",
+                "AUTH_SESSION_LIFETIME_SECONDS": "3600",
+                "AUTH_OTP_REQUEST_LIMIT": "2",
+                "AUTH_VERIFY_FAILURE_LIMIT": "7",
+                "AUTH_RATE_WINDOW_SECONDS": "60",
+            }
+        )
+    )
+    assert settings == AuthSettings(
+        otp_ttl_seconds=120,
+        otp_max_attempts=4,
+        session_lifetime_seconds=3600,
+        otp_request_limit=2,
+        verify_failure_limit=7,
+        rate_window_seconds=60,
+    )
+
+
+def test_auth_settings_blank_values_keep_the_owner_defaults() -> None:
+    settings = load_auth_settings(
+        Config(
+            {
+                "AUTH_OTP_TTL_SECONDS": "",
+                "AUTH_OTP_MAX_ATTEMPTS": " ",
+                "AUTH_SESSION_LIFETIME_SECONDS": "",
+                "AUTH_OTP_REQUEST_LIMIT": "",
+                "AUTH_VERIFY_FAILURE_LIMIT": "",
+                "AUTH_RATE_WINDOW_SECONDS": "",
+            }
+        )
+    )
+    assert settings == AuthSettings(
+        otp_ttl_seconds=300,
+        otp_max_attempts=5,
+        session_lifetime_seconds=604800,
+        otp_request_limit=3,
+        verify_failure_limit=10,
+        rate_window_seconds=900,
+    )
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"AUTH_OTP_TTL_SECONDS": "0"},
+        {"AUTH_OTP_TTL_SECONDS": "soon"},
+        {"AUTH_OTP_MAX_ATTEMPTS": "0"},
+        {"AUTH_SESSION_LIFETIME_SECONDS": "-1"},
+    ],
+)
+def test_auth_settings_reject_invalid_values(values: dict[str, str]) -> None:
+    with pytest.raises(ConfigError):
+        load_auth_settings(Config(values))
+
+
+def test_the_auth_module_never_reads_the_wall_clock_or_sleeps() -> None:
+    source = (Path(__file__).resolve().parents[1] / "backend" / "auth.py").read_text(
+        encoding="utf-8"
+    )
+    assert "datetime.now" not in source
+    assert "time.sleep" not in source
+    assert "utcnow(" not in source

@@ -483,11 +483,7 @@ def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
         headers=_headers(harness, FCO_ROLL), json_body={"status": "RECEIVED"},
     )
     assert received.status == 200, received.body
-    otp = harness.request_code("R-FCO-2")
-    assert otp.status == 202, otp.body
-    verified = harness.verify(harness.last_code(), "R-FCO-2")
-    assert verified.status == 200, verified.body
-    second_fco_headers = {"authorization": f"Bearer {verified.json()['token']}"}
+    second_fco_headers = _headers(harness, "R-FCO-2")
     under_review = harness.call(
         "POST", f"/coordination/escalations/{escalation_id}/status",
         headers=second_fco_headers, json_body={"status": "UNDER_REVIEW"},

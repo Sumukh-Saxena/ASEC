@@ -225,6 +225,7 @@ def add_volunteer(
 
             if was_inactive:
                 phone = existing["phone"]
+                clear_phone = False
                 if phone is not None:
                     collision = connection.execute(
                         "SELECT id FROM person"
@@ -232,15 +233,17 @@ def add_volunteer(
                         (str(phone), person_id),
                     ).fetchone()
                     if collision is not None:
-                        raise VolunteerRosterConflictError(
-                            REASON_PHONE_CONFLICT,
-                            "Phone number is in use by another active person."
-                            " Please assign a new phone number.",
-                        )
-                connection.execute(
-                    "UPDATE person SET active = 1 WHERE id = ?",
-                    (person_id,),
-                )
+                        clear_phone = True
+                if clear_phone:
+                    connection.execute(
+                        "UPDATE person SET active = 1, phone = NULL WHERE id = ?",
+                        (person_id,),
+                    )
+                else:
+                    connection.execute(
+                        "UPDATE person SET active = 1 WHERE id = ?",
+                        (person_id,),
+                    )
 
             # Find earliest-attached AH before adding this new edge.
             earliest = connection.execute(

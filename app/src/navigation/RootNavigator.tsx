@@ -189,6 +189,15 @@ export function RootNavigator({
           navigationRef.navigate('EscalationDetail', {
             escalationId: params.escalationId,
           });
+        } else if (
+          screen === 'Team' &&
+          signedInRole !== null &&
+          ['head', 'ah'].includes(signedInRole.trim().toLowerCase()) &&
+          teamApi
+        ) {
+          navigationRef.navigate('Team');
+        } else if (screen === 'Settings' && dashboardApi) {
+          navigationRef.navigate('Settings');
         } else if (notificationsApi) {
           navigationRef.navigate('Notifications', {
             bannerMessage: params?.bannerMessage,
