@@ -139,7 +139,7 @@ function makeFakeDashboardApi(
       attention: { pending_review: 0, approvals: 0, active_tasks: 1 },
       has_more: { review_queue: false, tasks: false, people: false, approvals: false, cross_vertical_tasks: false },
     } as DashboardHeadResponse)),
-    manager: jest.fn(async () => ({ manager: null })),
+    manager: jest.fn(async () => ({ managers: [] })),
     ahs: jest.fn(async () => ({ ahs: [] })),
     admin: jest.fn(),
   };
@@ -549,7 +549,7 @@ describe('S2 reassign', () => {
       approval: jest.fn(),
       decideApproval: jest.fn(),
       head: jest.fn(),
-      manager: jest.fn(async () => ({ manager: null })),
+      manager: jest.fn(async () => ({ managers: [] })),
       ahs: jest.fn(async () => ({ ahs: [] })),
       admin: jest.fn(),
     };

@@ -46,70 +46,35 @@ function settingsApi(manager: Person | null, error?: Error): DashboardApi {
   } as unknown as DashboardApi;
 }
 
-describe('S5 resend code', () => {
-  afterEach(() => {
-    jest.useRealTimers();
+describe('S5 Google sign-in', () => {
+  it('renders Google sign-in and shows unknown-person guidance on 403', async () => {
+    const signInWithGoogle = jest.fn(async () => {
+      throw new ApiError('forbidden', 403, 'UNKNOWN_PERSON');
+    });
+    await render(
+      <SignInFlow
+        signInWithGoogle={signInWithGoogle}
+        getGoogleIdToken={async () => 'firebase-id-token'}
+      />,
+    );
+    await fireEvent.press(screen.getByText('Sign in with Google'));
+    expect(await screen.findByText('Ask your AH to add you')).toBeTruthy();
   });
 
-  it('shows a 30-second cooldown, blocks resend during it, then resends the same roll number', async () => {
-    jest.useFakeTimers();
-    const requestCode = jest.fn(async () => undefined);
+  it('shows rate-limit message on 429', async () => {
+    const signInWithGoogle = jest.fn(async () => {
+      throw new ApiError('rate_limited', 429, 'RATE_LIMITED');
+    });
     await render(
-      <SignInFlow requestCode={requestCode} verifyCode={jest.fn(async () => undefined)} />,
+      <SignInFlow
+        signInWithGoogle={signInWithGoogle}
+        getGoogleIdToken={async () => 'firebase-id-token'}
+      />,
     );
-    await fireEvent.changeText(screen.getByLabelText('Roll number'), 'FAKE-VOL-01');
-    await fireEvent.press(screen.getByText('Send code'));
-    await waitFor(() => expect(screen.getByText('Enter code')).toBeTruthy());
-
-    const resend = screen.getByTestId('resend-code');
-    expect(screen.getByTestId('resend-cooldown')).toBeTruthy();
-    expect(resend.props.accessibilityState.disabled).toBe(true);
-    await fireEvent.press(resend);
-    expect(requestCode).toHaveBeenCalledTimes(1);
-
-    await expireResendCooldown();
-    expect(screen.getByTestId('resend-code').props.accessibilityState.disabled).toBe(false);
-    await fireEvent.press(screen.getByTestId('resend-code'));
-    await waitFor(() => expect(requestCode).toHaveBeenCalledTimes(2));
-    expect(requestCode).toHaveBeenNthCalledWith(2, 'FAKE-VOL-01');
-    expect(screen.getByText(/If a code was sent, check Discord/)).toBeTruthy();
-  });
-
-  it('shows the same neutral guidance when resend is rate limited', async () => {
-    jest.useFakeTimers();
-    const requestCode = jest
-      .fn<Promise<void>, [string]>()
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new ApiError('rate_limited', 429, 'RATE_LIMITED'));
-    await render(
-      <SignInFlow requestCode={requestCode} verifyCode={jest.fn(async () => undefined)} />,
-    );
-    await fireEvent.changeText(screen.getByLabelText('Roll number'), 'FAKE-VOL-01');
-    await fireEvent.press(screen.getByText('Send code'));
-    await waitFor(() => expect(screen.getByText('Enter code')).toBeTruthy());
-    await expireResendCooldown();
-    await fireEvent.press(screen.getByTestId('resend-code'));
-
+    await fireEvent.press(screen.getByText('Sign in with Google'));
     expect(
-      await screen.findByText(/If a code was sent, check Discord/),
+      await screen.findByText(/Too many attempts/),
     ).toBeTruthy();
-    expect(screen.queryByText(/Too many attempts/)).toBeNull();
-  });
-
-  it('returns to roll-number entry through Use a different roll number', async () => {
-    const requestCode = jest.fn(async () => undefined);
-    await render(
-      <SignInFlow requestCode={requestCode} verifyCode={jest.fn(async () => undefined)} />,
-    );
-    await fireEvent.changeText(screen.getByLabelText('Roll number'), 'FAKE-VOL-01');
-    await fireEvent.press(screen.getByText('Send code'));
-    await waitFor(() => expect(screen.getByText('Enter code')).toBeTruthy());
-    await fireEvent.press(screen.getByText('Use a different roll number'));
-
-    expect(screen.getByLabelText('Roll number')).toBeTruthy();
-    await fireEvent.changeText(screen.getByLabelText('Roll number'), 'FAKE-VOL-03');
-    await fireEvent.press(screen.getByText('Send code'));
-    await waitFor(() => expect(requestCode).toHaveBeenLastCalledWith('FAKE-VOL-03'));
   });
 });
 

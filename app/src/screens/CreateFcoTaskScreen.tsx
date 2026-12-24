@@ -90,7 +90,7 @@ export function CreateFcoTaskScreen({
           assignment_mode: mode,
           description: trimmed,
           assignee_person_ids: mode === 'EXPLICIT' ? assigneeIds : [],
-          people_needed: mode === 'OPEN' ? count : null,
+          people_needed: mode === 'OPEN' ? (count ?? undefined) : undefined,
           people_needed_unlimited: mode === 'OPEN' ? unlimited : false,
         },
         newIdempotencyKey(),

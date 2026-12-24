@@ -96,7 +96,7 @@ def test_a_head_sees_only_the_ahs_in_their_own_vertical(
         (9, "AH Two", "AH"),
     ]
     for item in response.json()["members"]:
-        assert set(item) == {"person_id", "name", "role"}
+        assert set(item) == {"person_id", "name", "role", "google_display_name", "phone"}
 
 
 def test_a_head_drills_into_one_ah_to_see_that_ahs_volunteers(
@@ -572,7 +572,7 @@ def test_head_team_and_ah_tasks_payloads_contain_no_volunteer_data(
     assert "Volunteer" not in str(ah_list.json())
     for item in ah_list.json()["members"]:
         assert item["role"] == "AH"
-        assert set(item) == {"person_id", "name", "role"}
+        assert set(item) == {"person_id", "name", "role", "google_display_name", "phone"}
 
     ah_tasks = harness.call("GET", "/team/3/tasks", headers=head_headers)
     assert ah_tasks.status == 200

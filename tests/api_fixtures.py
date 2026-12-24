@@ -404,11 +404,21 @@ def build_app(
     )
 
 
+TEST_DEV_LOGIN_SECRET = "test-dev-login-secret"
+
+
 def api_config(values: Mapping[str, str] | None = None) -> Config:
     """Build synthetic API config with its required stable test HMAC key."""
-    merged = {"API_RATE_LIMIT_HMAC_KEY": TEST_API_RATE_LIMIT_HMAC_KEY}
+    merged = {
+        "API_RATE_LIMIT_HMAC_KEY": TEST_API_RATE_LIMIT_HMAC_KEY,
+        "ASEC_DEV_LOGIN_ENABLED": "true",
+        "ASEC_DEV_LOGIN_SECRET": TEST_DEV_LOGIN_SECRET,
+    }
     if values is not None:
         merged.update(values)
+    if merged.get("ASEC_PRODUCTION", "").strip().lower() in {"1", "true", "yes", "on"}:
+        merged.pop("ASEC_DEV_LOGIN_ENABLED", None)
+        merged.pop("ASEC_DEV_LOGIN_SECRET", None)
     return Config(merged)
 
 
@@ -459,14 +469,19 @@ class ApiHarness:
         )
 
     def sign_in(self, roll_number: str = VOLUNTEER_ROLL) -> str:
-        """Run the real two-step sign-in and return the issued token."""
-        accepted = self.request_code(roll_number)
-        if accepted.status != 202:
-            raise AssertionError(f"unexpected OTP status {accepted.status}")
-        verified = self.verify(self.last_code(), roll_number)
-        if verified.status != 200:
-            raise AssertionError(f"unexpected verify status {verified.status}")
-        return str(verified.json()["token"])
+        """Sign in through the guarded local-only dev-login route."""
+        response = self.call(
+            "POST",
+            "/auth/dev-login",
+            json_body={
+                "roll_number": roll_number,
+                "secret": TEST_DEV_LOGIN_SECRET,
+            },
+            client=("127.0.0.1", 54321),
+        )
+        if response.status != 200:
+            raise AssertionError(f"unexpected dev-login status {response.status}")
+        return str(response.json()["token"])
 
     def me(self, token: str) -> ApiResponse:
         return self.call("GET", "/me", headers={"authorization": f"Bearer {token}"})

@@ -61,15 +61,15 @@ function clone<T>(value: T): T {
 
 describe('contract endpoints', () => {
   it('matches the exported OpenAPI paths and operations', () => {
-    expect(ENDPOINTS.requestOtp).toMatchObject({
+    expect(ENDPOINTS.googleSignIn).toMatchObject({
       method: 'POST',
-      path: '/auth/otp',
-      operation: 'request_otp_auth_otp_post',
+      path: '/auth/google',
+      operation: 'google_sign_in_auth_google_post',
     });
-    expect(ENDPOINTS.verifyOtp).toMatchObject({
+    expect(ENDPOINTS.devLogin).toMatchObject({
       method: 'POST',
-      path: '/auth/verify',
-      operation: 'verify_otp_auth_verify_post',
+      path: '/auth/dev-login',
+      operation: 'dev_login_auth_dev_login_post',
     });
     expect(ENDPOINTS.logout).toMatchObject({
       method: 'POST',
@@ -189,8 +189,8 @@ describe('contract endpoints', () => {
   });
 
   it('marks exactly the token-bearing endpoints as session-bearing', () => {
-    expect(ENDPOINTS.requestOtp.sessionBearing).toBe(false);
-    expect(ENDPOINTS.verifyOtp.sessionBearing).toBe(false);
+    expect(ENDPOINTS.googleSignIn.sessionBearing).toBe(false);
+    expect(ENDPOINTS.devLogin.sessionBearing).toBe(false);
     expect(ENDPOINTS.healthz.sessionBearing).toBe(false);
     expect(ENDPOINTS.me.sessionBearing).toBe(true);
     expect(ENDPOINTS.logout.sessionBearing).toBe(true);
@@ -246,27 +246,11 @@ describe('recorded structure fixture', () => {
     ).resolves.toEqual(body);
   });
 
-  it('accepts the recorded POST /auth/otp body', async () => {
-    const { status, body } = recorded('POST /auth/otp');
-    await expect(
-      new HttpAuthApi(clientFor(status, body)).requestOtp('R1'),
-    ).resolves.toBeUndefined();
-  });
-
-  it('rejects an OTP body whose status is not accepted', async () => {
-    const { status, body } = recorded('POST /auth/otp');
-    await expect(
-      new HttpAuthApi(clientFor(status, { ...body, status: 'queued' })).requestOtp(
-        'R1',
-      ),
-    ).rejects.toMatchObject({ kind: 'unexpected_body' });
-  });
-
-  it('accepts the recorded POST /auth/verify body', async () => {
+  it('accepts a valid Google sign-in session response', async () => {
     const { status, body } = recorded('POST /auth/verify');
     const session = await new HttpAuthApi(
       clientFor(status, body),
-    ).verifyOtp('R1', '123456');
+    ).signInWithGoogle('firebase-id-token');
     expect(session.token).toEqual(expect.any(String));
     expect(session.expires_at).toEqual(expect.any(String));
     expect(session.person).toMatchObject({
@@ -277,23 +261,23 @@ describe('recorded structure fixture', () => {
   });
 
   it.each(['token', 'expires_at', 'person'])(
-    'rejects a verify body missing %s',
+    'rejects a session body missing %s',
     async (key) => {
       const { status, body } = recorded('POST /auth/verify');
       const mutated = clone(body);
       delete mutated[key];
       await expect(
-        new HttpAuthApi(clientFor(status, mutated)).verifyOtp('R1', '123456'),
+        new HttpAuthApi(clientFor(status, mutated)).signInWithGoogle('firebase-id-token'),
       ).rejects.toMatchObject({ kind: 'unexpected_body' });
     },
   );
 
-  it('rejects a verify person whose id is not a number', async () => {
+  it('rejects a session person whose id is not a number', async () => {
     const { status, body } = recorded('POST /auth/verify');
     const mutated = clone(body);
     (mutated.person as Record<string, unknown>).id = '0';
     await expect(
-      new HttpAuthApi(clientFor(status, mutated)).verifyOtp('R1', '123456'),
+      new HttpAuthApi(clientFor(status, mutated)).signInWithGoogle('firebase-id-token'),
     ).rejects.toMatchObject({ kind: 'unexpected_body' });
   });
 

@@ -161,8 +161,8 @@ describe('ApiClient failure mapping and retry policy', () => {
       .mockRejectedValue(new Error('socket SECRET_TOKEN 123456'));
     const client = makeClient(fetchImpl);
 
-    const error = await client.post(ENDPOINTS.requestOtp, {
-      body: { roll_number: 'R1' },
+    const error = await client.post(ENDPOINTS.googleSignIn, {
+      body: { id_token: 'tok-1' },
     }).catch((caught) => caught);
 
     expect(error).toMatchObject({ kind: 'network' });
@@ -217,7 +217,7 @@ describe('ApiClient failure mapping and retry policy', () => {
     const client = makeClient(fetchImpl);
 
     await expect(
-      client.post(ENDPOINTS.requestOtp, { body: { roll_number: 'R1' } }),
+      client.post(ENDPOINTS.googleSignIn, { body: { id_token: 'tok-1' } }),
     ).rejects.toMatchObject({ kind: 'network' });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
@@ -263,8 +263,8 @@ describe('ApiClient central 401 handler', () => {
   });
 });
 
-describe('a rejected sign-in code is not a lost session', () => {
-  it('does not clear the session when POST /auth/verify answers 401', async () => {
+describe('a rejected sign-in token is not a lost session', () => {
+  it('does not clear the session when POST /auth/google answers 401', async () => {
     const onUnauthorized = jest.fn(async () => {});
     const fetchImpl = jest
       .fn()
@@ -272,8 +272,8 @@ describe('a rejected sign-in code is not a lost session', () => {
     const client = makeClient(fetchImpl, onUnauthorized);
 
     const error = await client
-      .post(ENDPOINTS.verifyOtp, {
-        body: { roll_number: 'R1', code: '000000' },
+      .post(ENDPOINTS.googleSignIn, {
+        body: { id_token: 'bad-token' },
       })
       .catch((caught) => caught);
 
@@ -285,7 +285,7 @@ describe('a rejected sign-in code is not a lost session', () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it.each([ENDPOINTS.requestOtp, ENDPOINTS.healthz, ENDPOINTS.privacyNotice])(
+  it.each([ENDPOINTS.googleSignIn, ENDPOINTS.healthz, ENDPOINTS.privacyNotice])(
     'does not clear the session on a 401 from the public endpoint $path',
     async (endpoint) => {
       const onUnauthorized = jest.fn(async () => {});
