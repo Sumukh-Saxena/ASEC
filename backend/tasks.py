@@ -793,11 +793,16 @@ def _require_task_owner(
     actor: sqlite3.Row,
     actor_person_id: int,
 ) -> None:
-    """Creator, Head of the responsible vertical, or Admin (FR-TSK-16)."""
+    """Creator, Head of the responsible vertical (unless FCO-created), or Admin (FR-TSK-16/17)."""
     if _is_admin(actor):
         return
     if int(task["creator_id"]) == actor_person_id:
         return
+    creator = connection.execute(
+        "SELECT role FROM person WHERE id = ?", (int(task["creator_id"]),)
+    ).fetchone()
+    if creator is not None and str(creator["role"]).strip().lower() == "fco":
+        raise TaskAuthorizationError(REASON_NOT_TASK_OWNER)
     if _role(actor) == "head" and _is_member(
         connection, actor_person_id, int(task["responsible_vertical_id"])
     ):

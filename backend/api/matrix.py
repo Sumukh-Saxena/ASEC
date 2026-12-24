@@ -689,9 +689,9 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     ),
     _role_operation(
         "TASK_CREATE",
-        "an AH or Head creates a task in their own vertical (owner 2026-12-04)",
+        "an AH or Head creates a task in their own vertical, or an FCO creates an INTERNAL task in any vertical (FR-TSK-17)",
         SUBJECT_TASK,
-        frozenset({"Head", "AH"}),
+        frozenset({"Head", "AH", "FCO"}),
         matrix_operations=("CREATE_TASK_OWN_VERTICAL", "RAISE_CROSS_VERTICAL"),
     ),
     _role_operation(

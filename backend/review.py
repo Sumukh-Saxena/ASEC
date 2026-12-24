@@ -71,7 +71,7 @@ REASON_NOT_VERTICAL = "NOT_VERTICAL"
 REASON_INACTIVE = "INACTIVE"
 
 #: Review roles that may create a task directly (owner decision 2026-12-04).
-MANUAL_TASK_ROLES = frozenset({"ah", "head"})
+MANUAL_TASK_ROLES = frozenset({"ah", "head", "fco"})
 
 REVIEW_STATES = ("PENDING", "EDITED", "ACCEPTED", "REJECTED")
 TERMINAL_REVIEW_STATES = ("ACCEPTED", "REJECTED")
@@ -1933,7 +1933,9 @@ def _authorize_task_creation(
             reason=REASON_NOT_ROLE,
         )
         raise ManualTaskAuthorizationError(REASON_NOT_ROLE)
-    if not _person_is_in_vertical(connection, actor_person_id, source_vertical_id):
+    if _normalized(actor["role"]) != "fco" and not _person_is_in_vertical(
+        connection, actor_person_id, source_vertical_id
+    ):
         _record_denial(
             connection,
             actor_person_id=actor_person_id,
@@ -1997,6 +1999,29 @@ def create_task(
     with transaction(connection):
         if responsible_vertical_id is not None:
             _validate_vertical_exists(connection, responsible_vertical_id)
+        if _normalized(sender_role) == "fco":
+            if task_type != "INTERNAL":
+                raise InvalidEditError("FCO tasks must be INTERNAL")
+            if (
+                responsible_vertical_id is not None
+                and responsible_vertical_id != source_vertical_id
+            ):
+                raise InvalidEditError("FCO tasks must target the selected vertical")
+            for pid in assignee_person_ids:
+                row = connection.execute(
+                    "SELECT p.role, p.active FROM person AS p"
+                    " JOIN person_vertical AS pv ON pv.person_id = p.id"
+                    " WHERE p.id = ? AND pv.vertical_id = ?",
+                    (pid, source_vertical_id),
+                ).fetchone()
+                if (
+                    row is None
+                    or int(row["active"]) != 1
+                    or _normalized(row["role"]) not in ("ah", "volunteer")
+                ):
+                    raise InvalidEditError(
+                        "FCO EXPLICIT assignees must be active AHs or volunteers of that vertical"
+                    )
         draft = EffectiveDraft(
             description=description.strip(),
             assignment_mode=assignment_mode,
@@ -2040,6 +2065,32 @@ def create_task(
             request_message=request_message,
             creation_reason="MANUAL_CREATED",
         )
+        if _normalized(sender_role) == "fco":
+            head_rows = connection.execute(
+                "SELECT DISTINCT p.id FROM person AS p"
+                " JOIN person_vertical AS pv ON pv.person_id = p.id"
+                " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
+                " AND pv.vertical_id = ?",
+                (source_vertical_id,),
+            ).fetchall()
+            notify_now = _utc_now()
+            for head_row in head_rows:
+                head_id = int(head_row["id"])
+                connection.execute(
+                    "INSERT OR IGNORE INTO notification"
+                    " (recipient_person_id, event_type, task_id, title, body,"
+                    "  created_at, dedupe_key)"
+                    " VALUES (?, 'FCO_VERTICAL_TASK_CREATED', ?, ?, ?, ?, ?)",
+                    (
+                        head_id,
+                        task_id,
+                        "FCO task created in your vertical",
+                        description.strip(),
+                        notify_now,
+                        f"fco-task:{task_id}:{head_id}",
+                    ),
+                )
+                staged += 1
     return CreateTaskResult(
         task_id=task_id,
         approval_state=approval_state,
