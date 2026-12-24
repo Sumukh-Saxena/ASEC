@@ -763,13 +763,15 @@ def festival_task_list_payload(
 
 
 def team_payload(view: TeamView) -> dict[str, object]:
-    """FR-UI-03/04: the read-only hierarchy level. Name and role only."""
+    """FR-UI-03/04/11: the hierarchy level with Google display name and phone."""
     return {
         "members": [
             {
                 "person_id": member.person_id,
                 "name": member.name,
                 "role": member.role,
+                "google_display_name": member.google_display_name,
+                "phone": member.phone,
             }
             for member in view.members
         ]

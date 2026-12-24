@@ -1,9 +1,12 @@
 import { ApiClient } from './api/client';
 import {
+  AddVolunteerRequest,
+  AddVolunteerResponse,
   ENDPOINTS,
   Endpoint,
   PersonTasksResponse,
   personTasksPath,
+  RemoveVolunteerResponse,
   TeamResponse,
 } from './api/contract';
 import { ApiError } from './api/errors';
@@ -42,6 +45,8 @@ export interface TeamApi {
   overview(token: string): Promise<TeamResponse>;
   members(token: string, ahPersonId: number): Promise<TeamResponse>;
   tasks(token: string, personId: number): Promise<PersonTasksResponse>;
+  addVolunteer?(token: string, body: AddVolunteerRequest): Promise<AddVolunteerResponse>;
+  removeVolunteer?(token: string, personId: number, verticalId: number): Promise<RemoveVolunteerResponse>;
 }
 
 export class HttpTeamApi implements TeamApi {
@@ -67,5 +72,25 @@ export class HttpTeamApi implements TeamApi {
     const response = await this.client.get<unknown>(endpoint, { token });
     if (!isPersonTasks(response)) throw new ApiError('unexpected_body');
     return response;
+  }
+
+  async addVolunteer(token: string, body: AddVolunteerRequest): Promise<AddVolunteerResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.addVolunteer, { token, body });
+    if (!isRecord(response) || !isNumber(response.person_id) || !isString(response.name)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response as unknown as AddVolunteerResponse;
+  }
+
+  async removeVolunteer(token: string, personId: number, verticalId: number): Promise<RemoveVolunteerResponse> {
+    const endpoint = {
+      ...ENDPOINTS.removeVolunteer,
+      path: `/team/volunteers/${personId}?vertical_id=${encodeURIComponent(String(verticalId))}`,
+    } as unknown as Endpoint;
+    const response = await this.client.request<unknown>(endpoint, { token });
+    if (!isRecord(response) || !isNumber(response.person_id)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response as unknown as RemoveVolunteerResponse;
   }
 }

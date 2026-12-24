@@ -48,6 +48,7 @@ from backend import (
     system_control,
     team,
     visibility,
+    volunteer_roster,
 )
 from backend import tasks as task_service
 from backend.api import idempotency, read_models
@@ -393,6 +394,16 @@ class PushEndpointBody(BaseModel):
     provider: Literal["FCM"] = "FCM"
 
 
+class AddVolunteerBody(BaseModel):
+    """``POST /team/volunteers`` (FR-ROS-04): name and roll number only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vertical_id: int = Field(ge=1)
+    name: str = Field(min_length=1, max_length=200)
+    roll_number: str = Field(min_length=1, max_length=64)
+
+
 class SystemControlBody(BaseModel):
     """``POST /admin/system/pause|resume`` (owner decision C)."""
 
@@ -413,6 +424,7 @@ _DOMAIN_ERRORS = (
     festival_escalations.FestivalEscalationError,
     notification_delivery.NotificationError,
     team.TeamError,
+    volunteer_roster.VolunteerRosterError,
 )
 
 
@@ -594,6 +606,7 @@ def _api_error(error: Exception) -> ApiError:
             festival_announcements.FestivalAnnouncementNotFoundError,
             festival_escalations.FestivalEscalationNotFoundError,
             notification_delivery.NotificationNotFoundError,
+            volunteer_roster.VolunteerRosterNotFoundError,
         ),
     ):
         return ApiError("NOT_FOUND")
@@ -609,6 +622,7 @@ def _api_error(error: Exception) -> ApiError:
             festival_escalations.FestivalEscalationAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
+            volunteer_roster.VolunteerRosterAuthorizationError,
         ),
     ):
         return ApiError("FORBIDDEN")
@@ -627,6 +641,7 @@ def _api_error(error: Exception) -> ApiError:
             festival_tasks.FestivalTaskStateError,
             festival_escalations.FestivalEscalationIneligibleError,
             festival_escalations.FestivalEscalationConflictError,
+            volunteer_roster.VolunteerRosterConflictError,
         ),
     ):
         return ApiError("CONFLICT")
@@ -639,6 +654,7 @@ def _api_error(error: Exception) -> ApiError:
             festival_tasks.InvalidFestivalTaskError,
             festival_announcements.InvalidFestivalAnnouncementError,
             festival_escalations.InvalidFestivalEscalationError,
+            volunteer_roster.VolunteerRosterValidationError,
         ),
     ):
         return ApiError("INVALID_REQUEST")
@@ -2238,6 +2254,67 @@ def team_overview(
             )
         )
     return payload
+
+
+@router.post("/team/volunteers", status_code=201)
+def add_team_volunteer(
+    body: AddVolunteerBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-04: AH adds a volunteer (name and roll number only) to own vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VOLUNTEER_ADD")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = volunteer_roster.add_volunteer(
+                state.connection,
+                actor_person_id=person.person_id,
+                vertical_id=body.vertical_id,
+                name=body.name,
+                roll_number=body.roll_number,
+                now=state.now,
+            )
+            return 201, {
+                "person_id": result.person_id,
+                "name": result.name,
+                "roll_number": result.roll_number,
+                "vertical_id": result.vertical_id,
+                "attached_existing": result.attached_existing,
+                "reactivated": result.reactivated,
+                "google_display_name": result.google_display_name,
+            }
+
+        return _run_mutation(request, state, person, "VOLUNTEER_ADD", work)
+
+
+@router.delete("/team/volunteers/{person_id}")
+def remove_team_volunteer(
+    person_id: int,
+    vertical_id: Annotated[int, Query(ge=1)],
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-05: AH removes their own volunteer from one vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VOLUNTEER_REMOVE", person_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = volunteer_roster.remove_volunteer_from_vertical(
+                state.connection,
+                actor_person_id=person.person_id,
+                person_id=person_id,
+                vertical_id=vertical_id,
+                now=state.now,
+            )
+            return 200, {
+                "person_id": result.person_id,
+                "vertical_id": result.vertical_id,
+                "unassigned_task_ids": list(result.unassigned_task_ids),
+                "deactivated": result.deactivated,
+            }
+
+        return _run_mutation(request, state, person, "VOLUNTEER_REMOVE", work)
 
 
 @router.get("/team/{person_id}/members")

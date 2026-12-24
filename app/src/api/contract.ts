@@ -226,8 +226,37 @@ export interface MyAssignment {
   assigned_by?: { person_id: number; name: string; role: string };
 }
 
-export interface TeamMember { person_id: number; name: string; role: string }
+export interface TeamMember {
+  person_id: number;
+  name: string;
+  role: string;
+  google_display_name?: string | null;
+  phone?: string | null;
+}
 export interface TeamResponse { members: TeamMember[] }
+
+export interface AddVolunteerRequest {
+  vertical_id: number;
+  name: string;
+  roll_number: string;
+}
+
+export interface AddVolunteerResponse {
+  person_id: number;
+  name: string;
+  roll_number: string;
+  vertical_id: number;
+  attached_existing: boolean;
+  reactivated: boolean;
+  google_display_name: string | null;
+}
+
+export interface RemoveVolunteerResponse {
+  person_id: number;
+  vertical_id: number;
+  unassigned_task_ids: number[];
+  deactivated: boolean;
+}
 
 /** CR1: active AH id/name pairs of one vertical, for assignee selection only. */
 export interface AhSummary { person_id: number; name: string }
@@ -1326,6 +1355,8 @@ export const ENDPOINTS = {
   team: { method: 'GET', path: '/team', operation: 'team_overview_team_get', sessionBearing: true },
   teamMembers: { method: 'GET', path: '/team/{person_id}/members', operation: 'team_members_team__person_id__members_get', sessionBearing: true },
   teamPersonTasks: { method: 'GET', path: '/team/{person_id}/tasks', operation: 'team_person_tasks_team__person_id__tasks_get', sessionBearing: true },
+  addVolunteer: { method: 'POST', path: '/team/volunteers', operation: 'add_team_volunteer_team_volunteers_post', sessionBearing: true },
+  removeVolunteer: { method: 'DELETE', path: '/team/volunteers/{person_id}', operation: 'remove_team_volunteer_team_volunteers__person_id__delete', sessionBearing: true },
 } as const;
 
 export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];

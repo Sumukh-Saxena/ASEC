@@ -40,11 +40,13 @@ class TeamAuthorizationError(TeamError):
 
 @dataclass(frozen=True)
 class TeamMember:
-    """One row of the read-only hierarchy: name and role only."""
+    """One row of the read-only hierarchy."""
 
     person_id: int
     name: str
     role: str
+    google_display_name: str | None = None
+    phone: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,12 @@ def _members(
                 person_id=int(row["id"]),
                 name=str(row["name"]),
                 role=str(row["role"]),
+                google_display_name=(
+                    None
+                    if row["google_display_name"] is None
+                    else str(row["google_display_name"])
+                ),
+                phone=None if row["phone"] is None else str(row["phone"]),
             )
             for row in rows
         )
@@ -123,7 +131,7 @@ def team_overview(
     if role == "Head":
         return _members(
             connection,
-            "SELECT DISTINCT p.id, p.name, p.role FROM person AS p"
+            "SELECT DISTINCT p.id, p.name, p.role, p.google_display_name, p.phone FROM person AS p"
             " JOIN person_vertical AS pv ON pv.person_id = p.id"
             " WHERE p.active = 1 AND lower(trim(p.role)) = 'ah'"
             " AND p.id != ? AND pv.vertical_id IN ("
@@ -134,7 +142,7 @@ def team_overview(
     if role == "AH":
         return _members(
             connection,
-            "SELECT DISTINCT p.id, p.name, p.role FROM person AS p"
+            "SELECT DISTINCT p.id, p.name, p.role, p.google_display_name, p.phone FROM person AS p"
             " JOIN person_vertical AS pv ON pv.person_id = p.id"
             " WHERE p.active = 1 AND pv.reports_to = ?"
             " AND pv.vertical_id IN ("
@@ -193,7 +201,7 @@ def team_members(
 
     return _members(
         connection,
-        "SELECT DISTINCT p.id, p.name, p.role FROM person AS p"
+        "SELECT DISTINCT p.id, p.name, p.role, p.google_display_name, p.phone FROM person AS p"
         " JOIN person_vertical AS pv ON pv.person_id = p.id"
         " WHERE p.active = 1 AND pv.reports_to = ?"
         " AND pv.vertical_id IN ("
