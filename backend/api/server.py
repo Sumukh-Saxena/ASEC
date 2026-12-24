@@ -29,6 +29,7 @@ from backend.api.errors import (
     status_for,
 )
 from backend.auth import GoogleTokenVerifier
+from backend.discord_oauth import DiscordOAuthClient
 from backend.config import (
     Config,
     ConfigError,
@@ -97,6 +98,7 @@ def create_app(
     config: Config,
     otp_sender: OtpSender | None = None,
     google_token_verifier: GoogleTokenVerifier | None = None,
+    discord_oauth_client: DiscordOAuthClient | None = None,
 ) -> FastAPI:
     """Build the API app. Invalid configuration fails here, before any bind."""
     production = load_production_flag(config)
@@ -126,6 +128,7 @@ def create_app(
     app.state.discord_integration_settings = discord_integration_settings
     app.state.dev_login_settings = dev_login_settings
     app.state.google_token_verifier = google_token_verifier
+    app.state.discord_oauth_client = discord_oauth_client
     app.state.source_rate_limit_settings = source_rate_limit_settings
     app.state.trusted_proxy_cidrs = trusted_proxy_cidrs
     app.state.idempotency_settings = idempotency_settings

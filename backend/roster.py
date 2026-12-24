@@ -887,6 +887,90 @@ def correct_person_discord_id(
         )
 
 
+def clear_person_discord_id(
+    connection: sqlite3.Connection,
+    *,
+    roll_number: str,
+    reason: str,
+    now: str,
+    commit: bool,
+    actor: str = CORRECTION_ACTOR_CLI,
+) -> PersonCorrectionResult:
+    """Clear one person's linked Discord id with an append-only audit row (OD-F-5)."""
+    roll_text = roll_number.strip()
+    reason_text = reason.strip()
+    actor_text = actor.strip()
+    corrected_at = _canonical_correction_time(now)
+    if roll_text == "":
+        raise PersonCorrectionError(CORRECTION_UNKNOWN_ROLL)
+    if reason_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_REASON)
+    if actor_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_ACTOR)
+
+    row = connection.execute(
+        "SELECT id, discord_user_id FROM person WHERE roll_number = ? COLLATE NOCASE",
+        (roll_text,),
+    ).fetchone()
+    if row is None:
+        raise PersonCorrectionError(CORRECTION_UNKNOWN_ROLL)
+    person_id = int(row["id"])
+    old_discord_id = (
+        None if row["discord_user_id"] is None else str(row["discord_user_id"])
+    )
+    if not commit:
+        return PersonCorrectionResult(
+            committed=False,
+            category=CORRECTION_CATEGORY,
+            updated=0,
+            sessions_revoked=_active_session_count(connection, person_id),
+            challenges_consumed=_pending_challenge_count(connection, person_id),
+            override_used=False,
+        )
+
+    with transaction(connection):
+        connection.execute(
+            "UPDATE person SET discord_user_id = NULL WHERE id = ?",
+            (person_id,),
+        )
+        connection.execute(
+            "INSERT INTO person_correction"
+            " (person_id, old_discord_user_id_masked,"
+            " old_discord_user_id_hash, new_discord_user_id_masked,"
+            " new_discord_user_id_hash, reason, corrected_at, actor,"
+            " override_flag)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+            (
+                person_id,
+                _mask_discord_id(old_discord_id),
+                _hash_discord_id(old_discord_id),
+                None,
+                None,
+                reason_text,
+                corrected_at,
+                actor_text,
+            ),
+        )
+        sessions = connection.execute(
+            "UPDATE auth_session SET revoked_at = ?"
+            " WHERE person_id = ? AND revoked_at IS NULL",
+            (corrected_at, person_id),
+        )
+        challenges = connection.execute(
+            "UPDATE otp_challenge SET consumed_at = ?"
+            " WHERE person_id = ? AND consumed_at IS NULL",
+            (corrected_at, person_id),
+        )
+        return PersonCorrectionResult(
+            committed=True,
+            category=CORRECTION_CATEGORY,
+            updated=1,
+            sessions_revoked=max(0, int(sessions.rowcount)),
+            challenges_consumed=max(0, int(challenges.rowcount)),
+            override_used=False,
+        )
+
+
 def _canonical_correction_time(value: str) -> str:
     text = value.strip()
     if text.endswith(("Z", "z")):

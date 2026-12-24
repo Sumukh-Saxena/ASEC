@@ -20,6 +20,7 @@ byte-for-byte on a retry with the same key.
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import json
 import sqlite3
@@ -30,8 +31,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, Form, Query, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend import (
@@ -39,6 +40,7 @@ from backend import (
     auth,
     coordination,
     dashboards,
+    discord_oauth,
     festival_announcements,
     festival_escalations,
     festival_tasks,
@@ -972,6 +974,111 @@ def logout(
             state.connection, bearer_token(request), now=state.now
         )
     return Response(status_code=204)
+
+
+def _discord_oauth_error(error: discord_oauth.DiscordOAuthError) -> ApiError:
+    if error.reason in {
+        discord_oauth.REASON_ALREADY_LINKED,
+        discord_oauth.REASON_DISCORD_TAKEN,
+    }:
+        return ApiError("CONFLICT")
+    if error.reason == discord_oauth.REASON_NOT_GUILD_MEMBER:
+        return ApiError("FORBIDDEN")
+    if error.reason == discord_oauth.REASON_NOT_CONFIGURED:
+        return ApiError("INTERNAL_ERROR")
+    return ApiError("INVALID_REQUEST")
+
+
+@router.get("/auth/discord/start")
+def discord_oauth_start(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, str]:
+    """Start optional Discord OAuth2 linking (single-use 10-min state)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "DISCORD_OAUTH_START")
+        fest = request.app.state.fest_settings
+        if not fest.public_base_url:
+            raise ApiError("INTERNAL_ERROR")
+        try:
+            result = discord_oauth.start_link(
+                state.connection,
+                person_id=person.person_id,
+                public_base_url=fest.public_base_url,
+                settings=request.app.state.discord_integration_settings,
+                now=state.now,
+            )
+        except discord_oauth.DiscordOAuthError as error:
+            raise _discord_oauth_error(error) from error
+    return {
+        "authorize_url": result.authorize_url,
+        "expires_at": result.expires_at,
+    }
+
+
+@router.get("/auth/discord/callback", response_class=HTMLResponse)
+def discord_oauth_callback(
+    request: Request,
+    code: str = Query(min_length=1, max_length=512),
+    state_token: str = Query(alias="state", min_length=1, max_length=512),
+) -> HTMLResponse:
+    """Discord OAuth2 callback returning an explicit confirmation page."""
+    with _request_state(request) as state:
+        fest = request.app.state.fest_settings
+        if not fest.public_base_url:
+            raise ApiError("INTERNAL_ERROR")
+        try:
+            conf = discord_oauth.handle_callback(
+                state.connection,
+                state=state_token,
+                code=code,
+                public_base_url=fest.public_base_url,
+                settings=request.app.state.discord_integration_settings,
+                now=state.now,
+                client=request.app.state.discord_oauth_client,
+            )
+        except discord_oauth.DiscordOAuthError as error:
+            raise _discord_oauth_error(error) from error
+    safe_name = html.escape(conf.asec_name)
+    safe_roll = html.escape(conf.roll_number)
+    safe_token = html.escape(conf.confirm_token)
+    page = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>Confirm Discord Link</title></head><body>"
+        "<h1>Confirm Discord Link</h1>"
+        f"<p>Link this Discord account to <strong>{safe_name}</strong>"
+        f" (roll number: <code>{safe_roll}</code>)?</p>"
+        "<form method='post' action='/auth/discord/confirm'>"
+        f"<input type='hidden' name='confirm_token' value='{safe_token}'/>"
+        "<button type='submit'>Confirm link</button>"
+        "</form></body></html>"
+    )
+    return HTMLResponse(content=page, status_code=200)
+
+
+@router.post("/auth/discord/confirm", response_class=HTMLResponse)
+def discord_oauth_confirm(
+    request: Request,
+    confirm_token: Annotated[str, Form(min_length=1, max_length=512)],
+) -> HTMLResponse:
+    """Finalize Discord linking after explicit confirmation."""
+    with _request_state(request) as state:
+        try:
+            discord_oauth.confirm_link(
+                state.connection,
+                confirm_token=confirm_token,
+                now=state.now,
+            )
+        except discord_oauth.DiscordOAuthError as error:
+            raise _discord_oauth_error(error) from error
+    page = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>Discord Linked</title></head><body>"
+        "<h1>Discord account linked</h1>"
+        "<p>You can return to the ASEC app now.</p>"
+        "</body></html>"
+    )
+    return HTMLResponse(content=page, status_code=200)
 
 
 @router.get("/me")
