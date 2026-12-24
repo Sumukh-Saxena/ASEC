@@ -160,6 +160,11 @@ def test_sign_in_with_google_lifecycle(conn: sqlite3.Connection) -> None:
             verifier=lambda _t, *, project_id: _claims(email="b99xx999@iitj.ac.in", uid="uid-9"),
         )
     assert exc.value.reason == REASON_UNKNOWN_PERSON
+    attempt = conn.execute(
+        "SELECT succeeded, reason FROM auth_attempt"
+        " WHERE kind = 'GOOGLE_SIGN_IN' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert tuple(attempt) == (0, REASON_UNKNOWN_PERSON)
 
     # Revoke works and is idempotent
     assert revoke_session(conn, session.token, now=NOW) is True

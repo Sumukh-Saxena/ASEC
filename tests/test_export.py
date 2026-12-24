@@ -141,6 +141,8 @@ def test_export_covers_every_domain_table_and_column(tmp_path: Path) -> None:
             "idempotency_key",
             "otp_challenge",
             "push_endpoint",
+            "discord_oauth_state",
+            "discord_interaction",
             "schema_migrations",
         }
         tables = {
@@ -180,6 +182,10 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
     try:
         with connection:
             connection.execute(
+                "UPDATE person SET google_uid = ?, google_display_name = ? WHERE id = 4",
+                ("synthetic-google-uid-4", f"Volunteer {EMAIL}"),
+            )
+            connection.execute(
                 "INSERT INTO festival_task (assigner_person_id, assignee_person_id,"
                 " description, status, created_at, updated_at)"
                 " VALUES (2, 4, ?, 'NOT_STARTED', ?, ?)",
@@ -205,6 +211,12 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
                 " 'export-festival-1', 1, ?)",
                 (NOW,),
             )
+            connection.execute(
+                "INSERT INTO vertical_leave_request (person_id, vertical_id, manager_id,"
+                " status, reason, requested_at)"
+                " VALUES (4, 1, 3, 'PENDING', ?, ?)",
+                (f"Contact {PHONE}", NOW),
+            )
     finally:
         connection.close()
     destination = tmp_path / "export-new-tables"
@@ -216,6 +228,13 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
     assert EMAIL not in text
     assert "[PHONE]" in text
     assert "[EMAIL]" in text
+    persons = [
+        json.loads(line)
+        for line in (destination / "persons.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    volunteer = next(person for person in persons if person["id"] == 4)
+    assert volunteer["google_uid"] == "synthetic-google-uid-4"
+    assert volunteer["google_display_name"] == f"Volunteer {EMAIL_PLACEHOLDER}"
     manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
     names = set(manifest["datasets"])
     assert {
@@ -247,6 +266,13 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
         row for row in notification_rows if row["dedupe_key"] == "export-festival-1"
     )
     assert notification_row["festival_task_id"] == 1
+    leave_request_rows = [
+        json.loads(line)
+        for line in (destination / "leave_requests.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert leave_request_rows[0]["reason"] == "Contact [PHONE]"
     assert notification_row["festival_task_history_id"] is None
 
 

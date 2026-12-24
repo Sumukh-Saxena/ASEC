@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import re
 from pathlib import Path
 
 import pytest
@@ -1004,6 +1003,9 @@ def _serve(
     }
     if production:
         values["ASEC_PRODUCTION"] = "true"
+    else:
+        values["ASEC_DEV_LOGIN_ENABLED"] = "true"
+        values["ASEC_DEV_LOGIN_SECRET"] = "synthetic-dev-login-secret"
     args = ["serve-api"]
     if dev_otp:
         args.append("--dev-otp")
@@ -1016,7 +1018,7 @@ def _serve(
     return code, recorder, buffer_out.getvalue(), buffer_err.getvalue()
 
 
-def test_dev_otp_signs_in_against_a_seeded_database_and_me_returns_the_person(
+def test_dev_login_signs_in_against_a_seeded_database_and_me_returns_the_person(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     database = tmp_path / "signin.db"
@@ -1036,7 +1038,7 @@ def test_dev_otp_signs_in_against_a_seeded_database_and_me_returns_the_person(
     expected_role = str(row["role"])
     expected_vertical = int(row["vertical_id"])
 
-    code, recorder, _out, err = _serve(database)
+    code, recorder, out, err = _serve(database)
 
     assert code == 0
     assert err == ""
@@ -1044,25 +1046,19 @@ def test_dev_otp_signs_in_against_a_seeded_database_and_me_returns_the_person(
     app = recorder.calls[0][0]
     from tests.api_fixtures import call
 
-    accepted = call(
-        app, "POST", "/auth/otp", json_body={"roll_number": roll_number}
-    )
-    assert accepted.status == 202
-    # The sender printed to the real stdout, which capsys now sees.
-    console = capsys.readouterr().out
-    assert roll_number in console
-    match = re.search(re.escape(roll_number) + r" -> (\d{6})", console)
-    assert match is not None
-    otp = match.group(1)
-
-    verified = call(
+    signed_in = call(
         app,
         "POST",
-        "/auth/verify",
-        json_body={"roll_number": roll_number, "code": otp},
+        "/auth/dev-login",
+        json_body={
+            "roll_number": roll_number,
+            "secret": "synthetic-dev-login-secret",
+        },
     )
-    assert verified.status == 200
-    token = str(verified.json()["token"])
+    assert signed_in.status == 200
+    token = str(signed_in.json()["token"])
+    assert f"{roll_number} -> " not in out
+    assert f"{roll_number} -> " not in capsys.readouterr().out
 
     me = call(app, "GET", "/me", headers={"authorization": f"Bearer {token}"})
     assert me.status == 200

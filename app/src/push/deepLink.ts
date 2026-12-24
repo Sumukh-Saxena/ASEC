@@ -1,5 +1,10 @@
 export type PushRouteIntent =
   | { kind: 'task'; taskId: number }
+  | {
+      kind: 'festivalTask';
+      taskId: number;
+      mode: 'assignedByMe' | 'assignedToMe';
+    }
   | { kind: 'approval'; requestId: number }
   | { kind: 'escalation'; escalationId: number }
   | { kind: 'team' }
@@ -22,6 +27,23 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
     const taskId = Number(taskMatch[1]);
     if (Number.isSafeInteger(taskId) && taskId > 0) {
       return { kind: 'task', taskId };
+    }
+  }
+  const festivalTaskMatch =
+    /^\/festival-tasks\/(assigned-by-me|assigned-to-me)\/([1-9]\d*)$/.exec(
+      trimmed,
+    );
+  if (festivalTaskMatch) {
+    const taskId = Number(festivalTaskMatch[2]);
+    if (Number.isSafeInteger(taskId) && taskId > 0) {
+      return {
+        kind: 'festivalTask',
+        taskId,
+        mode:
+          festivalTaskMatch[1] === 'assigned-by-me'
+            ? 'assignedByMe'
+            : 'assignedToMe',
+      };
     }
   }
   const approvalMatch = /^\/approvals\/([1-9]\d*)$/.exec(trimmed);
@@ -53,6 +75,7 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
 export type PushNavigateFn = (
   screen:
     | 'TaskDetail'
+    | 'FestivalTaskDetail'
     | 'ApprovalDetail'
     | 'EscalationDetail'
     | 'Team'
@@ -60,6 +83,7 @@ export type PushNavigateFn = (
     | 'Notifications',
   params?: {
     taskId?: number;
+    mode?: 'assignedByMe' | 'assignedToMe';
     requestId?: number;
     escalationId?: number;
     bannerMessage?: string;
@@ -72,6 +96,13 @@ export function dispatchPushIntent(
 ): void {
   if (intent.kind === 'task') {
     navigate('TaskDetail', { taskId: intent.taskId });
+    return;
+  }
+  if (intent.kind === 'festivalTask') {
+    navigate('FestivalTaskDetail', {
+      taskId: intent.taskId,
+      mode: intent.mode,
+    });
     return;
   }
   if (intent.kind === 'approval') {

@@ -165,11 +165,24 @@ export function RootNavigator({
         if (
           screen === 'TaskDetail' &&
           signedInRole !== null &&
-          canNavigateLegacyWorkScreens(signedInRole) &&
+          (canNavigateLegacyWorkScreens(signedInRole) ||
+            signedInRole.trim().toLowerCase() === 'fco') &&
           tasksApi &&
           params?.taskId
         ) {
           navigationRef.navigate('TaskDetail', { taskId: params.taskId });
+        } else if (
+          screen === 'FestivalTaskDetail' &&
+          signedInRole !== null &&
+          ['fc', 'fco', 'head'].includes(signedInRole.trim().toLowerCase()) &&
+          festivalApi &&
+          params?.taskId &&
+          params.mode
+        ) {
+          navigationRef.navigate('FestivalTaskDetail', {
+            taskId: params.taskId,
+            mode: params.mode,
+          });
         } else if (
           screen === 'ApprovalDetail' &&
           signedInRole !== null &&
@@ -182,7 +195,7 @@ export function RootNavigator({
         } else if (
           screen === 'EscalationDetail' &&
           signedInRole !== null &&
-          signedInRole.trim().toLowerCase() === 'fco' &&
+          ['fco', 'head', 'ah'].includes(signedInRole.trim().toLowerCase()) &&
           coordinationApi &&
           params?.escalationId
         ) {
@@ -205,7 +218,16 @@ export function RootNavigator({
         }
       });
     },
-    [state.status, signedInRole, navigationRef, tasksApi, notificationsApi, dashboardApi, coordinationApi],
+    [
+      state.status,
+      signedInRole,
+      navigationRef,
+      tasksApi,
+      notificationsApi,
+      dashboardApi,
+      coordinationApi,
+      festivalApi,
+    ],
   );
 
   useEffect(() => {
@@ -831,7 +853,9 @@ export function RootNavigator({
                 </Stack.Screen>
               </>
             ) : null}
-            {tasksApi && canNavigateLegacyWorkScreens(state.me.role) ? (
+            {tasksApi &&
+            (canNavigateLegacyWorkScreens(state.me.role) ||
+              state.me.role.trim().toLowerCase() === 'fco') ? (
               <Stack.Screen
                 name="TaskDetail"
                 options={{ headerShown: true, title: 'Task' }}
@@ -952,26 +976,39 @@ export function RootNavigator({
                     />
                   )}
                 </Stack.Screen>
-                <Stack.Screen
-                  name="EscalationDetail"
-                  options={{ headerShown: true, title: 'Escalation' }}
-                >
-                  {({ navigation, route }) => (
-                    <EscalationDetailScreen
-                      api={coordinationApi}
-                      escalationId={route.params.escalationId}
-                      getToken={controller.getToken}
-                      onBack={() => navigation.goBack()}
-                      onOpenTaskDetail={(taskId) =>
-                        navigation.navigate('CoordinationTaskDetail', { taskId })
-                      }
-                      onOpenHeadsContacts={(verticalIds) =>
-                        navigation.navigate('FestivalHeads', { verticalIds })
-                      }
-                    />
-                  )}
-                </Stack.Screen>
               </>
+            ) : null}
+            {coordinationApi &&
+            ['fco', 'head', 'ah'].includes(
+              state.me.role.trim().toLowerCase(),
+            ) ? (
+              <Stack.Screen
+                name="EscalationDetail"
+                options={{ headerShown: true, title: 'Escalation' }}
+              >
+                {({ navigation, route }) => (
+                  <EscalationDetailScreen
+                    api={coordinationApi}
+                    escalationId={route.params.escalationId}
+                    getToken={controller.getToken}
+                    onBack={() => navigation.goBack()}
+                    onOpenTaskDetail={
+                      state.me.role.trim().toLowerCase() === 'fco'
+                        ? (taskId) =>
+                            navigation.navigate('CoordinationTaskDetail', {
+                              taskId,
+                            })
+                        : undefined
+                    }
+                    onOpenHeadsContacts={
+                      state.me.role.trim().toLowerCase() === 'fco' && festivalApi
+                        ? (verticalIds) =>
+                            navigation.navigate('FestivalHeads', { verticalIds })
+                        : undefined
+                    }
+                  />
+                )}
+              </Stack.Screen>
             ) : null}
           </>
         ) : state.status === 'consentRequired' ? (

@@ -65,6 +65,26 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
             supplied = header[len(prefix) :]
             return hmac.compare_digest(supplied, settings.api_key)
 
+        def _discard_denied_body(self) -> None:
+            raw_length = self.headers.get("Content-Length")
+            try:
+                length = int(raw_length, 10) if raw_length is not None else 0
+            except ValueError:
+                return
+            if not 0 < length <= 65_536:
+                return
+
+            self.connection.settimeout(0.1)
+            remaining = length
+            try:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(remaining, 16_384))
+                    if not chunk:
+                        return
+                    remaining -= len(chunk)
+            except (TimeoutError, ConnectionAbortedError, ConnectionResetError):
+                return
+
         def do_GET(self) -> None:
             if self.path == "/healthz":
                 self._send_json(200, {"status": "ok"})
@@ -109,7 +129,8 @@ def create_server(settings: Settings) -> ThreadingHTTPServer:
                 # unauthenticated POST learns nothing about paths, body limits
                 # or validation, and unknown paths return 401 before 404.
                 if not self._authorized():
-                    respond(401, {"error": "unauthorized"})
+                    respond(401, {"error": "unauthorized"}, close=True)
+                    self._discard_denied_body()
                     return
                 if stage is None:
                     respond(404, {"error": "not found"})

@@ -201,100 +201,72 @@ def sign_in_with_google(
     roll_part = identity.email.split("@", 1)[0]
     roll_hash = _roll_number_hash(roll_part)
 
-    with transaction(connection):
-        row = connection.execute(
-            "SELECT id, roll_number, active, google_uid FROM person"
-            " WHERE lower(roll_number) = ?",
-            (roll_part,),
-        ).fetchone()
-
-        if row is None:
-            _record_attempt(
-                connection,
-                roll_hash,
-                GOOGLE_SIGN_IN_KIND,
-                attempted_at,
-                succeeded=False,
-                reason=REASON_UNKNOWN_PERSON,
-            )
-            raise AuthError(REASON_UNKNOWN_PERSON)
-
-        expected_email = f"{str(row['roll_number']).strip().lower()}@{domain}"
-        if identity.email != expected_email:
-            _record_attempt(
-                connection,
-                roll_hash,
-                GOOGLE_SIGN_IN_KIND,
-                attempted_at,
-                succeeded=False,
-                reason=REASON_UNKNOWN_PERSON,
-            )
-            raise AuthError(REASON_UNKNOWN_PERSON)
-
-        person_id = int(row["id"])
-        if int(row["active"]) != 1:
-            _record_attempt(
-                connection,
-                roll_hash,
-                GOOGLE_SIGN_IN_KIND,
-                attempted_at,
-                succeeded=False,
-                reason=REASON_INACTIVE_PERSON,
-            )
-            raise AuthError(REASON_INACTIVE_PERSON)
-
-        saved_uid = row["google_uid"]
-        if saved_uid is not None and str(saved_uid) != identity.uid:
-            _record_attempt(
-                connection,
-                roll_hash,
-                GOOGLE_SIGN_IN_KIND,
-                attempted_at,
-                succeeded=False,
-                reason=REASON_UID_MISMATCH,
-            )
-            raise AuthError(REASON_UID_MISMATCH)
-
-        # Save Google UID on first sign-in; keep Google display name updated.
-        if saved_uid is None:
-            uid_owner = connection.execute(
-                "SELECT id FROM person WHERE google_uid = ? AND id != ?",
-                (identity.uid, person_id),
+    try:
+        with transaction(connection):
+            row = connection.execute(
+                "SELECT id, roll_number, active, google_uid FROM person"
+                " WHERE lower(roll_number) = ?",
+                (roll_part,),
             ).fetchone()
-            if uid_owner is not None:
-                _record_attempt(
-                    connection,
-                    roll_hash,
-                    GOOGLE_SIGN_IN_KIND,
-                    attempted_at,
-                    succeeded=False,
-                    reason=REASON_UID_MISMATCH,
-                )
-                raise AuthError(REASON_UID_MISMATCH)
-            connection.execute(
-                "UPDATE person SET google_uid = ?, google_display_name = ? WHERE id = ?",
-                (identity.uid, identity.display_name, person_id),
-            )
-        elif identity.display_name is not None:
-            connection.execute(
-                "UPDATE person SET google_display_name = ? WHERE id = ?",
-                (identity.display_name, person_id),
-            )
 
-        session = _create_session(
-            connection,
-            person_id=person_id,
-            instant=instant,
-            settings=settings,
-        )
-        _record_attempt(
-            connection,
-            roll_hash,
-            GOOGLE_SIGN_IN_KIND,
-            attempted_at,
-            succeeded=True,
-            reason=REASON_SIGNED_IN,
-        )
+            if row is None:
+                raise AuthError(REASON_UNKNOWN_PERSON)
+
+            expected_email = f"{str(row['roll_number']).strip().lower()}@{domain}"
+            if identity.email != expected_email:
+                raise AuthError(REASON_UNKNOWN_PERSON)
+
+            person_id = int(row["id"])
+            if int(row["active"]) != 1:
+                raise AuthError(REASON_INACTIVE_PERSON)
+
+            saved_uid = row["google_uid"]
+            if saved_uid is not None and str(saved_uid) != identity.uid:
+                raise AuthError(REASON_UID_MISMATCH)
+
+            # Save Google UID on first sign-in; keep Google display name updated.
+            if saved_uid is None:
+                uid_owner = connection.execute(
+                    "SELECT id FROM person WHERE google_uid = ? AND id != ?",
+                    (identity.uid, person_id),
+                ).fetchone()
+                if uid_owner is not None:
+                    raise AuthError(REASON_UID_MISMATCH)
+                connection.execute(
+                    "UPDATE person SET google_uid = ?, google_display_name = ? WHERE id = ?",
+                    (identity.uid, identity.display_name, person_id),
+                )
+            elif identity.display_name is not None:
+                connection.execute(
+                    "UPDATE person SET google_display_name = ? WHERE id = ?",
+                    (identity.display_name, person_id),
+                )
+
+            session = _create_session(
+                connection,
+                person_id=person_id,
+                instant=instant,
+                settings=settings,
+            )
+            _record_attempt(
+                connection,
+                roll_hash,
+                GOOGLE_SIGN_IN_KIND,
+                attempted_at,
+                succeeded=True,
+                reason=REASON_SIGNED_IN,
+            )
+    except AuthError as error:
+        with transaction(connection):
+            _record_attempt(
+                connection,
+                roll_hash,
+                GOOGLE_SIGN_IN_KIND,
+                attempted_at,
+                succeeded=False,
+                reason=error.reason,
+            )
+        raise
     return session
 
 

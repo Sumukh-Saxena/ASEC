@@ -222,7 +222,7 @@ def test_the_created_task_is_listed_and_on_the_ah_dashboard(
 def test_the_new_route_is_one_matrix_operation(harness: ApiHarness) -> None:
     assert ROUTE_OPERATIONS[("POST", "/tasks")] == "TASK_CREATE"
     operation = OPERATIONS["TASK_CREATE"]
-    assert operation.allowed_roles == frozenset({"AH", "Head"})
+    assert operation.allowed_roles == frozenset({"AH", "Head", "FCO"})
     assert "CREATE_TASK_OWN_VERTICAL" in operation.matrix_operations
     assert "RAISE_CROSS_VERTICAL" in operation.matrix_operations
 

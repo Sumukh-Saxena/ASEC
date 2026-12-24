@@ -806,8 +806,13 @@ def _prepare_assignees(
     return _collapse_assignees(tuple(prepared))
 
 
-def _sender_role(connection: sqlite3.Connection, sender_person_id: int | None) -> str:
-    """A13 fail-closed sender classification: exactly AH or Head."""
+def _sender_role(
+    connection: sqlite3.Connection,
+    sender_person_id: int | None,
+    *,
+    allow_fco: bool = False,
+) -> str:
+    """Classify proposal senders; FCO is accepted only for manual task creation."""
     if sender_person_id is None:
         raise AcceptanceBlockedError("SENDER_ROLE_UNSUPPORTED", ("sender is missing",))
     person = _person_row(connection, sender_person_id)
@@ -818,7 +823,7 @@ def _sender_role(connection: sqlite3.Connection, sender_person_id: int | None) -
         return "AH"
     if token == "head":
         return "Head"
-    if token == "fco":
+    if token == "fco" and allow_fco:
         return "FCO"
     raise AcceptanceBlockedError(
         "SENDER_ROLE_UNSUPPORTED", (f"sender role {person['role']!r}",)
@@ -1983,15 +1988,16 @@ def create_task(
 ) -> CreateTaskResult:
     """Create a task directly, with the accepted-proposal writer and parity.
 
-    Owner decision 2026-12-04: an AH or Head may create a task in their own
-    vertical without a source message. The task has no proposal, carries
-    ``origin = 'MANUAL'``, and is materialized by the same
+    An AH or Head may create a task in their own vertical without a source
+    message. An FCO may create INTERNAL tasks in any selected vertical (OD-F4,
+    OD-F6). The task has no proposal, carries ``origin = 'MANUAL'``, and is
+    materialized by the same
     :func:`_materialize_task` used by acceptance, so its validation, approval
     request, history rows and staged notifications cannot drift from the
     accepted path.
     """
     _authorize_task_creation(connection, actor_person_id, source_vertical_id)
-    sender_role = _sender_role(connection, actor_person_id)
+    sender_role = _sender_role(connection, actor_person_id, allow_fco=True)
     if len(set(assignee_person_ids)) != len(assignee_person_ids):
         raise InvalidEditError("an assignee may appear only once")
     attribute_keys = [key for key, _value in attributes]

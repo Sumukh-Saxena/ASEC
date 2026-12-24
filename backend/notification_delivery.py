@@ -482,7 +482,8 @@ def _notification_row(
     row = connection.execute(
         "SELECT n.id, n.event_type, n.recipient_person_id, n.dedupe_key, n.proposal_id,"
         " n.task_id, n.approval_request_id, n.announcement_id,"
-        " n.festival_task_id, n.festival_task_history_id,"
+        " n.festival_task_id, n.festival_task_history_id, n.leave_request_id,"
+        " n.subject_person_id,"
         " n.delivery_state, n.created_at, r.read_at"
         " FROM notification AS n"
         " LEFT JOIN notification_read AS r ON r.notification_id = n.id"
@@ -878,16 +879,28 @@ def _render_event(
         task = _subject_row(
             connection, "festival_task", int(row["festival_task_id"])
         )
+        if recipient_id != int(task["assignee_person_id"]):
+            raise NotificationRenderError(
+                f"festival task notification {int(row['id'])} recipient is not its assignee"
+            )
         return (
             "Festival task assigned",
             f"Festival task assigned to you: {task['description']}",
-            f"/festival-tasks/{int(task['id'])}",
+            f"/festival-tasks/assigned-to-me/{int(task['id'])}",
         )
 
     if event_type == EVENT_FESTIVAL_TASK_STATUS_CHANGED:
         task = _subject_row(
             connection, "festival_task", int(row["festival_task_id"])
         )
+        if recipient_id == int(task["assigner_person_id"]):
+            view = "assigned-by-me"
+        elif recipient_id == int(task["assignee_person_id"]):
+            view = "assigned-to-me"
+        else:
+            raise NotificationRenderError(
+                f"festival task notification {int(row['id'])} recipient is not involved"
+            )
         history_id = row["festival_task_history_id"]
         if history_id is None:
             status = str(task["status"])
@@ -906,12 +919,12 @@ def _render_event(
             return (
                 "Festival task cancelled",
                 f"Festival task cancelled: {task['description']}",
-                f"/festival-tasks/{int(task['id'])}",
+                f"/festival-tasks/{view}/{int(task['id'])}",
             )
         return (
             "Festival task updated",
             f"Festival task {status}: {task['description']}",
-            f"/festival-tasks/{int(task['id'])}",
+            f"/festival-tasks/{view}/{int(task['id'])}",
         )
 
     if event_type == EVENT_VOLUNTEER_SHARED_VERTICAL:

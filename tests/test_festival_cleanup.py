@@ -12,6 +12,7 @@ from backend.__main__ import PRODUCTION_DB_PATH_KEY, main
 from backend.backup import backup_database
 from backend.cleanup import (
     CleanupNotDueError,
+    _purge_database,
     run_festival_cleanup,
 )
 from backend.config import RetentionSettings
@@ -124,6 +125,44 @@ def test_cleanup_refuses_before_retention_date(tmp_path: Path) -> None:
     assert list(backup_dir.glob("asec-backup-*.sqlite3"))
     assert (export_dir / "asec-export-test" / "tasks.json").is_file()
     assert (tmp_path / "fest.db.worker.heartbeat").is_file()
+
+
+def test_database_purge_removes_notification_and_leave_children_in_fk_order(
+    tmp_path: Path,
+) -> None:
+    db_path, _backup_dir, _export_dir = _seed_full_fest_db(tmp_path)
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "INSERT INTO vertical_leave_request"
+            " (id, person_id, vertical_id, manager_id, status, requested_at)"
+            " VALUES (1, 1, 1, 1, 'PENDING', '2026-10-01T10:00:00+00:00')"
+        )
+        conn.execute(
+            "INSERT INTO notification"
+            " (id, event_type, recipient_person_id, dedupe_key, leave_request_id,"
+            "  delivery_state, created_at)"
+            " VALUES (1, 'LEAVE_REQUEST_CREATED', 1, 'leave:1', 1, 'PENDING',"
+            "  '2026-10-01T10:00:00+00:00')"
+        )
+        conn.execute(
+            "INSERT INTO notification_attempt"
+            " (notification_id, attempt_number, outcome, recorded_at)"
+            " VALUES (1, 1, 'SUCCEEDED', '2026-10-01T10:00:01+00:00')"
+        )
+        conn.execute(
+            "INSERT INTO notification_read (notification_id, read_at)"
+            " VALUES (1, '2026-10-01T10:00:02+00:00')"
+        )
+        conn.commit()
+
+        deleted_rows, clean = _purge_database(conn)
+
+        assert deleted_rows >= 4
+        assert clean is True
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    finally:
+        conn.close()
 
 
 def test_cleanup_stays_incomplete_without_off_host_cleanup_and_preserves_data(

@@ -1,13 +1,10 @@
-"""The five API routes: sign-in, session use and sign-out (W2).
+"""The authenticated API routes: sign-in, session use and sign-out.
 
-Covers FR-ROS-03 (roll-number sign-in), FR-AUT-01 (the service authorizes),
+Covers FR-ROS-03 (verified Google sign-in), FR-AUT-01 (the service authorizes),
 FR-AUT-05 (current role and verticals from the roster on every request) and
-FR-AUT-07 (deactivation ends the session on the next request), plus
-NFR-SEC-01 for the response shapes: a 202 never reveals whether a roll number
-exists, and a token appears only in the one verify response that issues it.
+FR-AUT-07 (deactivation ends the session on the next request).
 
-Every roll number, Discord id and code here is synthetic. The code is read from
-the recording sender, never printed, and never asserted against a log or a row.
+Every identity and token claim here is synthetic.
 """
 
 from __future__ import annotations
@@ -24,17 +21,15 @@ pytest.importorskip("fastapi")
 
 from backend.notification_delivery import RecordingOtpSender  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
-    INACTIVE_ROLL,
     NO_DISCORD_ROLL,
     UNKNOWN_ROLL,
-    VOLUNTEER_DISCORD,
     VOLUNTEER_ROLL,
     ApiHarness,
     Clock,
-    api_config,
     build_app,
     build_harness,
     call,
+    google_id_token_for,
     seed_database,
 )
 
@@ -57,11 +52,6 @@ def _attempts(database: Path, kind: str) -> list[str]:
         connection.close()
 
 
-def _wrong_code(correct: str) -> str:
-    """A well-formed code that is guaranteed not to be the issued one."""
-    return "000000" if correct != "000000" else "111111"
-
-
 def _schema_routes(app: Any) -> dict[str, tuple[str, ...]]:
     """The route table as the app itself describes it (no private internals)."""
     schema = app.openapi()
@@ -77,73 +67,82 @@ def test_route_table_is_exactly_the_classified_routes(
     """No docs, no OpenAPI, no debug route: every path has a matrix row."""
     schema = _schema_routes(harness.app)
     assert {
-        "/healthz": ("get",),
-        "/readyz": ("get",),
-        f"{BASE}/otp": ("post",),
-        f"{BASE}/verify": ("post",),
-        f"{BASE}/logout": ("post",),
-        "/privacy-notice": ("get",),
-        "/me": ("get",),
-        "/me/manager": ("get",),
-        "/me/consent": ("get", "post"),
-        "/verticals": ("get",),
-        "/verticals/{vertical_id}/ahs": ("get",),
-        "/festival/overview": ("get",),
-        "/festival/heads": ("get",),
-        "/verticals/{vertical_id}/ah-contacts": ("get",),
-        "/verticals/{vertical_id}/heads": ("get",),
-        "/coordination/tracking": ("get",),
-        "/coordination/nudges": ("post",),
-        "/coordination/escalations": ("get", "post"),
-        "/coordination/escalations/{escalation_id}": ("get",),
-        "/coordination/escalations/{escalation_id}/status": ("post",),
-        "/coordination/escalations/{escalation_id}/actions": ("post",),
-        "/coordination/tasks/{task_id}": ("get",),
-        "/festival-tasks": ("post",),
-        "/festival-tasks/assignees": ("get",),
-        "/festival-tasks/assigned-by-me": ("get",),
-        "/festival-tasks/assigned-to-me": ("get",),
-        "/festival-tasks/{task_id}/status": ("post",),
-        "/festival-tasks/{task_id}/cancel": ("post",),
-        "/festival-announcements": ("post",),
-        "/festival-announcements/feed": ("get",),
-        "/festival-announcements/sent": ("get",),
-        "/team": ("get",),
-        "/team/{person_id}/members": ("get",),
-        "/team/{person_id}/tasks": ("get",),
-        "/tasks": ("get", "post"),
-        "/tasks/{task_id}": ("get", "patch"),
-        "/tasks/{task_id}/claims": ("post",),
-        "/tasks/{task_id}/agreement": ("post",),
-        "/tasks/{task_id}/status": ("post",),
-        "/tasks/{task_id}/reassign": ("post",),
-        "/tasks/{task_id}/cancel": ("post",),
-        "/tasks/{task_id}/decline": ("post",),
-        "/proposals/{proposal_id}": ("get",),
-        "/proposals/{proposal_id}/edits": ("post",),
-        "/proposals/{proposal_id}/accept": ("post",),
-        "/proposals/{proposal_id}/reject": ("post",),
-        "/approvals": ("get",),
-        "/approvals/{request_id}": ("get",),
-        "/approvals/{request_id}/decision": ("post",),
-        "/approvals/{request_id}/override": ("post",),
-        "/notifications": ("get",),
-        "/notifications/{notification_id}/read": ("post",),
-        "/push-endpoints": ("post",),
-        "/push-endpoints/{endpoint_id}": ("delete",),
-        "/admin/denials": ("get",),
         "/admin/attempts": ("get",),
-        "/admin/config": ("get",),
-        "/admin/evaluation/export": ("get",),
         "/admin/backlog": ("get",),
+        "/admin/config": ("get",),
+        "/admin/denials": ("get",),
+        "/admin/evaluation/export": ("get",),
         "/admin/otp-deliveries": ("get",),
         "/admin/system": ("get",),
         "/admin/system/pause": ("post",),
         "/admin/system/resume": ("post",),
-        "/dashboard/volunteer": ("get",),
+        "/approvals": ("get",),
+        "/approvals/{request_id}": ("get",),
+        "/approvals/{request_id}/decision": ("post",),
+        "/approvals/{request_id}/override": ("post",),
+        f"{BASE}/dev-login": ("post",),
+        f"{BASE}/discord/callback": ("get",),
+        f"{BASE}/discord/confirm": ("post",),
+        f"{BASE}/discord/start": ("get",),
+        f"{BASE}/google": ("post",),
+        f"{BASE}/logout": ("post",),
+        "/coordination/escalations": ("get", "post"),
+        "/coordination/escalations/{escalation_id}": ("get",),
+        "/coordination/escalations/{escalation_id}/actions": ("post",),
+        "/coordination/escalations/{escalation_id}/status": ("post",),
+        "/coordination/nudges": ("post",),
+        "/coordination/tasks/{task_id}": ("get",),
+        "/coordination/tracking": ("get",),
+        "/dashboard/admin": ("get",),
         "/dashboard/ah": ("get",),
         "/dashboard/head": ("get",),
-        "/dashboard/admin": ("get",),
+        "/dashboard/volunteer": ("get",),
+        "/discord/interactions": ("post",),
+        "/festival-announcements": ("post",),
+        "/festival-announcements/feed": ("get",),
+        "/festival-announcements/sent": ("get",),
+        "/festival-tasks": ("post",),
+        "/festival-tasks/assigned-by-me": ("get",),
+        "/festival-tasks/assigned-to-me": ("get",),
+        "/festival-tasks/assignees": ("get",),
+        "/festival-tasks/{task_id}/cancel": ("post",),
+        "/festival-tasks/{task_id}/status": ("post",),
+        "/festival/heads": ("get",),
+        "/festival/overview": ("get",),
+        "/healthz": ("get",),
+        "/leave-requests": ("get", "post"),
+        "/leave-requests/{request_id}/decision": ("post",),
+        "/me": ("get",),
+        "/me/consent": ("get", "post"),
+        "/me/manager": ("get",),
+        "/me/phone": ("post",),
+        "/notifications": ("get",),
+        "/notifications/{notification_id}/read": ("post",),
+        "/privacy-notice": ("get",),
+        "/proposals/{proposal_id}": ("get",),
+        "/proposals/{proposal_id}/accept": ("post",),
+        "/proposals/{proposal_id}/edits": ("post",),
+        "/proposals/{proposal_id}/reject": ("post",),
+        "/push-endpoints": ("post",),
+        "/push-endpoints/{endpoint_id}": ("delete",),
+        "/readyz": ("get",),
+        "/tasks": ("get", "post"),
+        "/tasks/{task_id}": ("get", "patch"),
+        "/tasks/{task_id}/agreement": ("post",),
+        "/tasks/{task_id}/cancel": ("post",),
+        "/tasks/{task_id}/claims": ("post",),
+        "/tasks/{task_id}/decline": ("post",),
+        "/tasks/{task_id}/reassign": ("post",),
+        "/tasks/{task_id}/status": ("post",),
+        "/team": ("get",),
+        "/team/volunteers": ("post",),
+        "/team/volunteers/{person_id}": ("delete",),
+        "/team/{person_id}/members": ("get",),
+        "/team/{person_id}/tasks": ("get",),
+        "/verticals": ("get",),
+        "/verticals/{vertical_id}/ah-contacts": ("get",),
+        "/verticals/{vertical_id}/ahs": ("get",),
+        "/verticals/{vertical_id}/heads": ("get",),
     } == schema
 
 
@@ -177,69 +176,10 @@ def test_healthz_is_public_and_never_touches_the_database(
     assert response.header("x-request-id")
 
 
-def test_otp_request_is_indistinguishable_for_every_outcome(
+def test_google_sign_in_issues_a_session_and_uses_the_current_roster(
     harness: ApiHarness,
 ) -> None:
-    """Unknown, inactive, Discord-less and valid all get one identical 202."""
-    responses = [
-        harness.request_code(UNKNOWN_ROLL),
-        harness.request_code(INACTIVE_ROLL),
-        harness.request_code(NO_DISCORD_ROLL),
-        harness.request_code(VOLUNTEER_ROLL),
-    ]
-    assert {response.status for response in responses} == {202}
-    assert len({response.body for response in responses}) == 1
-    assert responses[0].json() == {"status": "accepted"}
-
-    # The difference exists only in the private ledger, never in the response.
-    assert _attempts(harness.database, "OTP_REQUEST") == [
-        "UNKNOWN_ROLL_NUMBER",
-        "INACTIVE_PERSON",
-        "NO_DISCORD_ID",
-        "CHALLENGE_CREATED",
-    ]
-    assert _attempts(harness.database, "OTP_DELIVERY") == ["SENT"]
-
-
-def test_otp_request_delivers_only_to_the_roster_discord_id(
-    harness: ApiHarness,
-) -> None:
-    """O11-1: the code goes to the roster Discord id, and nowhere else."""
-    response = harness.request_code(VOLUNTEER_ROLL)
-    assert response.status == 202
-    assert harness.sender.sent == ((VOLUNTEER_DISCORD, harness.last_code()),)
-
-
-def test_otp_request_rate_limit_keeps_the_same_public_response(
-    harness: ApiHarness,
-) -> None:
-    """The fourth request in the window is refused privately, still 202."""
-    for _ in range(3):
-        assert harness.request_code(VOLUNTEER_ROLL).status == 202
-    sent_before = len(harness.sender.sent)
-    response = harness.request_code(VOLUNTEER_ROLL)
-    assert response.status == 202
-    assert response.json() == {"status": "accepted"}
-    assert len(harness.sender.sent) == sent_before
-    assert _attempts(harness.database, "OTP_REQUEST")[-1] == "RATE_LIMITED"
-
-
-@pytest.mark.parametrize("roll_number", ["", "   "])
-def test_otp_request_rejects_an_empty_roll_number(
-    harness: ApiHarness, roll_number: str
-) -> None:
-    """An empty or whitespace value is a 422, never a silent 202."""
-    response = harness.request_code(roll_number)
-    assert response.status == 422
-    assert response.json()["error"]["code"] == "INVALID_REQUEST"
-
-
-def test_verify_issues_one_token_and_me_returns_the_current_roster_row(
-    harness: ApiHarness,
-) -> None:
-    """A valid code returns the token once; /me reads role and verticals again."""
-    harness.request_code(VOLUNTEER_ROLL)
-    response = harness.verify(harness.last_code())
+    response = harness.google_sign_in(VOLUNTEER_ROLL)
 
     assert response.status == 200
     payload = response.json()
@@ -251,16 +191,41 @@ def test_verify_issues_one_token_and_me_returns_the_current_roster_row(
         "vertical_ids": [1],
     }
     token = str(payload["token"])
-
     me = harness.me(token)
     assert me.status == 200
-    # /me adds the caller's own name and contact details (NFR-SEC-03: self is
-    # always visible); /verify keeps the identity triple.
     assert me.json()["person"] == {
         **payload["person"],
         "name": "Volunteer One",
         "phone": "ph-4",
+        "discord_linked": True,
     }
+
+
+def test_google_sign_in_does_not_require_a_discord_id(harness: ApiHarness) -> None:
+    response = harness.google_sign_in(NO_DISCORD_ROLL)
+
+    assert response.status == 200
+    assert response.json()["person"]["id"] == 6
+    assert harness.sender.sent == ()
+
+
+def test_unknown_google_identity_gets_the_approved_add_volunteer_message(
+    harness: ApiHarness,
+) -> None:
+    response = harness.google_sign_in(UNKNOWN_ROLL)
+
+    assert response.status == 403
+    assert response.json()["error"]["code"] == "UNKNOWN_PERSON"
+    assert response.json()["error"]["message"] == "Ask your AH to add you"
+    assert "token" not in response.json()
+    assert _attempts(harness.database, "GOOGLE_SIGN_IN") == ["UNKNOWN_PERSON"]
+
+
+def test_legacy_otp_routes_are_removed(harness: ApiHarness) -> None:
+    for path in (f"{BASE}/otp", f"{BASE}/verify"):
+        response = harness.call("POST", path, json_body={})
+        assert response.status == 404
+        assert response.json()["error"]["code"] == "NOT_FOUND"
 
 
 def test_issued_token_is_stored_hashed_only(harness: ApiHarness) -> None:
@@ -274,85 +239,6 @@ def test_issued_token_is_stored_hashed_only(harness: ApiHarness) -> None:
     hashes = [str(row[0]) for row in rows]
     assert hashes == [hashlib.sha256(token.encode()).hexdigest()]
     assert token not in hashes
-
-
-@pytest.mark.parametrize("candidate", ["000000", "123456", "999999", "nope"])
-def test_verify_rejects_a_wrong_code_with_one_indistinguishable_401(
-    harness: ApiHarness, candidate: str
-) -> None:
-    """A wrong code is always 401 UNAUTHENTICATED and says nothing else."""
-    harness.request_code(VOLUNTEER_ROLL)
-    correct = harness.last_code()
-    wrong = candidate if candidate != correct else _wrong_code(correct)
-    response = harness.verify(wrong)
-    assert response.status == 401
-    assert response.json()["error"]["code"] == "UNAUTHENTICATED"
-    assert correct.encode() not in response.body
-
-
-def test_verify_rejects_an_unknown_roll_number(harness: ApiHarness) -> None:
-    response = harness.verify("123456", UNKNOWN_ROLL)
-    assert response.status == 401
-    assert response.json()["error"]["code"] == "UNAUTHENTICATED"
-
-
-def test_verify_rejects_an_expired_code(harness: ApiHarness) -> None:
-    """The 5-minute TTL is policy, so time is moved, not slept."""
-    harness.request_code(VOLUNTEER_ROLL)
-    code = harness.last_code()
-    harness.clock.advance(301)
-    response = harness.verify(code)
-    assert response.status == 401
-    assert _attempts(harness.database, "VERIFY") == ["EXPIRED"]
-
-
-def test_verify_rejects_an_exhausted_challenge(harness: ApiHarness) -> None:
-    """Five attempts are allowed; the sixth is refused even with the code."""
-    harness.request_code(VOLUNTEER_ROLL)
-    correct = harness.last_code()
-    wrong = _wrong_code(correct)
-    for _ in range(5):
-        assert harness.verify(wrong).status == 401
-    response = harness.verify(correct)
-    assert response.status == 401
-    assert _attempts(harness.database, "VERIFY")[-1] == "ATTEMPTS_EXHAUSTED"
-
-
-def test_verify_rejects_a_reused_code(harness: ApiHarness) -> None:
-    """A code is single-use: the session exists, the challenge is consumed."""
-    harness.request_code(VOLUNTEER_ROLL)
-    code = harness.last_code()
-    assert harness.verify(code).status == 200
-    assert harness.verify(code).status == 401
-
-
-def test_a_new_request_invalidates_the_previous_code(
-    harness: ApiHarness,
-) -> None:
-    """One active challenge per person, so the older code stops working."""
-    harness.request_code(VOLUNTEER_ROLL)
-    first = harness.last_code()
-    harness.request_code(VOLUNTEER_ROLL)
-    second = harness.last_code()
-    assert first != second
-    assert harness.verify(first).status == 401
-    assert harness.verify(second).status == 200
-
-
-def test_verify_rate_limit_returns_429(tmp_path: Path) -> None:
-    """Too many failures in the window is the one public 429."""
-    harness = build_harness(
-        tmp_path, config=api_config({"AUTH_VERIFY_FAILURE_LIMIT": "2"})
-    )
-    harness.request_code(VOLUNTEER_ROLL)
-    correct = harness.last_code()
-    wrong = _wrong_code(correct)
-    assert harness.verify(wrong).status == 401
-    assert harness.verify(wrong).status == 401
-    response = harness.verify(correct)
-    assert response.status == 429
-    assert response.json()["error"]["code"] == "RATE_LIMITED"
-    assert _attempts(harness.database, "VERIFY")[-1] == "RATE_LIMITED"
 
 
 def test_me_returns_the_current_role_and_verticals(harness: ApiHarness) -> None:
@@ -383,6 +269,7 @@ def test_me_returns_the_current_role_and_verticals(harness: ApiHarness) -> None:
             "role": "AH",
             "vertical_ids": [1, 2],
             "phone": "ph-4",
+            "discord_linked": True,
         }
     }
 
@@ -443,27 +330,34 @@ def test_malformed_authorization_headers_are_a_401(
     assert response.json()["error"]["code"] == "UNAUTHENTICATED"
 
 
-def test_an_issued_code_never_appears_in_any_response(
+def test_google_id_token_never_appears_in_any_response(
     harness: ApiHarness,
 ) -> None:
-    """No response body carries a code, not even a failing verify."""
-    harness.request_code(VOLUNTEER_ROLL)
-    code = harness.last_code()
+    """The ID token is input only; a rejected identity receives no session."""
+    id_token = google_id_token_for(VOLUNTEER_ROLL)
+    accepted = harness.call(
+        "POST", f"{BASE}/google", json_body={"id_token": id_token}
+    )
+    assert accepted.status == 200
+    unknown = harness.google_sign_in(UNKNOWN_ROLL)
+    assert unknown.status == 403
+    session_token = str(accepted.json()["token"])
     responses = [
-        harness.verify(_wrong_code(code)),
-        harness.request_code(UNKNOWN_ROLL),
+        accepted,
+        unknown,
     ]
     for response in responses:
-        assert code.encode() not in response.body
+        assert id_token.encode() not in response.body
+    assert "token" not in unknown.json()
+    assert session_token.encode() not in unknown.body
 
 
-def test_no_code_or_roll_number_reaches_the_attempt_ledger(
+def test_google_identity_or_roll_number_reaches_no_attempt_ledger(
     harness: ApiHarness,
 ) -> None:
-    """The ledger records reasons only: no code, no roll number, no Discord id."""
-    harness.request_code(VOLUNTEER_ROLL)
-    code = harness.last_code()
-    harness.verify(code)
+    """The ledger keeps only a keyed roll hash, never IDs or token material."""
+    id_token = google_id_token_for(VOLUNTEER_ROLL)
+    assert harness.google_sign_in(VOLUNTEER_ROLL).status == 200
     connection = sqlite3.connect(harness.database)
     try:
         dump = "\n".join(
@@ -473,9 +367,8 @@ def test_no_code_or_roll_number_reaches_the_attempt_ledger(
         )
     finally:
         connection.close()
-    assert code not in dump
+    assert id_token not in dump
     assert VOLUNTEER_ROLL not in dump
-    assert VOLUNTEER_DISCORD not in dump
 
 
 def test_a_request_is_logged_with_metadata_but_never_the_token(

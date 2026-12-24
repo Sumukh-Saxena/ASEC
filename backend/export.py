@@ -12,8 +12,12 @@ not records:
 
 * the auth stores — ``auth_attempt``, ``auth_session``, ``otp_challenge``,
   ``auth_source_attempt`` and ``idempotency_key``;
+* short-lived Discord OAuth state and interaction idempotency records;
 * push tokens — the ``push_endpoint`` table is excluded as a whole, and
   ``person.roll_number`` (the login credential) is not selected.
+
+The Google UID and display name are roster identity data, not credentials, so
+they remain in the person export.
 
 The source database is opened read-only (``mode=ro``), so the export never
 writes a row. SQLite may still create its shared-memory sidecars (``-wal`` /
@@ -32,7 +36,7 @@ from pathlib import Path
 from backend.masking import mask_pii
 
 #: Manifest format tag; bump it when the on-disk shape changes.
-MANIFEST_FORMAT = "asec-export/2"
+MANIFEST_FORMAT = "asec-export/4"
 MANIFEST_NAME = "manifest.json"
 
 #: The repository root (``backend/export.py`` -> ``backend`` -> repo root). An
@@ -67,12 +71,13 @@ class ExportResult:
 #: (``auth_attempt``, ``auth_session``, ``otp_challenge``,
 #: ``auth_source_attempt``, ``idempotency_key``, ``push_endpoint``) are
 #: deliberately absent; ``person`` lists its columns so
-#: ``roll_number`` is never selected.
+#: ``roll_number`` is never selected while Google identity data is retained.
 _DATASETS: tuple[Dataset, ...] = (
     Dataset("verticals", "SELECT id, name FROM vertical ORDER BY id"),
     Dataset(
         "persons",
-        "SELECT id, name, discord_user_id, phone, role, active"
+        "SELECT id, name, discord_user_id, phone, role, active,"
+        " google_uid, google_display_name"
         " FROM person ORDER BY id",
     ),
     Dataset(
@@ -84,6 +89,12 @@ _DATASETS: tuple[Dataset, ...] = (
         "consent_records",
         "SELECT person_id, festival_id, notice_version, accepted_at, text_sha256"
         " FROM consent_record ORDER BY person_id, notice_version",
+    ),
+    Dataset(
+        "leave_requests",
+        "SELECT id, person_id, vertical_id, manager_id, status, reason,"
+        " requested_at, decided_by, decided_at, decision_note"
+        " FROM vertical_leave_request ORDER BY id",
     ),
     Dataset(
         "person_corrections",
@@ -314,7 +325,8 @@ _DATASETS: tuple[Dataset, ...] = (
         "notifications",
         "SELECT id, event_type, recipient_person_id, dedupe_key, proposal_id,"
         " task_id, approval_request_id, announcement_id, festival_task_id,"
-        " festival_task_history_id, delivery_state, claimed_at, created_at"
+        " festival_task_history_id, leave_request_id, subject_person_id,"
+        " delivery_state, claimed_at, created_at"
         " FROM notification ORDER BY id",
     ),
     Dataset(

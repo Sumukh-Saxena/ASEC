@@ -21,6 +21,7 @@ from backend import (
     tasks,
     volunteer_roster,
 )
+from backend.api.matrix import RouteAuthorizationError, authorize_route
 from backend.api.server import create_app
 from backend.config import AuthSettings, Config, DiscordIntegrationSettings
 from backend.db.connection import connect
@@ -303,6 +304,63 @@ def test_ah_add_attach_and_remove_volunteer(tmp_path: Path) -> None:
     conn.close()
 
 
+def test_reactivation_with_phone_collision_requires_new_phone(
+    tmp_path: Path,
+) -> None:
+    conn = _make_db(tmp_path)
+    _seed_org(conn)
+    conn.execute(
+        "INSERT INTO person (id, name, roll_number, phone, role, active)"
+        " VALUES (7, 'Returning volunteer', 'b22return', '+919999000007',"
+        " 'Volunteer', 0)"
+    )
+    conn.execute(
+        "INSERT INTO person (id, name, roll_number, phone, role, active)"
+        " VALUES (8, 'Active volunteer', 'b22active', '+919999000007',"
+        " 'Volunteer', 1)"
+    )
+    conn.commit()
+
+    result = volunteer_roster.add_volunteer(
+        conn,
+        actor_person_id=3,
+        vertical_id=1,
+        name="Returning volunteer",
+        roll_number="b22return",
+        now=NOW,
+    )
+
+    row = conn.execute(
+        "SELECT active, phone FROM person WHERE id = ?", (result.person_id,)
+    ).fetchone()
+    assert result.reactivated is True
+    assert row["active"] == 1
+    assert row["phone"] is None
+    with pytest.raises(RouteAuthorizationError) as exc_info:
+        authorize_route(conn, person_id=result.person_id, operation="TASK_LIST")
+    assert exc_info.value.reason == "PHONE_REQUIRED"
+    conn.close()
+
+
+def test_volunteer_phone_step_is_enforced_by_backend_routes(
+    tmp_path: Path,
+) -> None:
+    conn = _make_db(tmp_path)
+    _seed_org(conn)
+
+    with pytest.raises(RouteAuthorizationError) as exc_info:
+        authorize_route(conn, person_id=5, operation="TASK_LIST")
+    assert exc_info.value.reason == "PHONE_REQUIRED"
+
+    denial = conn.execute(
+        "SELECT reason FROM authorization_denial"
+        " WHERE actor_person_id = 5 AND operation = 'TASK_LIST'"
+    ).fetchone()
+    assert denial["reason"] == "PHONE_REQUIRED"
+    authorize_route(conn, person_id=5, operation="ME_PHONE_UPDATE")
+    conn.close()
+
+
 # --- Slice 4: Leave Requests ---
 
 
@@ -575,4 +633,46 @@ def test_discord_interactions_signature_and_task_creation(tmp_path: Path) -> Non
     assert "created" in r1["data"]["content"]
     assert conn.execute("SELECT COUNT(*) FROM task").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM task_assignee").fetchone()[0] == 1
+    conn.close()
+
+
+def test_discord_task_creation_rolls_back_if_receipt_cannot_be_stored(
+    tmp_path: Path,
+) -> None:
+    conn = _make_db(tmp_path)
+    _seed_org(conn)
+    conn.execute(
+        "CREATE TRIGGER reject_interaction_receipt"
+        " BEFORE INSERT ON discord_interaction"
+        " BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END"
+    )
+    conn.commit()
+    payload: dict[str, Any] = {
+        "id": "int-atomic-1",
+        "type": 2,
+        "guild_id": GUILD_ID,
+        "member": {"user": {"id": "100000000000000003"}},
+        "data": {
+            "name": "task",
+            "options": [
+                {"name": "description", "value": "Atomic receipt check"},
+                {"name": "assignees", "value": "<@100000000000000005>"},
+            ],
+        },
+    }
+
+    with pytest.raises(sqlite3.IntegrityError, match="receipt unavailable"):
+        discord_interactions.handle_interaction(
+            conn,
+            payload=payload,
+            configured_guild_id=GUILD_ID,
+            now=NOW,
+        )
+
+    assert conn.execute("SELECT COUNT(*) FROM task").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM task_assignee").fetchone()[0] == 0
+    assert conn.execute(
+        "SELECT COUNT(*) FROM notification WHERE task_id IS NOT NULL"
+    ).fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM discord_interaction").fetchone()[0] == 0
     conn.close()

@@ -1,4 +1,4 @@
-"""Shared stdlib ASGI caller and synthetic API harness (W2).
+"""Shared stdlib ASGI caller and synthetic API harness.
 
 There is no ``httpx``: the app is driven by handing it a plain ASGI scope and
 collecting the ``http.response.start`` / ``http.response.body`` messages, which
@@ -6,8 +6,7 @@ is all the framework's own test client does at the bottom. The one real-socket
 check lives in ``tests/test_api_server_smoke.py`` and uses uvicorn plus
 ``urllib``.
 
-Every value here is synthetic. An OTP code exists only in memory, as the
-recording sender's output; no fixture writes one to disk, a log or a response.
+Every identity, Firebase token claim and login secret here is synthetic.
 """
 
 from __future__ import annotations
@@ -22,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.api import create_app
+from backend.auth import GoogleTokenVerifier
 from backend.config import Config
 from backend.db.connection import connect, transaction
 from backend.db.migrations import apply_migrations
@@ -385,8 +385,9 @@ def build_app(
     sender: RecordingOtpSender,
     config: Config | None = None,
     connection_factory: Callable[[], sqlite3.Connection] | None = None,
+    google_token_verifier: GoogleTokenVerifier | None = None,
 ) -> Any:
-    """Build one app over ``database`` with an injected clock and sender."""
+    """Build one app over ``database`` with synthetic auth dependencies."""
     factory = (
         connection_factory
         if connection_factory is not None
@@ -401,10 +402,42 @@ def build_app(
             else config
         ),
         otp_sender=sender,
+        google_token_verifier=(
+            _test_google_token_verifier
+            if google_token_verifier is None
+            else google_token_verifier
+        ),
     )
 
 
 TEST_DEV_LOGIN_SECRET = "test-dev-login-secret"
+TEST_ALLOWED_EMAIL_DOMAIN = "asec.test"
+TEST_FIREBASE_PROJECT_ID = "synthetic-asec-project"
+TEST_GOOGLE_TOKEN_PREFIX = "synthetic-google:"
+
+
+def google_id_token_for(roll_number: str) -> str:
+    """Return a synthetic Firebase token label for one roster roll number."""
+    return f"{TEST_GOOGLE_TOKEN_PREFIX}{roll_number}"
+
+
+def _test_google_token_verifier(
+    id_token: str, *, project_id: str
+) -> Mapping[str, object]:
+    """Translate synthetic token labels into verified Google claims."""
+    if project_id != TEST_FIREBASE_PROJECT_ID:
+        raise AssertionError("unexpected Firebase project in API test")
+    if not id_token.startswith(TEST_GOOGLE_TOKEN_PREFIX):
+        return {}
+    roll_number = id_token[len(TEST_GOOGLE_TOKEN_PREFIX) :].strip().lower()
+    email = f"{roll_number}@{TEST_ALLOWED_EMAIL_DOMAIN}"
+    return {
+        "sub": f"synthetic-uid:{roll_number}",
+        "email": email,
+        "email_verified": True,
+        "name": f"Synthetic {roll_number}",
+        "firebase": {"sign_in_provider": "google.com"},
+    }
 
 
 def api_config(values: Mapping[str, str] | None = None) -> Config:
@@ -413,6 +446,8 @@ def api_config(values: Mapping[str, str] | None = None) -> Config:
         "API_RATE_LIMIT_HMAC_KEY": TEST_API_RATE_LIMIT_HMAC_KEY,
         "ASEC_DEV_LOGIN_ENABLED": "true",
         "ASEC_DEV_LOGIN_SECRET": TEST_DEV_LOGIN_SECRET,
+        "ALLOWED_EMAIL_DOMAIN": TEST_ALLOWED_EMAIL_DOMAIN,
+        "FIREBASE_PROJECT_ID": TEST_FIREBASE_PROJECT_ID,
     }
     if values is not None:
         merged.update(values)
@@ -434,37 +469,17 @@ class ApiHarness:
     def call(self, method: str, path: str, **kwargs: Any) -> ApiResponse:
         return call(self.app, method, path, **kwargs)
 
-    def request_code(
+    def google_sign_in(
         self,
         roll_number: str = VOLUNTEER_ROLL,
         *,
         client: tuple[str, int] = ("127.0.0.1", 54321),
     ) -> ApiResponse:
-        """Ask for a code through the route and return the 202 response."""
+        """Exchange synthetic Google identity claims for an ASEC session."""
         return self.call(
             "POST",
-            "/auth/otp",
-            json_body={"roll_number": roll_number},
-            client=client,
-        )
-
-    def last_code(self) -> str:
-        """The code the recording sender just received (in memory only)."""
-        if not self.sender.sent:
-            raise AssertionError("no OTP was handed to the sender")
-        return self.sender.sent[-1][1]
-
-    def verify(
-        self,
-        code: str,
-        roll_number: str = VOLUNTEER_ROLL,
-        *,
-        client: tuple[str, int] = ("127.0.0.1", 54321),
-    ) -> ApiResponse:
-        return self.call(
-            "POST",
-            "/auth/verify",
-            json_body={"roll_number": roll_number, "code": code},
+            "/auth/google",
+            json_body={"id_token": google_id_token_for(roll_number)},
             client=client,
         )
 

@@ -1471,10 +1471,8 @@ def test_unsupported_sender_role_is_fail_closed(
     _assert_no_entity_writes(conn)
 
 
-@pytest.mark.parametrize("role,actor", [("FC", 20), ("FCO", 21)])
-def test_fc_fco_cannot_create_vertical_tasks(
-    conn: sqlite3.Connection, role: str, actor: int
-) -> None:
+def test_fc_cannot_create_vertical_tasks(conn: sqlite3.Connection) -> None:
+    role, actor = "FC", 20
     conn.execute(
         "INSERT INTO person (id, name, phone, role, active, roll_number)"
         " VALUES (?, ?, ?, ?, 1, ?)",
@@ -1494,6 +1492,36 @@ def test_fc_fco_cannot_create_vertical_tasks(
 
     assert str(excinfo.value) == "NOT_ROLE"
     assert _count(conn, "task") == 0
+
+
+def test_fco_can_create_internal_tasks_in_a_selected_vertical(
+    conn: sqlite3.Connection,
+) -> None:
+    role, actor = "FCO", 21
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (actor, role, f"ph-{role}", role, f"R-{role}"),
+    )
+
+    result = create_task(
+        conn,
+        actor_person_id=actor,
+        source_vertical_id=1,
+        task_type="INTERNAL",
+        assignment_mode="OPEN",
+        description="Arrange equipment",
+        people_needed=1,
+    )
+
+    task = conn.execute(
+        "SELECT creator_id, source_vertical_id, task_type, assignment_mode"
+        " FROM task WHERE id = ?",
+        (result.task_id,),
+    ).fetchone()
+    assert task is not None
+    assert tuple(task) == (actor, 1, "INTERNAL", "OPEN")
+    assert _count(conn, "task") == 1
 
 
 @pytest.mark.parametrize("role,assignee_id", [("FC", 20), ("FCO", 21)])

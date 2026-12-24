@@ -161,21 +161,24 @@ def test_rebuild_preserves_rows_and_converts_reports_to_to_a_person_id(
     assert vertical_columns["reports_to"]["type"] == "INTEGER"
 
 
-def test_phone_and_roll_number_become_mandatory(
+def test_phone_is_collected_after_roster_add_but_roll_number_remains_required(
     pre_window: sqlite3.Connection,
 ) -> None:
-    """FR-ROS-01/DR-02: every person has an identity contact and a roll number."""
+    """FR-ROS-04/FR-ROS-08: volunteer phone is nullable until onboarding."""
     apply_migrations(pre_window)
 
     columns = _columns(pre_window, "person")
-    assert columns["phone"]["notnull"] == 1
+    assert columns["phone"]["notnull"] == 0
     assert columns["roll_number"]["notnull"] == 1
 
-    with pytest.raises(sqlite3.IntegrityError, match="person.phone"):
-        pre_window.execute(
-            "INSERT INTO person (id, name, role, roll_number)"
-            " VALUES (1, 'Asha', 'Volunteer', 'roll-1')"
-        )
+    pre_window.execute(
+        "INSERT INTO person (id, name, role, roll_number)"
+        " VALUES (1, 'Asha', 'Volunteer', 'roll-1')"
+    )
+    assert pre_window.execute(
+        "SELECT phone FROM person WHERE id = 1"
+    ).fetchone()["phone"] is None
+
     with pytest.raises(sqlite3.IntegrityError, match="person.roll_number"):
         pre_window.execute(
             "INSERT INTO person (id, name, role, phone)"
