@@ -91,6 +91,19 @@ def _oldest_unprocessed_bucket(
     return bucket_id, None if age is None else max(age, 0)
 
 
+def failed_delivery_count_in_window(
+    connection: sqlite3.Connection, settings: AlertSettings, *, now: str
+) -> int:
+    """Read-only count of failed notification attempts in the health window."""
+    return _count(
+        connection,
+        "SELECT COUNT(*) FROM notification_attempt"
+        " WHERE outcome = 'FAILED'"
+        f" AND {_window_clause('recorded_at')}",
+        (now, settings.health_window_minutes),
+    )
+
+
 def health_snapshot(
     connection: sqlite3.Connection, settings: AlertSettings, *, now: str
 ) -> HealthSnapshot:
@@ -109,12 +122,8 @@ def health_snapshot(
         f" WHERE flag_unmapped = 1 AND {_window_clause('received_at')}",
         (now, window),
     )
-    failed_delivery_count = _count(
-        connection,
-        "SELECT COUNT(*) FROM notification_attempt"
-        " WHERE outcome = 'FAILED'"
-        f" AND {_window_clause('recorded_at')}",
-        (now, window),
+    failed_delivery_count = failed_delivery_count_in_window(
+        connection, settings, now=now
     )
     last_message_at_by_group = tuple(
         (int(row["group_id"]), None if row["last_at"] is None else str(row["last_at"]))

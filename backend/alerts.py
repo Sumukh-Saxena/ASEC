@@ -124,18 +124,58 @@ def run_alert_pass(
     now: str,
     sender: AlertSender,
     memo: AlertMemo | None = None,
+    exclude_rules: frozenset[str] = frozenset(),
 ) -> tuple[Alert, ...]:
     """Read the health snapshot, evaluate the rules and send fresh alerts.
 
     Returns the alerts actually sent. With ``memo``, a condition already
     reported is suppressed until it clears; without one, every firing rule is
-    sent (the per-call behaviour tests want). The import is local because
-    :mod:`backend.health` imports the alert types from this module.
+    sent (the per-call behaviour tests want). ``exclude_rules`` lets a caller
+    omit rules owned by another process (for example ``DELIVERY_FAILURE`` in
+    ``deliver``). The import is local because :mod:`backend.health` imports
+    the alert types from this module.
     """
     from backend.health import evaluate_alerts, health_snapshot
 
     snapshot: HealthSnapshot = health_snapshot(connection, settings, now=now)
     alerts = evaluate_alerts(snapshot, settings)
+    if exclude_rules:
+        alerts = tuple(alert for alert in alerts if alert.rule not in exclude_rules)
+    emitted = alerts if memo is None else memo.filter_repeats(alerts)
+    for alert in emitted:
+        sender.send(alert)
+    return emitted
+
+
+def run_delivery_failure_alert_pass(
+    connection: sqlite3.Connection,
+    settings: AlertSettings,
+    *,
+    now: str,
+    sender: AlertSender,
+    memo: AlertMemo | None = None,
+) -> tuple[Alert, ...]:
+    """Evaluate and send only ``DELIVERY_FAILURE`` from the ``deliver`` process.
+
+    Keeps delivery-failure alerting independent of ``run-live`` and the AI
+    pipeline while using ``AlertMemo`` to avoid repeating an already-active
+    condition on every delivery tick.
+    """
+    from backend.health import failed_delivery_count_in_window
+
+    observed = failed_delivery_count_in_window(connection, settings, now=now)
+    alerts: tuple[Alert, ...] = ()
+    if observed >= settings.delivery_failure_alert_count:
+        alerts = (
+            Alert(
+                rule=DELIVERY_FAILURE_RULE,
+                severity="WARNING",
+                observed=observed,
+                threshold=settings.delivery_failure_alert_count,
+                message="failed delivery attempts in the health window",
+                at=now,
+            ),
+        )
     emitted = alerts if memo is None else memo.filter_repeats(alerts)
     for alert in emitted:
         sender.send(alert)

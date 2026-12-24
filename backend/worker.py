@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Protocol
 
 from backend.alerts import (
+    DELIVERY_FAILURE_RULE,
     POLL_FAILURE_RULE,
     Alert,
     AlertMemo,
@@ -423,6 +424,7 @@ def run_live_tick(
                 now=tick_now,
                 sender=alert_sender,
                 memo=alert_memo,
+                exclude_rules=frozenset({DELIVERY_FAILURE_RULE}),
             )
         except Exception as error:  # noqa: BLE001 - health must not fail a tick
             logger.error("alert pass failed: %s", type(error).__name__)

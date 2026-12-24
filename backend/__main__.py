@@ -29,7 +29,11 @@ from typing import Any, cast
 
 from backend import __version__
 from backend.ai.factory import build_ai_adapters, log_ai_status
-from backend.alerts import AlertMemo, LogAlertSender
+from backend.alerts import (
+    AlertMemo,
+    LogAlertSender,
+    run_delivery_failure_alert_pass,
+)
 from backend.backup import BackupError, backup_database, restore_database
 from backend.cleanup import CleanupError, CleanupNotDueError, run_festival_cleanup
 from backend.config import (
@@ -877,6 +881,7 @@ def _run_deliver(
         logging.getLogger("asec").propagate = True
         worker_settings = load_worker_settings(config)
         notification_settings = load_notification_settings(config)
+        alert_settings = load_alert_settings(config)
         sqlite_settings = load_sqlite_settings(config)
         idempotency_settings = load_idempotency_settings(config)
         # Checked before the sender factory so a fake sender cannot hide a
@@ -919,6 +924,8 @@ def _run_deliver(
                 from backend.heartbeat import write_heartbeat
 
                 cleanup_throttle = CleanupThrottle()
+                delivery_alert_memo = AlertMemo()
+                delivery_alert_sender = LogAlertSender()
 
                 def tick(instant: str) -> None:
                     if is_delivery_paused(connection):
@@ -931,6 +938,19 @@ def _run_deliver(
                                 now=instant,
                                 settings=notification_settings,
                             )
+                        )
+                    try:
+                        run_delivery_failure_alert_pass(
+                            connection,
+                            alert_settings,
+                            now=instant,
+                            sender=delivery_alert_sender,
+                            memo=delivery_alert_memo,
+                        )
+                    except Exception as error:  # noqa: BLE001 - alert must not fail delivery
+                        logger.error(
+                            "delivery failure alert pass failed: %s",
+                            type(error).__name__,
                         )
                     # Housekeeping only: bounded and throttled, and it never
                     # surfaces an error into the tick (NFR-REL-04/05).
