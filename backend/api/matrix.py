@@ -480,8 +480,16 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
 _OPERATION_LIST: tuple[Operation, ...] = (
     _public_operation("HEALTH", "any caller; liveness only", SUBJECT_NONE),
     _public_operation("READINESS", "any caller; read-only service readiness", SUBJECT_NONE),
-    _public_operation("AUTH_GOOGLE", "any caller; Firebase Google ID token exchange", SUBJECT_PERSON),
-    _public_operation("AUTH_DEV_LOGIN", "local-only dev login when explicitly enabled", SUBJECT_PERSON),
+    _public_operation(
+        "AUTH_GOOGLE",
+        "any caller; Firebase Google ID token exchange",
+        SUBJECT_PERSON,
+    ),
+    _public_operation(
+        "AUTH_DEV_LOGIN",
+        "local-only dev login when explicitly enabled",
+        SUBJECT_PERSON,
+    ),
     _role_operation(
         "DISCORD_OAUTH_START",
         "any signed-in person starts optional Discord account linking",
@@ -721,7 +729,8 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     ),
     _role_operation(
         "TASK_CREATE",
-        "an AH or Head creates a task in their own vertical, or an FCO creates an INTERNAL task in any vertical (FR-TSK-17)",
+        "an AH or Head creates a task in their own vertical, or an FCO creates"
+        " an INTERNAL task in any vertical (FR-TSK-17)",
         SUBJECT_TASK,
         frozenset({"Head", "AH", "FCO"}),
         matrix_operations=("CREATE_TASK_OWN_VERTICAL", "RAISE_CROSS_VERTICAL"),

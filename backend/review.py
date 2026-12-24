@@ -818,6 +818,8 @@ def _sender_role(connection: sqlite3.Connection, sender_person_id: int | None) -
         return "AH"
     if token == "head":
         return "Head"
+    if token == "fco":
+        return "FCO"
     raise AcceptanceBlockedError(
         "SENDER_ROLE_UNSUPPORTED", (f"sender role {person['role']!r}",)
     )
@@ -2078,16 +2080,14 @@ def create_task(
                 head_id = int(head_row["id"])
                 connection.execute(
                     "INSERT OR IGNORE INTO notification"
-                    " (recipient_person_id, event_type, task_id, title, body,"
-                    "  created_at, dedupe_key)"
-                    " VALUES (?, 'FCO_VERTICAL_TASK_CREATED', ?, ?, ?, ?, ?)",
+                    " (event_type, recipient_person_id, dedupe_key, task_id,"
+                    "  delivery_state, created_at)"
+                    " VALUES ('FCO_VERTICAL_TASK_CREATED', ?, ?, ?, 'PENDING', ?)",
                     (
                         head_id,
-                        task_id,
-                        "FCO task created in your vertical",
-                        description.strip(),
-                        notify_now,
                         f"fco-task:{task_id}:{head_id}",
+                        task_id,
+                        notify_now,
                     ),
                 )
                 staged += 1

@@ -86,16 +86,24 @@ def _insert_notification(
     *,
     recipient_person_id: int,
     event_type: str,
-    title: str,
-    body: str,
     now: str,
     dedupe_key: str,
+    task_id: int | None = None,
+    subject_person_id: int | None = None,
 ) -> None:
     connection.execute(
         "INSERT OR IGNORE INTO notification"
-        " (recipient_person_id, event_type, title, body, created_at, dedupe_key)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        (recipient_person_id, event_type, title, body, now, dedupe_key),
+        " (event_type, recipient_person_id, dedupe_key, task_id,"
+        "  subject_person_id, delivery_state, created_at)"
+        " VALUES (?, ?, ?, ?, ?, 'PENDING', ?)",
+        (
+            event_type,
+            recipient_person_id,
+            dedupe_key,
+            task_id,
+            subject_person_id,
+            now,
+        ),
     )
 
 
@@ -260,8 +268,7 @@ def add_volunteer(
                     connection,
                     recipient_person_id=notified_ah_id,
                     event_type="VOLUNTEER_SHARED_VERTICAL",
-                    title="Volunteer added to another vertical",
-                    body=f"{saved_name} ({saved_roll}) was also added to another vertical.",
+                    subject_person_id=person_id,
                     now=now,
                     dedupe_key=f"vol-shared:{person_id}:{vertical_id}:{notified_ah_id}",
                 )
@@ -372,7 +379,6 @@ def remove_volunteer_from_vertical(
 
         unassigned_task_ids: list[int] = []
         notified_creators: list[int] = []
-        target_name = str(target["name"])
         for row in unfinished:
             assignee_id = int(row["assignee_id"])
             task_id = int(row["task_id"])
@@ -401,11 +407,7 @@ def remove_volunteer_from_vertical(
                 connection,
                 recipient_person_id=creator_id,
                 event_type="ASSIGNEE_REMOVED_FROM_VERTICAL",
-                title="Volunteer removed from task",
-                body=(
-                    f"{target_name} was removed from this vertical and unassigned"
-                    f" from task #{task_id}. The task remains active."
-                ),
+                task_id=task_id,
                 now=now,
                 dedupe_key=f"vol-rm:{task_id}:{person_id}:{now}",
             )

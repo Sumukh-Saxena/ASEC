@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { VerticalSummary } from '../api/contract';
+import { createIdempotencyKey } from '../api/client';
 import { Button } from '../components/Button';
 import { TasksApi } from '../tasks/tasksApi';
 import {
@@ -80,16 +81,20 @@ export function CreateFcoTaskScreen({
         setError('Please sign in again.');
         return;
       }
-      const response = await tasksApi.create(token, {
-        source_vertical_id: selectedVerticalId,
-        responsible_vertical_id: selectedVerticalId,
-        task_type: 'INTERNAL',
-        assignment_mode: mode,
-        description: trimmed,
-        assignee_person_ids: mode === 'EXPLICIT' ? assigneeIds : [],
-        people_needed: mode === 'OPEN' ? count : null,
-        people_needed_unlimited: mode === 'OPEN' ? unlimited : false,
-      });
+      const response = await tasksApi.create(
+        token,
+        {
+          source_vertical_id: selectedVerticalId,
+          responsible_vertical_id: selectedVerticalId,
+          task_type: 'INTERNAL',
+          assignment_mode: mode,
+          description: trimmed,
+          assignee_person_ids: mode === 'EXPLICIT' ? assigneeIds : [],
+          people_needed: mode === 'OPEN' ? count : null,
+          people_needed_unlimited: mode === 'OPEN' ? unlimited : false,
+        },
+        createIdempotencyKey(),
+      );
       onCreated(response.task.id);
     } catch (caught) {
       setError(messageForApiError(caught));

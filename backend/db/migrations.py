@@ -60,6 +60,7 @@ ATOMIC_WINDOWS: tuple[frozenset[int], ...] = (
     frozenset({27}),
     frozenset({41}),
     frozenset({43}),
+    frozenset({47}),
 )
 
 

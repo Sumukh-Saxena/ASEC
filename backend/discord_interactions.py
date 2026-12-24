@@ -97,7 +97,9 @@ def handle_interaction(
             (interaction_id,),
         ).fetchone()
         if cached is not None:
-            return json.loads(str(cached["response_json"]))  # type: ignore[no-any-return]
+            parsed = json.loads(str(cached["response_json"]))
+            if isinstance(parsed, dict):
+                return parsed
 
     reply = _dispatch_command(
         connection, payload=payload, configured_guild_id=configured_guild_id
@@ -194,7 +196,8 @@ def _dispatch_command(
         target_vertical_id = caller_verticals[0]
     else:
         return _ephemeral_reply(
-            f"vertical is required because you belong to multiple verticals.\nDescription: {description}"
+            "vertical is required because you belong to multiple verticals."
+            f"\nDescription: {description}"
         )
 
     # Determine source_vertical_id and task_type.

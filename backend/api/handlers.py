@@ -30,8 +30,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import parse_qs
 
-from fastapi import APIRouter, Depends, Form, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -1068,9 +1069,25 @@ def discord_oauth_callback(
 @router.post("/auth/discord/confirm", response_class=HTMLResponse)
 def discord_oauth_confirm(
     request: Request,
-    confirm_token: Annotated[str, Form(min_length=1, max_length=512)],
 ) -> HTMLResponse:
     """Finalize Discord linking after explicit confirmation."""
+    raw = _raw_body(request)
+    confirm_token = ""
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("confirm_token"), str):
+                confirm_token = data["confirm_token"]
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ApiError("INVALID_REQUEST") from error
+    else:
+        parsed = parse_qs(raw.decode("utf-8", errors="replace"))
+        values = parsed.get("confirm_token")
+        if values:
+            confirm_token = values[0]
+    if not confirm_token or len(confirm_token) > 512:
+        raise ApiError("INVALID_REQUEST")
     with _request_state(request) as state:
         try:
             discord_oauth.confirm_link(

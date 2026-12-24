@@ -127,16 +127,16 @@ def _notify(
     *,
     recipient_person_id: int,
     event_type: str,
-    title: str,
-    body: str,
+    leave_request_id: int,
     now: str,
     dedupe_key: str,
 ) -> None:
     connection.execute(
         "INSERT OR IGNORE INTO notification"
-        " (recipient_person_id, event_type, title, body, created_at, dedupe_key)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        (recipient_person_id, event_type, title, body, now, dedupe_key),
+        " (event_type, recipient_person_id, dedupe_key, leave_request_id,"
+        "  delivery_state, created_at)"
+        " VALUES (?, ?, ?, ?, 'PENDING', ?)",
+        (event_type, recipient_person_id, dedupe_key, leave_request_id, now),
     )
 
 
@@ -216,8 +216,7 @@ def create_leave_request(
             connection,
             recipient_person_id=manager_id,
             event_type="LEAVE_REQUEST_CREATED",
-            title="Leave request",
-            body=f"{actor['name']} requested to leave your vertical.",
+            leave_request_id=request_id,
             now=now,
             dedupe_key=f"leave-req:{request_id}:{manager_id}",
         )
@@ -363,8 +362,7 @@ def decide_leave_request(
             connection,
             recipient_person_id=person_id,
             event_type="LEAVE_REQUEST_DECIDED",
-            title=f"Leave request {clean_decision.lower()}",
-            body=clean_note or f"Your leave request was {clean_decision.lower()}.",
+            leave_request_id=request_id,
             now=now,
             dedupe_key=f"leave-dec:{request_id}:{person_id}",
         )

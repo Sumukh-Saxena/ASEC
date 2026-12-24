@@ -29,7 +29,6 @@ from backend.api.errors import (
     status_for,
 )
 from backend.auth import GoogleTokenVerifier
-from backend.discord_oauth import DiscordOAuthClient
 from backend.config import (
     Config,
     ConfigError,
@@ -47,6 +46,7 @@ from backend.config import (
     load_source_rate_limit_settings,
     load_trusted_proxy_cidrs,
 )
+from backend.discord_oauth import DiscordOAuthClient
 from backend.notification_delivery import OtpSender, OtpSenderNotConfigured
 from backend.privacy import PRIVACY_NOTICE_REVIEW_MARKER, load_privacy_notice
 

@@ -32,6 +32,9 @@ SELECT
     google_uid, google_display_name
 FROM person;
 
+DROP TRIGGER IF EXISTS person_vertical_insert_guard;
+DROP TRIGGER IF EXISTS person_vertical_update_guard;
+
 DROP TABLE person;
 ALTER TABLE person_new RENAME TO person;
 
@@ -83,5 +86,80 @@ BEGIN
                  WHERE reports_to = NEW.id
              )
             THEN RAISE(ABORT, 'person_role_change_breaks_subordinates')
+    END;
+END;
+
+CREATE TRIGGER person_vertical_insert_guard
+BEFORE INSERT ON person_vertical
+FOR EACH ROW
+BEGIN
+    SELECT CASE
+        WHEN (SELECT role FROM person WHERE id = NEW.person_id) IN ('FC', 'FCO')
+            THEN RAISE(ABORT, 'person_vertical_role_forbidden')
+        WHEN (SELECT role FROM person WHERE id = NEW.person_id) NOT IN ('AH', 'Volunteer')
+             AND EXISTS (
+                 SELECT 1 FROM person_vertical
+                 WHERE person_id = NEW.person_id
+                   AND vertical_id != NEW.vertical_id
+             )
+            THEN RAISE(ABORT, 'person_vertical_multi_vertical_forbidden')
+        WHEN NEW.reports_to = NEW.person_id
+            THEN RAISE(ABORT, 'person_vertical_cannot_report_to_self')
+        WHEN NEW.reports_to IS NOT NULL
+             AND (SELECT role FROM person WHERE id = NEW.person_id) NOT IN ('Volunteer', 'AH')
+            THEN RAISE(ABORT, 'person_vertical_role_cannot_have_manager')
+        WHEN NEW.reports_to IS NOT NULL
+             AND NOT EXISTS (
+                 SELECT 1 FROM person_vertical AS mpv
+                 WHERE mpv.person_id = NEW.reports_to
+                   AND mpv.vertical_id = NEW.vertical_id
+             )
+            THEN RAISE(ABORT, 'person_vertical_manager_not_in_vertical')
+        WHEN NEW.reports_to IS NOT NULL
+             AND (SELECT role FROM person WHERE id = NEW.person_id) = 'Volunteer'
+             AND (SELECT role FROM person WHERE id = NEW.reports_to) != 'AH'
+            THEN RAISE(ABORT, 'person_vertical_volunteer_manager_must_be_ah')
+        WHEN NEW.reports_to IS NOT NULL
+             AND (SELECT role FROM person WHERE id = NEW.person_id) = 'AH'
+             AND (SELECT role FROM person WHERE id = NEW.reports_to) != 'Head'
+            THEN RAISE(ABORT, 'person_vertical_ah_manager_must_be_head')
+    END;
+END;
+
+CREATE TRIGGER person_vertical_update_guard
+BEFORE UPDATE ON person_vertical
+FOR EACH ROW
+BEGIN
+    SELECT CASE
+        WHEN (SELECT role FROM person WHERE id = NEW.person_id) IN ('FC', 'FCO')
+            THEN RAISE(ABORT, 'person_vertical_role_forbidden')
+        WHEN NEW.person_id != OLD.person_id
+             AND (SELECT role FROM person WHERE id = NEW.person_id) NOT IN ('AH', 'Volunteer')
+             AND EXISTS (
+                 SELECT 1 FROM person_vertical
+                 WHERE person_id = NEW.person_id
+                   AND NOT (person_id = OLD.person_id AND vertical_id = OLD.vertical_id)
+             )
+            THEN RAISE(ABORT, 'person_vertical_multi_vertical_forbidden')
+        WHEN NEW.reports_to = NEW.person_id
+            THEN RAISE(ABORT, 'person_vertical_cannot_report_to_self')
+        WHEN NEW.reports_to IS NOT NULL
+             AND (SELECT role FROM person WHERE id = NEW.person_id) NOT IN ('Volunteer', 'AH')
+            THEN RAISE(ABORT, 'person_vertical_role_cannot_have_manager')
+        WHEN NEW.reports_to IS NOT NULL
+             AND NOT EXISTS (
+                 SELECT 1 FROM person_vertical AS mpv
+                 WHERE mpv.person_id = NEW.reports_to
+                   AND mpv.vertical_id = NEW.vertical_id
+             )
+            THEN RAISE(ABORT, 'person_vertical_manager_not_in_vertical')
+        WHEN NEW.reports_to IS NOT NULL
+             AND (SELECT role FROM person WHERE id = NEW.person_id) = 'Volunteer'
+             AND (SELECT role FROM person WHERE id = NEW.reports_to) != 'AH'
+            THEN RAISE(ABORT, 'person_vertical_volunteer_manager_must_be_ah')
+        WHEN NEW.reports_to IS NOT NULL
+             AND (SELECT role FROM person WHERE id = NEW.person_id) = 'AH'
+             AND (SELECT role FROM person WHERE id = NEW.reports_to) != 'Head'
+            THEN RAISE(ABORT, 'person_vertical_ah_manager_must_be_head')
     END;
 END;
