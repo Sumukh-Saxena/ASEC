@@ -113,7 +113,11 @@ def test_the_optional_extras_declare_the_owner_pins() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     extras = project["project"]["optional-dependencies"]
     assert project["project"]["dependencies"] == []
-    assert extras["api"] == ["fastapi==0.162.0", "uvicorn==0.54.0"]
+    assert extras["api"] == [
+        "fastapi==0.162.0",
+        "uvicorn==0.54.0",
+        "cryptography==50.0.2",
+    ]
     assert extras["push"] == [
         "google-auth==2.63.1",
         "requests==2.34.2",

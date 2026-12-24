@@ -225,6 +225,7 @@ export function RootNavigator({
       tasksApi,
       notificationsApi,
       dashboardApi,
+      teamApi,
       coordinationApi,
       festivalApi,
     ],

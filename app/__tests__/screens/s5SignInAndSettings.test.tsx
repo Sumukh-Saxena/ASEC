@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 import packageJson from '../../package.json';
 import { Person } from '../../src/api/contract';
@@ -23,14 +23,6 @@ const MANAGER: Person = {
   role: 'Head',
   vertical_ids: [1],
 };
-
-async function expireResendCooldown() {
-  for (let second = 0; second < 31; second += 1) {
-    await act(async () => {
-      jest.advanceTimersByTime(1_000);
-    });
-  }
-}
 
 function settingsApi(manager: Person | null, error?: Error): DashboardApi {
   const managers =

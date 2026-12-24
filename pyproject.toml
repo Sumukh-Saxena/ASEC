@@ -20,6 +20,7 @@ dev = [
 api = [
     "fastapi==0.162.0",
     "uvicorn==0.54.0",
+    "cryptography==50.0.2",
 ]
 # Optional FCM signing/transport (W4, EIR-04). The core stays dependency-free:
 # without this extra, `deliver` refuses and no send path is reachable. The
