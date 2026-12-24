@@ -153,7 +153,8 @@ export interface Person {
   name: string;
   role: string;
   vertical_ids: number[];
-  phone?: string;
+  phone?: string | null;
+  discord_linked?: boolean;
 }
 
 /**
@@ -1366,6 +1367,8 @@ export const ENDPOINTS = {
   createLeaveRequest: { method: 'POST', path: '/leave-requests', operation: 'create_leave_request_leave_requests_post', sessionBearing: true },
   listLeaveRequests: { method: 'GET', path: '/leave-requests', operation: 'list_leave_requests_leave_requests_get', sessionBearing: true },
   decideLeaveRequest: { method: 'POST', path: '/leave-requests/{request_id}/decision', operation: 'decide_leave_request_leave_requests__request_id__decision_post', sessionBearing: true },
+  discordOAuthStart: { method: 'GET', path: '/auth/discord/start', operation: 'discord_oauth_start_auth_discord_start_get', sessionBearing: true },
+  discordOAuthStart: { method: 'GET', path: '/auth/discord/start', operation: 'discord_oauth_start_auth_discord_start_get', sessionBearing: true },
 } as const;
 
 export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];

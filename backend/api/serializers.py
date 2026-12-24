@@ -425,7 +425,9 @@ def self_person_payload(
     person: PersonRecord, fields: frozenset[str]
 ) -> dict[str, object]:
     """The caller's own identity for ``GET /me`` (self is always visible)."""
-    return visible_person_payload(person, fields)
+    payload = visible_person_payload(person, fields)
+    payload["discord_linked"] = person.discord_linked
+    return payload
 
 
 def _assignee_view_payload(view: AssigneeView) -> dict[str, object]:

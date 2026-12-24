@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { VerticalSummary } from '../api/contract';
-import { createIdempotencyKey } from '../api/client';
+import { newIdempotencyKey } from '../api/client';
 import { Button } from '../components/Button';
 import { TasksApi } from '../tasks/tasksApi';
 import {
@@ -93,7 +93,7 @@ export function CreateFcoTaskScreen({
           people_needed: mode === 'OPEN' ? count : null,
           people_needed_unlimited: mode === 'OPEN' ? unlimited : false,
         },
-        createIdempotencyKey(),
+        newIdempotencyKey(),
       );
       onCreated(response.task.id);
     } catch (caught) {

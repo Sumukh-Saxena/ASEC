@@ -60,13 +60,14 @@ class PersonRecord:
     role: str
     vertical_ids: tuple[int, ...]
     phone: str | None
+    discord_linked: bool = False
 
 
 def _person_row(
     connection: sqlite3.Connection, person_id: int
 ) -> sqlite3.Row | None:
     return connection.execute(
-        "SELECT id, name, role, phone FROM person WHERE id = ?",
+        "SELECT id, name, role, phone, discord_user_id FROM person WHERE id = ?",
         (person_id,),
     ).fetchone()
 
@@ -278,4 +279,5 @@ def person_record(
         role=str(row["role"]).strip(),
         vertical_ids=tuple(sorted(_vertical_ids(connection, person_id))),
         phone=None if row["phone"] is None else str(row["phone"]),
+        discord_linked=row["discord_user_id"] is not None,
     )

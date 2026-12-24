@@ -10,6 +10,8 @@ export interface SessionApi {
   signInWithGoogle(idToken: string): Promise<SessionResponse>;
   me(token: string): Promise<MeResponse>;
   logout(token: string): Promise<void>;
+  startDiscordLink?(token: string): Promise<{ authorize_url: string }>;
+  saveMyPhone?(token: string, phone: string): Promise<{ phone: string }>;
 }
 
 /**
@@ -133,6 +135,28 @@ export class SessionController {
         }
       }
       throw error;
+    }
+  };
+
+  startDiscordLink = async (): Promise<{ authorize_url: string }> => {
+    const token = await this.store.load();
+    if (!token || !this.api.startDiscordLink) {
+      throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
+    }
+    return this.api.startDiscordLink(token);
+  };
+
+  saveMyPhone = async (phone: string): Promise<void> => {
+    const token = await this.store.load();
+    if (!token || !this.api.saveMyPhone) {
+      throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
+    }
+    const saved = await this.api.saveMyPhone(token, phone);
+    if (this.state.status === 'signedIn') {
+      this.setState({
+        status: 'signedIn',
+        me: { ...this.state.me, phone: saved.phone },
+      });
     }
   };
 

@@ -16,6 +16,7 @@ export interface SettingsScreenProps {
   getToken: () => Promise<string | null>;
   push?: PushController;
   onSignOut: () => Promise<void> | void;
+  onRequestLeave?: (verticalId: number) => Promise<void>;
 }
 
 export function SettingsScreen({
@@ -24,11 +25,14 @@ export function SettingsScreen({
   getToken,
   push,
   onSignOut,
+  onRequestLeave,
 }: SettingsScreenProps) {
   const [managers, setManagers] = useState<VerticalManagerEntry[]>([]);
   const [managerLoaded, setManagerLoaded] = useState(false);
   const [managerLoading, setManagerLoading] = useState(true);
   const [managerError, setManagerError] = useState<string | null>(null);
+  const [leaveMessage, setLeaveMessage] = useState<string | null>(null);
+  const [leaveBusy, setLeaveBusy] = useState(false);
   const [systemSettingsError, setSystemSettingsError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const pushState = usePushState(push);
@@ -105,10 +109,34 @@ export function SettingsScreen({
       ) : managerLoaded && managers.length > 0 ? (
         <View>
           {managers.map((entry) => (
-            <Text key={entry.vertical_id} style={styles.value}>
-              {entry.vertical_name}: {entry.manager ? entry.manager.name : 'No manager listed'}
-            </Text>
+            <View key={entry.vertical_id}>
+              <Text style={styles.value}>
+                {entry.vertical_name}: {entry.manager ? entry.manager.name : 'No manager listed'}
+              </Text>
+              {me.role.trim().toLowerCase() === 'volunteer' && onRequestLeave ? (
+                <Button
+                  label={`Request to leave ${entry.vertical_name}`}
+                  variant="secondary"
+                  loading={leaveBusy}
+                  testID={`leave-request-${entry.vertical_id}`}
+                  onPress={async () => {
+                    setLeaveBusy(true);
+                    setLeaveMessage(null);
+                    try {
+                      await onRequestLeave(entry.vertical_id);
+                      setLeaveMessage(`Leave request sent for ${entry.vertical_name}.`);
+                    } catch (err) {
+                      setLeaveMessage(messageForApiError(err));
+                    } finally {
+                      setLeaveBusy(false);
+                    }
+                  }}
+                  style={styles.secondaryButton}
+                />
+              ) : null}
+            </View>
           ))}
+          {leaveMessage ? <Text style={styles.meta}>{leaveMessage}</Text> : null}
         </View>
       ) : (
         <Text style={styles.value}>No manager listed</Text>

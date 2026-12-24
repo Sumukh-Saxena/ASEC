@@ -104,6 +104,7 @@ from backend.roster import (
     RosterError,
     RosterReport,
     apply_roster,
+    clear_person_discord_id,
     correct_person_discord_id,
     format_preview,
     open_read_only,
@@ -169,8 +170,8 @@ _ROSTER_LOAD_USAGE = (
 
 _ROSTER_CORRECT_USAGE = (
     "usage: python -m backend roster-correct --db <database path>"
-    " --roll-number <roll> --discord-user-id <new id> --reason <text>"
-    " [--commit] [--allow-rounded-discord-id]"
+    " --roll-number <roll> (--discord-user-id <new id> | --clear)"
+    " --reason <text> [--commit] [--allow-rounded-discord-id]"
 )
 
 _VERTICAL_LOAD_USAGE = (
@@ -1690,27 +1691,31 @@ def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
 
 def _parse_roster_correct_args(
     args: Sequence[str],
-) -> tuple[str, str, str, str, bool, bool] | None:
+) -> tuple[str, str, str | None, str, bool, bool, bool] | None:
     parsed = _parse_cli_options(
         args,
         values=frozenset(
             {"--db", "--roll-number", "--discord-user-id", "--reason"}
         ),
-        flags=frozenset({"--commit", ALLOW_ROUNDED_DISCORD_ID_FLAG}),
+        flags=frozenset({"--commit", "--clear", ALLOW_ROUNDED_DISCORD_ID_FLAG}),
     )
     if parsed is None:
         return None
     values, flags = parsed
-    required = {"--db", "--roll-number", "--discord-user-id", "--reason"}
-    if set(values) != required:
+    clear = "--clear" in flags
+    has_discord_id = "--discord-user-id" in values
+    if clear == has_discord_id:
+        return None
+    if not {"--db", "--roll-number", "--reason"}.issubset(values):
         return None
     return (
         values["--db"],
         values["--roll-number"],
-        values["--discord-user-id"],
+        values.get("--discord-user-id"),
         values["--reason"],
         "--commit" in flags,
         ALLOW_ROUNDED_DISCORD_ID_FLAG in flags,
+        clear,
     )
 
 
@@ -1729,6 +1734,7 @@ def _run_roster_correct(
         reason,
         commit,
         allow_rounded,
+        clear,
     ) = parsed
     try:
         database = require_outside_repository(database_arg, what="database")
@@ -1774,15 +1780,24 @@ def _run_roster_correct(
                 print("pending migrations:")
                 for migration in pending:
                     print(f"{migration.version}: {migration.name}")
-        result = correct_person_discord_id(
-            connection,
-            roll_number=roll_number,
-            new_discord_user_id=discord_user_id,
-            reason=reason,
-            now=now,
-            commit=commit,
-            allow_rounded_discord_id=allow_rounded,
-        )
+        if clear:
+            result = clear_person_discord_id(
+                connection,
+                roll_number=roll_number,
+                reason=reason,
+                now=now,
+                commit=commit,
+            )
+        else:
+            result = correct_person_discord_id(
+                connection,
+                roll_number=roll_number,
+                new_discord_user_id="" if discord_user_id is None else discord_user_id,
+                reason=reason,
+                now=now,
+                commit=commit,
+                allow_rounded_discord_id=allow_rounded,
+            )
     except PersonCorrectionError as error:
         print(f"roster-correct failed: {error}", file=sys.stderr)
         return 2

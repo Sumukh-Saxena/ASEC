@@ -75,4 +75,23 @@ export class HttpAuthApi implements SessionApi {
     }
     return response;
   }
+
+  async startDiscordLink(token: string): Promise<{ authorize_url: string }> {
+    const response = await this.client.get<unknown>(ENDPOINTS.discordOAuthStart, { token });
+    if (!isRecord(response) || typeof response.authorize_url !== 'string') {
+      throw new ApiError('unexpected_body');
+    }
+    return { authorize_url: response.authorize_url };
+  }
+
+  async saveMyPhone(token: string, phone: string): Promise<{ phone: string }> {
+    const response = await this.client.post<unknown>(ENDPOINTS.updateMyPhone, {
+      token,
+      body: { phone },
+    });
+    if (!isRecord(response) || typeof response.phone !== 'string') {
+      throw new ApiError('unexpected_body');
+    }
+    return { phone: response.phone };
+  }
 }

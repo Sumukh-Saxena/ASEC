@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -170,7 +171,17 @@ export function FestivalHeadsDirectoryScreen({
         visibleHeads.map((head: FestivalHeadDirectoryEntry) => (
           <View key={head.person_id} style={styles.row}>
             <Text style={styles.title}>{head.name}</Text>
-            <Text style={styles.meta}>{head.phone}</Text>
+            <Text style={styles.meta}>{head.phone ? head.phone : 'No number yet'}</Text>
+            {head.phone ? (
+              <Button
+                variant="secondary"
+                label="Call"
+                testID={`call-head-${head.person_id}`}
+                onPress={() => {
+                  Linking.openURL(`tel:${head.phone}`).catch(() => undefined);
+                }}
+              />
+            ) : null}
             <Text style={styles.meta}>
               Vertical:{' '}
               {head.verticals.length === 0
@@ -274,7 +285,17 @@ export function AhContactLookupScreen({
       {contacts.map((contact) => (
         <View key={contact.person_id} style={styles.row}>
           <Text style={styles.title}>{contact.name}</Text>
-          <Text style={styles.meta}>{contact.phone}</Text>
+          <Text style={styles.meta}>{contact.phone ? contact.phone : 'No number yet'}</Text>
+          {contact.phone ? (
+            <Button
+              variant="secondary"
+              label="Call"
+              testID={`call-ah-${contact.person_id}`}
+              onPress={() => {
+                Linking.openURL(`tel:${contact.phone}`).catch(() => undefined);
+              }}
+            />
+          ) : null}
         </View>
       ))}
     </ScrollView>
