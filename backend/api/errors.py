@@ -18,6 +18,7 @@ from typing import Any
 ERROR_MESSAGES: dict[str, tuple[int, str]] = {
     "UNAUTHENTICATED": (401, "Authentication is required."),
     "FORBIDDEN": (403, "The operation is not permitted."),
+    "UNKNOWN_PERSON": (403, "Ask your AH to add you"),
     "NOT_FOUND": (404, "The resource was not found."),
     "CONFLICT": (409, "The request conflicts with the current state."),
     "INVALID_REQUEST": (422, "The request is not valid."),

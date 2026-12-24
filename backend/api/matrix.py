@@ -421,8 +421,8 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
     {
         "HEALTH",
         "READINESS",
-        "AUTH_OTP",
-        "AUTH_VERIFY",
+        "AUTH_GOOGLE",
+        "AUTH_DEV_LOGIN",
         "AUTH_LOGOUT",
         "PRIVACY_NOTICE",
         "ME",
@@ -470,8 +470,8 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
 _OPERATION_LIST: tuple[Operation, ...] = (
     _public_operation("HEALTH", "any caller; liveness only", SUBJECT_NONE),
     _public_operation("READINESS", "any caller; read-only service readiness", SUBJECT_NONE),
-    _public_operation("AUTH_OTP", "any caller; sign-in request", SUBJECT_PERSON),
-    _public_operation("AUTH_VERIFY", "any caller; code exchange", SUBJECT_PERSON),
+    _public_operation("AUTH_GOOGLE", "any caller; Firebase Google ID token exchange", SUBJECT_PERSON),
+    _public_operation("AUTH_DEV_LOGIN", "local-only dev login when explicitly enabled", SUBJECT_PERSON),
     _public_operation(
         "PRIVACY_NOTICE", "any caller reads the current privacy notice", SUBJECT_NONE
     ),
@@ -842,8 +842,8 @@ OPERATIONS: Mapping[str, Operation] = {
 ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/healthz"): "HEALTH",
     ("GET", "/readyz"): "READINESS",
-    ("POST", "/auth/otp"): "AUTH_OTP",
-    ("POST", "/auth/verify"): "AUTH_VERIFY",
+    ("POST", "/auth/google"): "AUTH_GOOGLE",
+    ("POST", "/auth/dev-login"): "AUTH_DEV_LOGIN",
     ("POST", "/auth/logout"): "AUTH_LOGOUT",
     ("GET", "/privacy-notice"): "PRIVACY_NOTICE",
     ("GET", "/me"): "ME",

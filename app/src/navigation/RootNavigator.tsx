@@ -932,8 +932,7 @@ export function RootNavigator({
           <Stack.Screen name="SignIn">
             {() => (
               <SignInFlow
-                requestCode={controller.requestCode}
-                verifyCode={controller.verifyCode}
+                signInWithGoogle={controller.signInWithGoogle}
               />
             )}
           </Stack.Screen>

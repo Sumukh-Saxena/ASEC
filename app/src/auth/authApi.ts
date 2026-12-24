@@ -4,7 +4,6 @@ import {
   ENDPOINTS,
   HealthResponse,
   MeResponse,
-  OtpResponse,
   SessionResponse,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
@@ -39,33 +38,17 @@ function isMeResponse(value: unknown): value is MeResponse {
   );
 }
 
-function isOtpResponse(value: unknown): value is OtpResponse {
-  return isRecord(value) && value.status === 'accepted';
-}
-
 function isHealthResponse(value: unknown): value is HealthResponse {
   return isRecord(value) && typeof value.status === 'string';
 }
 
-/** The real HTTP implementation of the small session API used by the app. */
+/** The real HTTP implementation of the session API used by the app. */
 export class HttpAuthApi implements SessionApi {
   constructor(private readonly client: ApiClient) {}
 
-  async requestOtp(rollNumber: string): Promise<void> {
-    const response = await this.client.post<unknown>(ENDPOINTS.requestOtp, {
-      body: { roll_number: rollNumber },
-    });
-    if (!isOtpResponse(response)) {
-      throw new ApiError('unexpected_body');
-    }
-  }
-
-  async verifyOtp(
-    rollNumber: string,
-    code: string,
-  ): Promise<SessionResponse> {
-    const response = await this.client.post<unknown>(ENDPOINTS.verifyOtp, {
-      body: { roll_number: rollNumber, code },
+  async signInWithGoogle(idToken: string): Promise<SessionResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.googleSignIn, {
+      body: { id_token: idToken },
     });
     if (!isSessionResponse(response)) {
       throw new ApiError('unexpected_body');

@@ -7,8 +7,7 @@ import { PrivacyNoticeResponse } from '../api/contract';
 export type { ConsentApi } from '../privacy/consentApi';
 
 export interface SessionApi {
-  requestOtp(rollNumber: string): Promise<void>;
-  verifyOtp(rollNumber: string, code: string): Promise<SessionResponse>;
+  signInWithGoogle(idToken: string): Promise<SessionResponse>;
   me(token: string): Promise<MeResponse>;
   logout(token: string): Promise<void>;
 }
@@ -107,17 +106,12 @@ export class SessionController {
     }
   };
 
-  requestCode = async (rollNumber: string): Promise<void> => {
-    await this.api.requestOtp(rollNumber);
-  };
-
-  verifyCode = async (rollNumber: string, code: string): Promise<void> => {
+  signInWithGoogle = async (idToken: string): Promise<void> => {
     let session: SessionResponse;
     try {
-      session = await this.api.verifyOtp(rollNumber, code);
+      session = await this.api.signInWithGoogle(idToken);
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'unauthorized') {
-        // A rejected code never creates a session; keep the sign-in screen.
         this.setState({ status: 'signedOut' });
       }
       throw error;

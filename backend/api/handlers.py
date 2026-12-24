@@ -20,6 +20,7 @@ byte-for-byte on a retry with the same key.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -110,21 +111,21 @@ class RequestState:
     now: str
 
 
-class OtpRequestBody(BaseModel):
-    """``POST /auth/otp``; unknown fields are rejected, not ignored."""
+class GoogleSignInBody(BaseModel):
+    """``POST /auth/google``; Firebase Google ID token exchange."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id_token: str = Field(min_length=1, max_length=8192)
+
+
+class DevLoginBody(BaseModel):
+    """``POST /auth/dev-login``; local-only dev bypass."""
 
     model_config = ConfigDict(extra="forbid")
 
     roll_number: str = Field(min_length=1, max_length=64)
-
-
-class VerifyRequestBody(BaseModel):
-    """``POST /auth/verify``; the code is bounded and never logged."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    roll_number: str = Field(min_length=1, max_length=64)
-    code: str = Field(min_length=1, max_length=12)
+    secret: str = Field(min_length=1, max_length=256)
 
 
 class ConsentRequestBody(BaseModel):
@@ -451,7 +452,43 @@ def auth_error(error: auth.AuthError) -> ApiError:
         return ApiError("RATE_LIMITED")
     if error.reason == auth.REASON_INVALID_REQUEST:
         return ApiError("INVALID_REQUEST")
+    if error.reason == auth.REASON_UNKNOWN_PERSON:
+        return ApiError("UNKNOWN_PERSON")
+    if error.reason in {
+        auth.REASON_INACTIVE_PERSON,
+        auth.REASON_UID_MISMATCH,
+        auth.REASON_DEV_LOGIN_DISABLED,
+        auth.REASON_DOMAIN_NOT_ALLOWED,
+        auth.REASON_INVALID_PROVIDER,
+        auth.REASON_EMAIL_NOT_VERIFIED,
+    }:
+        return ApiError("FORBIDDEN")
+    if error.reason == auth.REASON_AUTH_NOT_CONFIGURED:
+        return ApiError("INTERNAL_ERROR")
     return ApiError("UNAUTHENTICATED")
+
+
+_FORWARDING_HEADERS = (
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+)
+
+
+def _is_loopback_client(request: Request) -> bool:
+    client = request.client
+    if client is None or not client.host:
+        return False
+    try:
+        return ipaddress.ip_address(client.host).is_loopback
+    except ValueError:
+        return False
+
+
+def _has_forwarding_headers(request: Request) -> bool:
+    return any(header in request.headers for header in _FORWARDING_HEADERS)
 
 
 def _consume_source_attempt(
@@ -824,49 +861,56 @@ def readyz(request: Request) -> Response | dict[str, str]:
     return {"status": "ready"}
 
 
-@router.post("/auth/otp", status_code=202)
-def request_otp(
-    body: OtpRequestBody,
-    request: Request,
-) -> dict[str, str]:
-    """Accept an OTP request. The same 202 is returned for every outcome.
-
-    The response cannot reveal whether the roll number exists, whether the
-    person is active, whether a challenge was created or whether a DM left the
-    building: those outcomes live only in the private ``auth_attempt`` ledger.
-    Only an unusable request value (empty after trimming) is a 422, and that
-    decision is the service's, not the handler's.
-    """
-    with _request_state(request) as state:
-        if not _consume_source_attempt(request, state, kind="OTP_REQUEST"):
-            return {"status": "accepted"}
-        try:
-            auth.request_otp(
-                state.connection,
-                roll_number=body.roll_number,
-                sender=request.app.state.otp_sender,
-                now=state.now,
-                settings=request.app.state.auth_settings,
-            )
-        except auth.AuthError as error:
-            raise auth_error(error) from error
-    return {"status": "accepted"}
-
-
-@router.post("/auth/verify")
-def verify_otp(
-    body: VerifyRequestBody,
+@router.post("/auth/google")
+def google_sign_in(
+    body: GoogleSignInBody,
     request: Request,
 ) -> dict[str, object]:
-    """Exchange a valid code for one session token (returned only here)."""
+    """Exchange a verified Firebase Google ID token for one session token."""
     with _request_state(request) as state:
         if not _consume_source_attempt(request, state, kind="VERIFY"):
             raise ApiError("RATE_LIMITED")
+        fest = request.app.state.fest_settings
+        if not fest.allowed_email_domain or not fest.firebase_project_id:
+            raise ApiError("INTERNAL_ERROR")
         try:
-            session = auth.verify_otp(
+            session = auth.sign_in_with_google(
+                state.connection,
+                id_token=body.id_token,
+                allowed_email_domain=fest.allowed_email_domain,
+                firebase_project_id=fest.firebase_project_id,
+                now=state.now,
+                settings=request.app.state.auth_settings,
+                verifier=request.app.state.google_token_verifier,
+            )
+        except auth.AuthError as error:
+            raise auth_error(error) from error
+        person = auth.authenticate(state.connection, session.token, now=state.now)
+        return session_payload(session, person)
+
+
+@router.post("/auth/dev-login")
+def dev_login(
+    body: DevLoginBody,
+    request: Request,
+) -> dict[str, object]:
+    """Local-only dev login bypass; default off and refused in production."""
+    dev_settings = request.app.state.dev_login_settings
+    if (
+        request.app.state.production
+        or not dev_settings.enabled
+        or not dev_settings.secret
+    ):
+        raise ApiError("FORBIDDEN")
+    if _has_forwarding_headers(request) or not _is_loopback_client(request):
+        raise ApiError("FORBIDDEN")
+    with _request_state(request) as state:
+        try:
+            session = auth.dev_login(
                 state.connection,
                 roll_number=body.roll_number,
-                code=body.code,
+                secret=body.secret,
+                expected_secret=dev_settings.secret,
                 now=state.now,
                 settings=request.app.state.auth_settings,
             )

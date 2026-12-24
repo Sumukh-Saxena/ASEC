@@ -1003,17 +1003,21 @@ export const STATUS = {
  * and an unknown roll number alike, while `/me` and `/auth/logout` answer 401
  * for an unknown, expired or revoked token.
  */
+export interface GoogleSignInRequest {
+  id_token: string;
+}
+
 export const ENDPOINTS = {
-  requestOtp: {
+  googleSignIn: {
     method: 'POST',
-    path: '/auth/otp',
-    operation: 'request_otp_auth_otp_post',
+    path: '/auth/google',
+    operation: 'google_sign_in_auth_google_post',
     sessionBearing: false,
   },
-  verifyOtp: {
+  devLogin: {
     method: 'POST',
-    path: '/auth/verify',
-    operation: 'verify_otp_auth_verify_post',
+    path: '/auth/dev-login',
+    operation: 'dev_login_auth_dev_login_post',
     sessionBearing: false,
   },
   logout: {

@@ -28,13 +28,17 @@ from backend.api.errors import (
     error_body,
     status_for,
 )
+from backend.auth import GoogleTokenVerifier
 from backend.config import (
     Config,
     ConfigError,
     load_ai_settings,
     load_api_read_settings,
     load_auth_settings,
+    load_dev_login_settings,
+    load_discord_integration_settings,
     load_fco_settings,
+    load_fest_settings,
     load_festival_id,
     load_idempotency_settings,
     load_production_flag,
@@ -92,9 +96,14 @@ def create_app(
     now: Callable[[], str],
     config: Config,
     otp_sender: OtpSender | None = None,
+    google_token_verifier: GoogleTokenVerifier | None = None,
 ) -> FastAPI:
     """Build the API app. Invalid configuration fails here, before any bind."""
+    production = load_production_flag(config)
     auth_settings = load_auth_settings(config)
+    fest_settings = load_fest_settings(config)
+    discord_integration_settings = load_discord_integration_settings(config)
+    dev_login_settings = load_dev_login_settings(config)
     source_rate_limit_settings = load_source_rate_limit_settings(config)
     trusted_proxy_cidrs = load_trusted_proxy_cidrs(config)
     idempotency_settings = load_idempotency_settings(config)
@@ -111,7 +120,12 @@ def create_app(
     app.state.connection_factory = connection_factory
     app.state.now = now
     app.state.config = config
+    app.state.production = production
     app.state.auth_settings = auth_settings
+    app.state.fest_settings = fest_settings
+    app.state.discord_integration_settings = discord_integration_settings
+    app.state.dev_login_settings = dev_login_settings
+    app.state.google_token_verifier = google_token_verifier
     app.state.source_rate_limit_settings = source_rate_limit_settings
     app.state.trusted_proxy_cidrs = trusted_proxy_cidrs
     app.state.idempotency_settings = idempotency_settings

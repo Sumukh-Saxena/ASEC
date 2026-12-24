@@ -1,29 +1,21 @@
-"""OTP sign-in and bearer sessions (W1; FR-ROS-03, FR-AUT-01/05/07, NFR-SEC-06).
+"""Google Sign-In (Firebase Auth) and bearer sessions (Slice 2; OD-F-2, FR-ROS-03, NFR-SEC-06).
 
-One roster person signs in with their institute roll number. The one-time code
-is a Discord DM from the ASEC bot to the Discord id the roster holds (O11-1),
-so the destination is never a value typed at sign-in.
+Every sign-in resolves to exactly one active roster person:
 
-Boundary rules this module enforces:
-
-* Unknown, inactive and valid roll numbers take the same path: the code is
-  generated and hashed before the roster lookup, so no branch returns early and
-  every request does the same PBKDF2 work. Only a valid active person with a
-  roster Discord id reaches ``sender.send``.
-* A failed or unconfigured sender is recorded as a sanitised outcome and never
-  raises: sign-in cannot reveal whether a DM arrived.
-* The 6-digit code comes from :mod:`secrets` and is stored only as
-  PBKDF2-HMAC-SHA256 with a random 16-byte salt. It is never logged, stored in
-  clear, put in a ``repr``, an exception string or a recorded attempt.
+* ``sign_in_with_google`` verifies a Firebase ID token with ``google-auth``
+  (never ``firebase-admin``), requires ``sign_in_provider == "google.com"``,
+  ``email_verified == True``, domain == ``ALLOWED_EMAIL_DOMAIN``, and
+  ``email == lower(roll_number) + "@" + ALLOWED_EMAIL_DOMAIN``.
+* First sign-in records ``google_uid`` and ``google_display_name``. A later
+  sign-in with a different ``google_uid`` for the same roster row is rejected.
+* An unknown email/roll receives ``REASON_UNKNOWN_PERSON`` ("Ask your AH to add you").
+* ``dev_login`` is a local-only bypass gated by ``ASEC_DEV_LOGIN_ENABLED``
+  (default off), refused in production, requiring ``ASEC_DEV_LOGIN_SECRET``,
+  loopback client only, and no forwarding headers (enforced in the API layer).
 * A session token is ``secrets.token_urlsafe(32)``, returned once and stored
-  only as its SHA-256 hash. The role and verticals always come from the current
-  roster row, never from the caller (FR-AUT-05), and an inactive person fails on
-  the next request (FR-AUT-07).
-* ``now`` is injected by the caller; this module never reads the wall clock and
-  never sleeps (NFR-MNT-01).
-
-Rows are append-only evidence. Nothing here deletes a session, challenge or
-attempt; retention is the DR-07 procedure recorded with O12-7.
+  only as its SHA-256 hash. Role and verticals always come from the current
+  roster row (FR-AUT-05), and an inactive person fails on the next request
+  (FR-AUT-07).
 """
 
 from __future__ import annotations
@@ -33,51 +25,37 @@ import hmac
 import logging
 import secrets
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 from backend.bucketing import parse_event_time
 from backend.config import AuthSettings
 from backend.db.connection import transaction
-from backend.notification_delivery import OtpSender, OtpSenderNotConfigured
 
 logger = logging.getLogger("asec.auth")
 
-#: PBKDF2-HMAC-SHA256 work factor for a stored OTP hash. A 6-digit code lives
-#: five minutes and allows five attempts, so this is deliberately cheap enough
-#: for the sign-in path while still making an offline guess expensive.
-PBKDF2_ITERATIONS = 210_000
+GOOGLE_SIGN_IN_KIND = "GOOGLE_SIGN_IN"
+DEV_LOGIN_KIND = "DEV_LOGIN"
 
-#: Stable reasons recorded in ``auth_attempt.reason``. They are the only text
-#: this module writes there; no code, roll number or provider message is copied.
-OTP_REQUEST_KIND = "OTP_REQUEST"
-OTP_DELIVERY_KIND = "OTP_DELIVERY"
-VERIFY_KIND = "VERIFY"
-
-REASON_CHALLENGE_CREATED = "CHALLENGE_CREATED"
-REASON_UNKNOWN_ROLL_NUMBER = "UNKNOWN_ROLL_NUMBER"
+REASON_UNKNOWN_PERSON = "UNKNOWN_PERSON"
 REASON_INACTIVE_PERSON = "INACTIVE_PERSON"
-REASON_NO_DISCORD_ID = "NO_DISCORD_ID"
-REASON_RATE_LIMITED = "RATE_LIMITED"
-REASON_SENT = "SENT"
-REASON_SENDER_FAILED = "SENDER_FAILED"
-REASON_SENDER_UNCONFIGURED = "SENDER_UNCONFIGURED"
-REASON_INVALID_CODE = "INVALID_CODE"
-REASON_EXPIRED = "EXPIRED"
-REASON_ATTEMPTS_EXHAUSTED = "ATTEMPTS_EXHAUSTED"
+REASON_INVALID_TOKEN = "INVALID_TOKEN"
+REASON_INVALID_PROVIDER = "INVALID_PROVIDER"
+REASON_EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED"
+REASON_DOMAIN_NOT_ALLOWED = "DOMAIN_NOT_ALLOWED"
+REASON_UID_MISMATCH = "UID_MISMATCH"
+REASON_AUTH_NOT_CONFIGURED = "AUTH_NOT_CONFIGURED"
 REASON_SIGNED_IN = "SIGNED_IN"
 REASON_AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED"
 REASON_INVALID_REQUEST = "INVALID_REQUEST"
-
-_DUMMY_SALT = b"\x00" * 16
+REASON_DEV_LOGIN_DISABLED = "DEV_LOGIN_DISABLED"
+REASON_RATE_LIMITED = "RATE_LIMITED"
 
 
 class AuthError(Exception):
-    """A sign-in or session check failed.
-
-    ``reason`` is a stable code from the set above. The string form carries the
-    reason only: it never carries the code, the token or a roster value.
-    """
+    """A sign-in or session check failed."""
 
     def __init__(self, reason: str) -> None:
         self.reason = reason
@@ -103,7 +81,6 @@ class Session:
     expires_at: str
 
     def __repr__(self) -> str:
-        # The token is deliberately absent: this object is safe to log.
         return (
             f"Session(person_id={self.person_id!r}, issued_at={self.issued_at!r},"
             f" expires_at={self.expires_at!r})"
@@ -113,207 +90,274 @@ class Session:
 
 
 @dataclass(frozen=True)
-class _Person:
-    person_id: int
-    active: bool
-    discord_id: str | None
+class VerifiedGoogleIdentity:
+    """Allow-listed claims extracted from a verified Firebase Google ID token."""
+
+    uid: str
+    email: str
+    display_name: str | None = None
 
 
-def request_otp(
+class GoogleTokenVerifier(Protocol):
+    """Verifies a Firebase ID token and returns allow-listed claims."""
+
+    def __call__(
+        self, id_token: str, *, project_id: str
+    ) -> Mapping[str, object]: ...
+
+
+def _default_firebase_verifier(
+    id_token: str, *, project_id: str
+) -> Mapping[str, object]:
+    """Verify a Firebase ID token using ``google-auth`` only."""
+    try:
+        from google.auth.transport import requests as google_requests
+        from google.oauth2 import id_token as google_id_token
+    except ImportError as error:
+        raise AuthError(REASON_AUTH_NOT_CONFIGURED) from error
+
+    try:
+        claims = google_id_token.verify_firebase_token(
+            id_token,
+            google_requests.Request(),
+            audience=project_id,
+        )
+    except Exception as error:  # noqa: BLE001 - any verification failure rejects token
+        logger.warning("firebase token verification failed error_type=%s", type(error).__name__)
+        raise AuthError(REASON_INVALID_TOKEN) from error
+
+    if not isinstance(claims, Mapping):
+        raise AuthError(REASON_INVALID_TOKEN)
+    return claims
+
+
+def extract_verified_google_identity(
+    claims: Mapping[str, object],
+    *,
+    allowed_email_domain: str,
+) -> VerifiedGoogleIdentity:
+    """Validate Firebase Google claims against FR-ROS-03 / OD-F-2."""
+    firebase_claim = claims.get("firebase")
+    provider = (
+        firebase_claim.get("sign_in_provider")
+        if isinstance(firebase_claim, Mapping)
+        else None
+    )
+    if provider != "google.com":
+        raise AuthError(REASON_INVALID_PROVIDER)
+
+    if claims.get("email_verified") is not True:
+        raise AuthError(REASON_EMAIL_NOT_VERIFIED)
+
+    raw_email = claims.get("email")
+    if not isinstance(raw_email, str) or "@" not in raw_email:
+        raise AuthError(REASON_INVALID_TOKEN)
+    email = raw_email.strip().lower()
+    _, domain = email.rsplit("@", 1)
+    if domain != allowed_email_domain.strip().lower():
+        raise AuthError(REASON_DOMAIN_NOT_ALLOWED)
+
+    raw_uid = claims.get("sub") or claims.get("user_id")
+    if not isinstance(raw_uid, str) or raw_uid.strip() == "":
+        raise AuthError(REASON_INVALID_TOKEN)
+    uid = raw_uid.strip()
+
+    raw_name = claims.get("name")
+    display_name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip() != ""
+        else None
+    )
+    return VerifiedGoogleIdentity(uid=uid, email=email, display_name=display_name)
+
+
+def sign_in_with_google(
     connection: sqlite3.Connection,
     *,
-    roll_number: str,
-    sender: OtpSender,
+    id_token: str,
+    allowed_email_domain: str,
+    firebase_project_id: str,
     now: str,
     settings: AuthSettings,
-) -> None:
-    """Issue one OTP challenge for ``roll_number`` and hand the code to ``sender``.
-
-    The public outcome is always the same: no return value, no raised error for
-    an unknown, inactive, Discord-less or rate-limited person, and none for a
-    sender failure. Only the private ``auth_attempt`` ledger records what
-    happened, and it records a stable code rather than any roster value.
-    """
-    normalized = roll_number.strip()
-    if normalized == "":
+    verifier: GoogleTokenVerifier | None = None,
+) -> Session:
+    """Verify a Firebase Google ID token and issue a 7-day ASEC session."""
+    token = id_token.strip()
+    if token == "":
         raise AuthError(REASON_INVALID_REQUEST)
+    domain = allowed_email_domain.strip().lower()
+    project_id = firebase_project_id.strip()
+    if domain == "" or project_id == "":
+        raise AuthError(REASON_AUTH_NOT_CONFIGURED)
+
     instant = _instant(now)
     attempted_at = _canonical(instant)
-    roll_hash = _roll_number_hash(normalized)
 
-    # Same work on every path: the code exists and is hashed before any lookup.
-    code = _new_code()
-    salt = secrets.token_bytes(16)
-    code_hash = _hash_code(code, salt, PBKDF2_ITERATIONS)
+    verify_fn = _default_firebase_verifier if verifier is None else verifier
+    claims = verify_fn(token, project_id=project_id)
+    identity = extract_verified_google_identity(
+        claims, allowed_email_domain=domain
+    )
+    roll_part = identity.email.split("@", 1)[0]
+    roll_hash = _roll_number_hash(roll_part)
 
-    person: _Person | None = None
     with transaction(connection):
-        person = _person_by_roll_number(connection, normalized)
-        recent = _recent_attempts(
-            connection,
-            roll_hash,
-            OTP_REQUEST_KIND,
-            attempted_at,
-            settings.rate_window_seconds,
-        )
-        if person is None:
-            outcome = REASON_UNKNOWN_ROLL_NUMBER
-        elif not person.active:
-            outcome = REASON_INACTIVE_PERSON
-        elif person.discord_id is None:
-            outcome = REASON_NO_DISCORD_ID
-        elif recent >= settings.otp_request_limit:
-            outcome = REASON_RATE_LIMITED
-        else:
-            outcome = REASON_CHALLENGE_CREATED
-            _consume_open_challenges(connection, person.person_id, attempted_at)
-            connection.execute(
-                "INSERT INTO otp_challenge"
-                " (person_id, code_salt, code_hash, created_at, expires_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (
-                    person.person_id,
-                    salt.hex(),
-                    code_hash.hex(),
-                    attempted_at,
-                    _canonical(
-                        instant + timedelta(seconds=settings.otp_ttl_seconds)
-                    ),
-                ),
+        row = connection.execute(
+            "SELECT id, roll_number, active, google_uid FROM person"
+            " WHERE lower(roll_number) = ?",
+            (roll_part,),
+        ).fetchone()
+
+        if row is None:
+            _record_attempt(
+                connection,
+                roll_hash,
+                GOOGLE_SIGN_IN_KIND,
+                attempted_at,
+                succeeded=False,
+                reason=REASON_UNKNOWN_PERSON,
             )
+            raise AuthError(REASON_UNKNOWN_PERSON)
+
+        expected_email = f"{str(row['roll_number']).strip().lower()}@{domain}"
+        if identity.email != expected_email:
+            _record_attempt(
+                connection,
+                roll_hash,
+                GOOGLE_SIGN_IN_KIND,
+                attempted_at,
+                succeeded=False,
+                reason=REASON_UNKNOWN_PERSON,
+            )
+            raise AuthError(REASON_UNKNOWN_PERSON)
+
+        person_id = int(row["id"])
+        if int(row["active"]) != 1:
+            _record_attempt(
+                connection,
+                roll_hash,
+                GOOGLE_SIGN_IN_KIND,
+                attempted_at,
+                succeeded=False,
+                reason=REASON_INACTIVE_PERSON,
+            )
+            raise AuthError(REASON_INACTIVE_PERSON)
+
+        saved_uid = row["google_uid"]
+        if saved_uid is not None and str(saved_uid) != identity.uid:
+            _record_attempt(
+                connection,
+                roll_hash,
+                GOOGLE_SIGN_IN_KIND,
+                attempted_at,
+                succeeded=False,
+                reason=REASON_UID_MISMATCH,
+            )
+            raise AuthError(REASON_UID_MISMATCH)
+
+        # Save Google UID on first sign-in; keep Google display name updated.
+        if saved_uid is None:
+            uid_owner = connection.execute(
+                "SELECT id FROM person WHERE google_uid = ? AND id != ?",
+                (identity.uid, person_id),
+            ).fetchone()
+            if uid_owner is not None:
+                _record_attempt(
+                    connection,
+                    roll_hash,
+                    GOOGLE_SIGN_IN_KIND,
+                    attempted_at,
+                    succeeded=False,
+                    reason=REASON_UID_MISMATCH,
+                )
+                raise AuthError(REASON_UID_MISMATCH)
+            connection.execute(
+                "UPDATE person SET google_uid = ?, google_display_name = ? WHERE id = ?",
+                (identity.uid, identity.display_name, person_id),
+            )
+        elif identity.display_name is not None:
+            connection.execute(
+                "UPDATE person SET google_display_name = ? WHERE id = ?",
+                (identity.display_name, person_id),
+            )
+
+        session = _create_session(
+            connection,
+            person_id=person_id,
+            instant=instant,
+            settings=settings,
+        )
         _record_attempt(
             connection,
             roll_hash,
-            OTP_REQUEST_KIND,
+            GOOGLE_SIGN_IN_KIND,
             attempted_at,
-            succeeded=outcome == REASON_CHALLENGE_CREATED,
-            reason=outcome,
+            succeeded=True,
+            reason=REASON_SIGNED_IN,
         )
-
-    if (
-        outcome != REASON_CHALLENGE_CREATED
-        or person is None
-        or person.discord_id is None
-    ):
-        logger.info("otp request outcome=%s", outcome)
-        return
-
-    detail = _deliver(sender, person.discord_id, code)
-    logger.info("otp delivery outcome=%s", detail)
-    with transaction(connection):
-        _record_attempt(
-            connection,
-            roll_hash,
-            OTP_DELIVERY_KIND,
-            attempted_at,
-            succeeded=detail == REASON_SENT,
-            reason=detail,
-        )
+    return session
 
 
-def verify_otp(
+def dev_login(
     connection: sqlite3.Connection,
     *,
     roll_number: str,
-    code: str,
+    secret: str,
+    expected_secret: str,
     now: str,
     settings: AuthSettings,
 ) -> Session:
-    """Verify one code and return a new session, or raise :class:`AuthError`.
-
-    Every rejection (unknown roll number, inactive person, no challenge,
-    expired, exhausted, wrong code) raises ``INVALID_CODE`` so the caller cannot
-    tell which case it was. A challenge counts one attempt per verification,
-    including the successful one; the sixth attempt is refused even with the
-    right code. Exceeding the configured failure window raises
-    ``RATE_LIMITED``.
-    """
+    """Local-only dev login (loopback + non-production + secret checked by caller)."""
     normalized = roll_number.strip()
-    candidate = code.strip()
-    if normalized == "" or candidate == "":
+    if normalized == "" or secret.strip() == "":
         raise AuthError(REASON_INVALID_REQUEST)
+    if not hmac.compare_digest(secret.encode("utf-8"), expected_secret.encode("utf-8")):
+        raise AuthError(REASON_AUTHENTICATION_FAILED)
+
     instant = _instant(now)
     attempted_at = _canonical(instant)
     roll_hash = _roll_number_hash(normalized)
 
-    pending: AuthError | None = None
-    session: Session | None = None
     with transaction(connection):
-        failures = _recent_attempts(
+        row = connection.execute(
+            "SELECT id, active FROM person WHERE roll_number = ? COLLATE NOCASE",
+            (normalized,),
+        ).fetchone()
+        if row is None:
+            _record_attempt(
+                connection,
+                roll_hash,
+                DEV_LOGIN_KIND,
+                attempted_at,
+                succeeded=False,
+                reason=REASON_UNKNOWN_PERSON,
+            )
+            raise AuthError(REASON_UNKNOWN_PERSON)
+        if int(row["active"]) != 1:
+            _record_attempt(
+                connection,
+                roll_hash,
+                DEV_LOGIN_KIND,
+                attempted_at,
+                succeeded=False,
+                reason=REASON_INACTIVE_PERSON,
+            )
+            raise AuthError(REASON_INACTIVE_PERSON)
+
+        session = _create_session(
             connection,
-            roll_hash,
-            VERIFY_KIND,
-            attempted_at,
-            settings.rate_window_seconds,
-            failures_only=True,
+            person_id=int(row["id"]),
+            instant=instant,
+            settings=settings,
         )
-        person = _person_by_roll_number(connection, normalized)
-        challenge = (
-            None
-            if person is None
-            else _open_challenge(connection, person.person_id)
-        )
-
-        if failures >= settings.verify_failure_limit:
-            outcome = REASON_RATE_LIMITED
-            pending = AuthError(REASON_RATE_LIMITED)
-        elif person is None:
-            # Same hashing work as a real comparison; no early return.
-            _hash_code(candidate, _DUMMY_SALT, PBKDF2_ITERATIONS)
-            outcome = REASON_UNKNOWN_ROLL_NUMBER
-            pending = AuthError(REASON_INVALID_CODE)
-        elif not person.active:
-            _hash_code(candidate, _DUMMY_SALT, PBKDF2_ITERATIONS)
-            outcome = REASON_INACTIVE_PERSON
-            pending = AuthError(REASON_INVALID_CODE)
-        elif challenge is None:
-            _hash_code(candidate, _DUMMY_SALT, PBKDF2_ITERATIONS)
-            outcome = REASON_INVALID_CODE
-            pending = AuthError(REASON_INVALID_CODE)
-        elif _instant(str(challenge["expires_at"])) <= instant:
-            _increment_attempts(connection, int(challenge["id"]))
-            outcome = REASON_EXPIRED
-            pending = AuthError(REASON_INVALID_CODE)
-        elif int(challenge["attempts"]) >= settings.otp_max_attempts:
-            outcome = REASON_ATTEMPTS_EXHAUSTED
-            pending = AuthError(REASON_INVALID_CODE)
-        else:
-            salt = bytes.fromhex(str(challenge["code_salt"]))
-            computed = _hash_code(candidate, salt, PBKDF2_ITERATIONS)
-            matches = hmac.compare_digest(computed.hex(), str(challenge["code_hash"]))
-            if not matches:
-                _increment_attempts(connection, int(challenge["id"]))
-                outcome = REASON_INVALID_CODE
-                pending = AuthError(REASON_INVALID_CODE)
-            else:
-                _increment_attempts(connection, int(challenge["id"]))
-                connection.execute(
-                    "UPDATE otp_challenge SET consumed_at = ? WHERE id = ?",
-                    (attempted_at, int(challenge["id"])),
-                )
-                session = _create_session(
-                    connection,
-                    person_id=person.person_id,
-                    instant=instant,
-                    settings=settings,
-                )
-                outcome = REASON_SIGNED_IN
-
         _record_attempt(
             connection,
             roll_hash,
-            VERIFY_KIND,
+            DEV_LOGIN_KIND,
             attempted_at,
-            succeeded=session is not None,
-            reason=outcome,
+            succeeded=True,
+            reason=REASON_SIGNED_IN,
         )
-
-    if pending is not None:
-        raise pending
-    if session is None:
-        # Unreachable: every non-success branch sets ``pending``. A runtime
-        # guard instead of ``assert`` because ``-O`` removes asserts (W9 H3).
-        raise AuthError(REASON_AUTHENTICATION_FAILED)
     return session
 
 
@@ -365,10 +409,7 @@ def authenticate(
 def revoke_session(
     connection: sqlite3.Connection, token: str, *, now: str
 ) -> bool:
-    """Revoke one session; ``True`` when this call revoked it.
-
-    Signing out twice is not an error: the second call reports ``False``.
-    """
+    """Revoke one session; ``True`` when this call revoked it."""
     stripped = token.strip()
     if stripped == "":
         return False
@@ -382,21 +423,17 @@ def revoke_session(
         return cursor.rowcount > 0
 
 
-def _deliver(sender: OtpSender, discord_id: str, code: str) -> str:
-    """Send the DM outside every transaction; never raise, never echo values.
-
-    The sender's sanitised outcome class (D1) is recorded verbatim; a sender
-    that only reports success returns ``None`` and is recorded as ``SENT``.
-    """
-    try:
-        outcome = sender.send(discord_id=discord_id, code=code)
-    except OtpSenderNotConfigured:
-        return REASON_SENDER_UNCONFIGURED
-    except Exception:  # noqa: BLE001 - a failed DM must not fail sign-in
-        return REASON_SENDER_FAILED
-    if isinstance(outcome, str) and outcome.strip() != "":
-        return outcome
-    return REASON_SENT
+def revoke_all_sessions(
+    connection: sqlite3.Connection, person_id: int, *, now: str
+) -> int:
+    """Revoke every active session for ``person_id`` (deactivation, FR-ROS-05)."""
+    revoked_at = _canonical(_instant(now))
+    cursor = connection.execute(
+        "UPDATE auth_session SET revoked_at = ?"
+        " WHERE person_id = ? AND revoked_at IS NULL",
+        (revoked_at, person_id),
+    )
+    return cursor.rowcount
 
 
 def _create_session(
@@ -424,74 +461,6 @@ def _create_session(
     )
 
 
-def _person_by_roll_number(
-    connection: sqlite3.Connection, roll_number: str
-) -> _Person | None:
-    row = connection.execute(
-        "SELECT id, active, discord_user_id FROM person"
-        " WHERE roll_number = ? COLLATE NOCASE",
-        (roll_number,),
-    ).fetchone()
-    if row is None:
-        return None
-    discord_id = row["discord_user_id"]
-    return _Person(
-        person_id=int(row["id"]),
-        active=int(row["active"]) == 1,
-        discord_id=None if discord_id is None else str(discord_id),
-    )
-
-
-def _open_challenge(
-    connection: sqlite3.Connection, person_id: int
-) -> sqlite3.Row | None:
-    return connection.execute(
-        "SELECT * FROM otp_challenge"
-        " WHERE person_id = ? AND consumed_at IS NULL"
-        " ORDER BY created_at DESC, id DESC LIMIT 1",
-        (person_id,),
-    ).fetchone()
-
-
-def _consume_open_challenges(
-    connection: sqlite3.Connection, person_id: int, consumed_at: str
-) -> None:
-    """One active challenge per person: a new request ends the previous one."""
-    connection.execute(
-        "UPDATE otp_challenge SET consumed_at = ?"
-        " WHERE person_id = ? AND consumed_at IS NULL",
-        (consumed_at, person_id),
-    )
-
-
-def _increment_attempts(connection: sqlite3.Connection, challenge_id: int) -> None:
-    connection.execute(
-        "UPDATE otp_challenge SET attempts = attempts + 1 WHERE id = ?",
-        (challenge_id,),
-    )
-
-
-def _recent_attempts(
-    connection: sqlite3.Connection,
-    roll_hash: str,
-    kind: str,
-    now: str,
-    window_seconds: int,
-    *,
-    failures_only: bool = False,
-) -> int:
-    """Count this roll number's attempts inside the window (canonical UTC text)."""
-    cutoff = _canonical(_instant(now) - timedelta(seconds=window_seconds))
-    sql = (
-        "SELECT COUNT(*) FROM auth_attempt"
-        " WHERE roll_number_hash = ? AND kind = ? AND attempted_at >= ?"
-    )
-    if failures_only:
-        sql += " AND succeeded = 0"
-    row = connection.execute(sql, (roll_hash, kind, cutoff)).fetchone()
-    return 0 if row is None else int(row[0])
-
-
 def _record_attempt(
     connection: sqlite3.Connection,
     roll_hash: str,
@@ -507,16 +476,6 @@ def _record_attempt(
         " VALUES (?, ?, ?, ?, ?)",
         (roll_hash, kind, attempted_at, 1 if succeeded else 0, reason),
     )
-
-
-def _new_code() -> str:
-    """A 6-digit code from :mod:`secrets`, including leading zeros."""
-    return f"{secrets.randbelow(1_000_000):06d}"
-
-
-def _hash_code(code: str, salt: bytes, iterations: int) -> bytes:
-    """PBKDF2-HMAC-SHA256 over the UTF-8 code (the only stored form)."""
-    return hashlib.pbkdf2_hmac("sha256", code.encode("utf-8"), salt, iterations)
 
 
 def _token_hash(token: str) -> str:
