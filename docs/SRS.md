@@ -284,6 +284,7 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-TSK-14** An AI component shall never create, assign, reassign, change the status of, complete, correct or merge a task.
 - **FR-TSK-15** Tasks shall never be merged because of similar wording, a shared bucket or a shared episode.
 - **FR-TSK-16** The creator, a Head of the responsible vertical, and Admin may edit or reassign a task. Assignees are notified of changes. Owner-approved CR1–CR4 (`docs/CHANGE_REQUESTS.md`) refine cross-vertical creation to active AHs of the responsible vertical, allow Heads to create internal tasks for their AHs, and add the read-only team current-tasks route; the FR-AUT-04 matrix cells are unchanged.
+- **FR-TSK-17** (owner decision 2026-12-24, `docs/DECISIONS.md` §F) An FCO may create an `INTERNAL` task in any vertical, either EXPLICIT (assigned to active AHs and/or volunteers of that vertical) or OPEN (claimable by volunteers of that vertical only). Heads of that vertical are notified when the task is created, but cannot edit, reassign, or cancel an FCO-created task.
 
 **[Figure 7 image: Task and assignee record state model]**
 
@@ -334,9 +335,12 @@ The FC/FCO extension adds notifications for FC festival-task assignment and stat
 
 ### 3.9 Roster, identity and authorization
 
-- **FR-ROS-01** The roster (name as used in chat, institute roll number, Discord ID, phone number, role, vertical(s), reports-to line) shall be loaded before the festival.
-- **FR-ROS-02** The roster is fixed during the festival. The MVP has no import, sync or edit flows, and only Admin can change roster data.
-- **FR-ROS-03** Every sign-in to the app shall resolve to exactly one roster person. The person signs in with their institute roll number, and a one-time password (OTP) is sent as a direct message from the ASEC bot to the Discord ID the roster holds for that roll number, never to an account or number typed at sign-in. A roster person with no Discord ID cannot sign in until the Admin supplies one before the festival (FR-ROS-02). MVP assumption: all roster persons are members of the single festival Discord server and accept DMs from server members.
+- **FR-ROS-01** The roster (name as used in chat, institute roll number, optional Discord ID, phone number, role, vertical(s), per-vertical reports-to line) shall be loaded before the festival. Leaders are loaded by CSV; volunteers are optional in CSV (owner decision 2026-12-24, `docs/DECISIONS.md` §F).
+- **FR-ROS-02** Only Admin can load or correct leader roster data (including setting or clearing a Discord ID via `roster-correct`). Runtime volunteer additions and per-vertical removals are performed by AHs only, per **FR-ROS-04** and **FR-ROS-05** (owner decision 2026-12-24).
+- **FR-ROS-03** Every sign-in to the app shall resolve to exactly one roster person. Sign-in uses Google Sign-In via Firebase Auth (owner decision 2026-12-24, superseding Discord OTP). The backend verifies the Firebase ID token using `google-auth`, requiring `sign_in_provider = "google.com"`, `email_verified = true`, email domain matching configured `ALLOWED_EMAIL_DOMAIN`, and `email == lower(roll_number) + "@" + ALLOWED_EMAIL_DOMAIN`. The Google UID and Google account display name are recorded at first sign-in (UID mismatch rejected). An unknown person receives `"Ask your AH to add you"`. A Discord ID is not required to sign in.
+- **FR-ROS-04** An AH may add volunteers (`name`, `roll_number`, `phone`) into their own vertical with themselves as that vertical's manager (`person_vertical.reports_to`). Phone uniqueness applies to active people only. An existing volunteer matched by roll number is attached to the vertical keeping saved details, showing the AH the saved name, and notifying the earliest-attached AH. An existing non-volunteer or a phone held by another active person is rejected. Reactivating a deactivated volunteer whose phone collides with an active person asks for a new phone.
+- **FR-ROS-05** An AH may remove only volunteers who report to them in that vertical (Admin may remove/fix others). Removal unassigns the volunteer's unfinished tasks in that vertical and notifies each task's creator; a task left with no assignees stays ACTIVE and never counts as completed. If no vertical remains, the person is deactivated (`active = 0`) and their sessions are immediately revoked. People are never hard-deleted; re-adding reactivates them.
+- **FR-ROS-06** One role applies per person across all verticals; only AHs and Volunteers may belong to multiple verticals. Each `person_vertical` row stores `reports_to` and `created_at`. A manager must hold the required role (`Volunteer -> AH`, `AH -> Head`) and belong to that same vertical. Announcements and My Team are scoped to the vertical.
 - **FR-AUT-01** The backend shall authorize every protected operation using server-side identity, role and scope. Hiding a button is not authorization. A direct API call shall get the same result as the app.
 - **FR-AUT-02** Protected operations include: proposal review, task creation and edit, assignment, reassignment, cancellation, status change, cross-vertical approval, announcements, viewing system internals, and roster changes.
 - **FR-AUT-03** A volunteer shall not assign tasks to others, review proposals or create tasks.
@@ -438,8 +442,11 @@ Figure 9 shows the main records and how they relate.
   - Outputs are schema-checked before use. A malformed or incomplete output is an execution failure, never a valid empty result.
   - Every response carries the model and version and the prompt or configuration version.
   - The AI layer never writes to the database.
-- **EIR-04** Notification delivery. Push notifications to phones through Firebase Cloud Messaging. Sign-in OTPs are delivered as direct messages from the ASEC bot through the Discord interface (EIR-01, FR-ROS-03).
+- **EIR-04** Notification delivery. Push notifications to phones through Firebase Cloud Messaging. Notifications shall not fail for roster persons who have no linked Discord ID.
 - **EIR-05** Authorization. Every interface enforces the same rules.
+- **EIR-06** Optional Discord linking and `/task` slash command (owner decision 2026-12-24, `docs/DECISIONS.md` §F).
+  - *Connect Discord*: OAuth2 `identify` scope with single-use expiring state (10 min TTL) and backend-only client secret. The callback page displays the ASEC name and roll number and requires explicit user confirmation before linking. Guild membership in `DISCORD_GUILD_ID` is required; one Discord account per person; no self-service disconnect or overwrite.
+  - *`/task` slash command*: HTTPS interactions endpoint with Ed25519 signature verification against `DISCORD_PUBLIC_KEY`, reply within 3 s, ephemeral/private replies, idempotent on interaction ID. Options: `description` (required), `assignee1`–`assignee5`, `people` (integer, blank = unlimited, rejected if assignees are given), `vertical` (registered as guild command choices; required if caller has multiple verticals, always required for FCO). AH, Head, and FCO only; reuses the existing task service and approval rules. Any invalid assignee creates nothing, names every invalid assignee, and echoes the description.
 
 Figure 10 shows one AI call, from masking to retry or permanent failure.
 
@@ -494,11 +501,11 @@ Figure 10 shows one AI call, from masking to retry or permanent failure.
   - (a) a task’s creator sees the contact details of its assignees,
   - (b) the review screen shows the reviewer the other messages in the proposal’s bucket,
   - (c) an approval request (FR-XV-03) shows the approver the task description and the requester’s note, not the source chat,
-  - (d) a person sees the contact details of their own direct manager (`reports_to`), and
+  - (d) a person sees the contact details of their own direct manager (`person_vertical.reports_to` for the relevant vertical), and
   - (e) per the FC/FCO extension (`docs/fcfco/SPEC.md`), FC and FCO see active Heads’ contact details in the organisation-wide Heads directory, and an FCO sees active AH contact details in one selected vertical through the audited lookup route.
 - **NFR-SEC-04** Messages contain personal data such as names, phone numbers and ID details. Before any AI call, phone numbers, email addresses and government-ID-like numbers shall be masked. The originals stay in the backend only.
 - **NFR-SEC-05** The AI models are self-hosted, on Google Colab or a local machine for the small MVP run. Colab is Google-operated infrastructure, so text sent there is masked (NFR-SEC-04) exactly as for any hosted service.
-- **NFR-SEC-06** All communication between the app and the backend shall use HTTPS. An OTP shall expire after 5 minutes and allow at most 5 attempts. OTP requests and sign-in attempts shall be rate limited per person and per source address. A signed-in session shall expire 7 days after sign-in. Deactivating a person (FR-AUT-07) shall revoke their sessions immediately. OTP codes shall never be written to logs.
+- **NFR-SEC-06** All communication between the app and the backend shall use HTTPS. A signed-in session shall expire 7 days after sign-in. Deactivating a person (FR-AUT-07, FR-ROS-05) shall revoke their sessions immediately. Sign-in uses verified Firebase Auth Google ID tokens (FR-ROS-03); Discord OTP endpoints are removed (owner decision 2026-12-24). A dev-only login bypass, if present, shall default to disabled, require a configured secret, reject forwarded requests, and refuse to start when `ASEC_PRODUCTION=true`.
 
 ### 6.6 Maintainability
 

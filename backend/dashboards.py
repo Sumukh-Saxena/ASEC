@@ -522,8 +522,10 @@ def ah_dashboard(
     volunteers = _people(
         connection,
         actor,
-        "SELECT p.id FROM person AS p WHERE p.active = 1"
-        " AND p.reports_to = ? AND lower(trim(p.role)) = 'volunteer'"
+        "SELECT DISTINCT p.id FROM person AS p"
+        " JOIN person_vertical AS pv ON pv.person_id = p.id"
+        " WHERE p.active = 1 AND pv.reports_to = ?"
+        " AND lower(trim(p.role)) = 'volunteer'"
         " ORDER BY p.id",
         (actor.person_id,),
     )

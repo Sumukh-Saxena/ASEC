@@ -33,12 +33,16 @@ async function expireResendCooldown() {
 }
 
 function settingsApi(manager: Person | null, error?: Error): DashboardApi {
+  const managers =
+    manager === null
+      ? []
+      : [{ vertical_id: 1, vertical_name: 'PR', manager }];
   return {
     manager: error
       ? jest.fn(async () => {
           throw error;
         })
-      : jest.fn(async () => ({ manager })),
+      : jest.fn(async () => ({ managers })),
   } as unknown as DashboardApi;
 }
 
@@ -128,7 +132,7 @@ describe('S5 Settings screen', () => {
       />,
     );
 
-    await waitFor(() => expect(screen.getByText('Head User')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('PR: Head User')).toBeTruthy());
     expect(screen.getByText('Asha User')).toBeTruthy();
     expect(screen.getByText('AH')).toBeTruthy();
     expect(screen.getByText('1, 2')).toBeTruthy();
@@ -173,7 +177,9 @@ describe('S5 Settings screen', () => {
     const manager = jest
       .fn()
       .mockRejectedValueOnce(new ApiError('network'))
-      .mockResolvedValueOnce({ manager: MANAGER });
+      .mockResolvedValueOnce({
+        managers: [{ vertical_id: 1, vertical_name: 'PR', manager: MANAGER }],
+      });
     await render(
       <SettingsScreen
         me={ME}
@@ -185,7 +191,7 @@ describe('S5 Settings screen', () => {
     );
     await screen.findByText(/Could not load manager/);
     await fireEvent.press(screen.getByTestId('settings-manager-retry'));
-    expect(await screen.findByText('Head User')).toBeTruthy();
+    expect(await screen.findByText('PR: Head User')).toBeTruthy();
     expect(manager).toHaveBeenCalledTimes(2);
   });
 });

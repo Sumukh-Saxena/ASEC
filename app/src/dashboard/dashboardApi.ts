@@ -122,7 +122,14 @@ function isVerticalHeadListResponse(
 function isManagerResponse(value: unknown): value is ManagerResponse {
   return (
     isRecord(value) &&
-    (value.manager === null || isPerson(value.manager))
+    Array.isArray(value.managers) &&
+    value.managers.every(
+      (item) =>
+        isRecord(item) &&
+        isNumber(item.vertical_id) &&
+        isString(item.vertical_name) &&
+        (item.manager === null || isPerson(item.manager)),
+    )
   );
 }
 

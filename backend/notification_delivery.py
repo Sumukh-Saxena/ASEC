@@ -1494,9 +1494,12 @@ def _announcement_recipients(
                 "AH_VOLUNTEERS announcement has no sending AH"
             )
         rows = connection.execute(
-            "SELECT id FROM person WHERE active = 1 AND role = 'Volunteer'"
-            " AND reports_to = ? ORDER BY id",
-            (int(ah_person_id),),
+            "SELECT p.id FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE p.active = 1 AND p.role = 'Volunteer'"
+            " AND pv.reports_to = ? AND pv.vertical_id = ?"
+            " ORDER BY p.id",
+            (int(ah_person_id), int(announcement["audience_vertical_id"])),
         ).fetchall()
     elif audience_type == "FCFCO":
         rows = connection.execute(

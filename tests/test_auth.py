@@ -107,22 +107,22 @@ def _add_person(
 ) -> None:
     connection.execute(
         "INSERT INTO person"
-        " (id, name, discord_user_id, phone, role, reports_to, active, roll_number)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " (id, name, discord_user_id, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             person_id,
             name,
             discord_id,
             f"ph-{person_id}",
             role,
-            reports_to,
             active,
             roll_number,
         ),
     )
     connection.execute(
-        "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, ?)",
-        (person_id, vertical_id),
+        "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+        " VALUES (?, ?, ?)",
+        (person_id, vertical_id, reports_to),
     )
 
 
@@ -934,7 +934,12 @@ def test_authenticate_reads_the_current_role_and_verticals_from_the_database(
     sender = RecordingOtpSender()
     session = _sign_in(connection, sender)
 
+    # OD-F-1: a role change must not leave an invalid manager edge behind.
+    connection.execute("DELETE FROM person_vertical WHERE person_id = 4")
     connection.execute("UPDATE person SET role = 'AH' WHERE id = 4")
+    connection.execute(
+        "INSERT INTO person_vertical (person_id, vertical_id) VALUES (4, 1)"
+    )
     connection.execute(
         "INSERT INTO person_vertical (person_id, vertical_id) VALUES (4, 2)"
     )

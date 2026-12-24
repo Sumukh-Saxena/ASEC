@@ -86,12 +86,11 @@ def _new_person(
     phone: str,
     roll_number: str,
     role: str = "Volunteer",
-    reports_to: int | None = None,
 ) -> int:
     connection.execute(
-        "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-        " VALUES (?, ?, ?, ?, ?, 1, ?)",
-        (person_id, name, phone, role, reports_to, roll_number),
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (person_id, name, phone, role, roll_number),
     )
     return person_id
 
@@ -152,15 +151,14 @@ def test_rebuild_preserves_rows_and_converts_reports_to_to_a_person_id(
     assert [row["phone"] for row in rows] == ["ph-1", "ph-2", "ph-3"]
     assert [row["roll_number"] for row in rows] == ["roll-1", "roll-2", "roll-3"]
     assert [row["role"] for row in rows] == ["Admin", "Head", "Volunteer"]
-    assert rows[0]["reports_to"] is None
-    assert rows[1]["reports_to"] == 1
-    assert isinstance(rows[1]["reports_to"], int)
-    assert rows[2]["reports_to"] is None
-    assert rows[0]["discord_user_id"] == "u-1"
-    assert int(rows[0]["active"]) == 1
+    assert [row["discord_user_id"] for row in rows] == ["u-1", None, None]
+    assert [int(row["active"]) for row in rows] == [1, 1, 1]
 
+    # 0041 moved manager edges into person_vertical; person has no reports_to.
     columns = _columns(pre_window, "person")
-    assert columns["reports_to"]["type"] == "INTEGER"
+    assert "reports_to" not in columns
+    vertical_columns = _columns(pre_window, "person_vertical")
+    assert vertical_columns["reports_to"]["type"] == "INTEGER"
 
 
 def test_phone_and_roll_number_become_mandatory(
@@ -242,17 +240,28 @@ def test_phone_roll_number_and_discord_id_are_unique(
 def test_reports_to_must_name_an_existing_person(
     pre_window: sqlite3.Connection,
 ) -> None:
-    """DR-01: the manager reference is a real person, enforced by the database."""
+    """DR-01: the per-vertical manager reference names a real person in that vertical."""
     apply_migrations(pre_window)
+    pre_window.execute("INSERT INTO vertical (id, name) VALUES (1, 'Logistics')")
+    _new_person(pre_window, 1, "Asha", phone="ph-1", roll_number="roll-1", role="AH")
+    _new_person(pre_window, 2, "Bilal", phone="ph-2", roll_number="roll-2")
+    pre_window.execute(
+        "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+        " VALUES (1, 1, NULL)"
+    )
+    pre_window.execute(
+        "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+        " VALUES (2, 1, 1)"
+    )
+    assert pre_window.execute(
+        "SELECT reports_to FROM person_vertical WHERE person_id = 2"
+    ).fetchone()["reports_to"] == 1
 
-    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
-        _new_person(
-            pre_window,
-            1,
-            "Asha",
-            phone="ph-1",
-            roll_number="roll-1",
-            reports_to=999,
+    _new_person(pre_window, 3, "Chitra", phone="ph-3", roll_number="roll-3")
+    with pytest.raises(sqlite3.IntegrityError, match="person_vertical_manager_not_in_vertical"):
+        pre_window.execute(
+            "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+            " VALUES (3, 1, 999)"
         )
 
 

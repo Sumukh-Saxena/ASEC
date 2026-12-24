@@ -360,7 +360,13 @@ def test_me_returns_the_current_role_and_verticals(harness: ApiHarness) -> None:
     token = harness.sign_in()
     connection = sqlite3.connect(harness.database)
     try:
-        connection.execute("UPDATE person SET role = 'Head' WHERE id = 4")
+        # OD-F-1: a role change must not leave an invalid manager edge; AH may
+        # hold two verticals, so this also proves verticals are read afresh.
+        connection.execute("DELETE FROM person_vertical WHERE person_id = 4")
+        connection.execute("UPDATE person SET role = 'AH' WHERE id = 4")
+        connection.execute(
+            "INSERT INTO person_vertical (person_id, vertical_id) VALUES (4, 1)"
+        )
         connection.execute(
             "INSERT INTO person_vertical (person_id, vertical_id) VALUES (4, 2)"
         )
@@ -374,7 +380,7 @@ def test_me_returns_the_current_role_and_verticals(harness: ApiHarness) -> None:
         "person": {
             "id": 4,
             "name": "Volunteer One",
-            "role": "Head",
+            "role": "AH",
             "vertical_ids": [1, 2],
             "phone": "ph-4",
         }

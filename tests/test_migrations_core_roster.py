@@ -298,9 +298,16 @@ def test_empty_text_fields_are_rejected(conn: sqlite3.Connection) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         _add_person(conn, name="Asha", person_id=3, phone="")
     with pytest.raises(sqlite3.IntegrityError):
-        _add_person(conn, name="Asha", person_id=4, reports_to="")
+        _add_person(conn, name="Asha", person_id=4, roll_number="")
     with pytest.raises(sqlite3.IntegrityError):
-        _add_person(conn, name="Asha", person_id=5, roll_number="")
+        _add_person(conn, name="Asha", person_id=5, phone="   ")
+    _add_person(conn, name="Asha", person_id=6)
+    _add_vertical(conn, "PR", 1)
+    with pytest.raises(sqlite3.IntegrityError, match="person_vertical_manager_not_in_vertical"):
+        conn.execute(
+            "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+            " VALUES (6, 1, '')"
+        )
 
 
 def test_active_must_be_zero_or_one(conn: sqlite3.Connection) -> None:

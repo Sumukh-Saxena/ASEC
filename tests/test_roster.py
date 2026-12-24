@@ -72,9 +72,9 @@ PERSONAL = (
 )
 
 VALID_ROWS = (
-    "FAKE-ADMIN-01,Fake Admin,900000000000000001,+15550100001,Admin,,1;2,1",
+    "FAKE-ADMIN-01,Fake Admin,900000000000000001,+15550100001,Admin,,1,1",
     "FAKE-HEAD-01,Fake Head 01,900000000000000002,+15550100002,Head,"
-    "FAKE-ADMIN-01,1,1",
+    ",1,1",
     "FAKE-AH-01,Fake AH 01,900000000000000003,+15550100003,AH,"
     "FAKE-HEAD-01,1,1",
     "FAKE-VOL-01,Fake Volunteer 01,900000000000000004,+15550100004,Volunteer,"
@@ -149,8 +149,12 @@ def _people(database: Path) -> dict[str, dict[str, object]]:
     try:
         rows = connection.execute(
             "SELECT p.roll_number, p.name, p.role, p.active, p.phone,"
-            " p.discord_user_id, m.roll_number AS manager_roll"
-            " FROM person AS p LEFT JOIN person AS m ON m.id = p.reports_to"
+            " p.discord_user_id,"
+            " (SELECT m.roll_number FROM person_vertical AS pv"
+            "  JOIN person AS m ON m.id = pv.reports_to"
+            "  WHERE pv.person_id = p.id ORDER BY pv.vertical_id LIMIT 1)"
+            " AS manager_roll"
+            " FROM person AS p"
             " ORDER BY p.roll_number"
         ).fetchall()
         verticals: dict[str, list[int]] = {}
@@ -204,8 +208,8 @@ def test_a_valid_fake_csv_loads_with_the_expected_rows(tmp_path: Path) -> None:
     }
     assert people["FAKE-ADMIN-01"]["role"] == "Admin"
     assert people["FAKE-ADMIN-01"]["manager_roll"] is None
-    assert people["FAKE-ADMIN-01"]["vertical_ids"] == [1, 2]
-    assert people["FAKE-HEAD-01"]["manager_roll"] == "FAKE-ADMIN-01"
+    assert people["FAKE-ADMIN-01"]["vertical_ids"] == [1]
+    assert people["FAKE-HEAD-01"]["manager_roll"] is None
     assert people["FAKE-AH-01"]["manager_roll"] == "FAKE-HEAD-01"
     assert people["FAKE-VOL-01"]["manager_roll"] == "FAKE-AH-01"
     assert people["FAKE-VOL-02"]["active"] == 0
@@ -228,8 +232,8 @@ def test_roster_check_prints_counts_only(
     assert "Head=1" in out
     assert "AH=1" in out
     assert "Volunteer=2" in out
-    assert "without_manager=1" in out
-    assert "max_depth=3" in out
+    assert "without_manager=2" in out
+    assert "max_depth=2" in out
     assert "issues=0" in out
     _assert_no_personal(out + err)
     assert _count_people(database) == 0
@@ -331,7 +335,6 @@ def test_roster_check_previews_manager_role_to_report_role_pairs(
     assert code == 0
     assert err == ""
     assert "role_pairs" in out
-    assert "Admin->Head=1" in out
     assert "Head->AH=1" in out
     assert "AH->Volunteer=2" in out
     _assert_no_personal(out + err)
@@ -432,8 +435,8 @@ def test_an_unusual_role_pair_is_rejected_by_the_role_chain(
             id="bad-phone",
         ),
         pytest.param(
-            ("FAKE-HEAD-01,Fake Head 01,900000000000000001,"
-             "+15550100001,Head,FAKE-NOBODY,1,1",),
+            ("FAKE-AH-01,Fake AH 01,900000000000000001,"
+             "+15550100001,AH,FAKE-NOBODY,1,1",),
             "UNKNOWN_MANAGER",
             2,
             id="unknown-manager",
@@ -447,14 +450,14 @@ def test_an_unusual_role_pair_is_rejected_by_the_role_chain(
         ),
         pytest.param(
             (
-                "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
-                "+15550100001,Admin,FAKE-HEAD-01,1,1",
-                "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
-                "+15550100002,Head,FAKE-ADMIN-01,1,1",
+                "FAKE-AH-01,Fake AH 01,900000000000000001,"
+                "+15550100001,AH,FAKE-AH-02,1,1",
+                "FAKE-AH-02,Fake AH 02,900000000000000002,"
+                "+15550100002,AH,FAKE-AH-01,1,1",
             ),
-            "REPORT_CYCLE",
+            "ROLE_CHAIN",
             2,
-            id="report-cycle",
+            id="role-chain-ah-to-ah",
         ),
         pytest.param(
             ("FAKE-ADMIN-01,Fake Admin,900000000000000001,"
@@ -531,7 +534,7 @@ def test_role_case_is_normalised(tmp_path: Path) -> None:
         tmp_path,
         "FAKE-ADMIN-01,Fake Admin,900000000000000001,+15550100001,admin,,1,1",
         "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
-        "+15550100002,HEAD,FAKE-ADMIN-01,1,1",
+        "+15550100002,HEAD,,1,1",
         "FAKE-AH-01,Fake AH 01,900000000000000003,+15550100003, ah ,"
         "FAKE-HEAD-01,1,1",
         "FAKE-VOL-01,Fake Volunteer 01,900000000000000004,"
@@ -619,7 +622,7 @@ def test_a_failure_mid_load_rolls_everything_back(
         "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
         "+15550100001,Admin,,1,1",
         "FAKE-FAIL-01,Fake Failure,900000000000000002,"
-        "+15550100002,Head,FAKE-ADMIN-01,1,1",
+        "+15550100002,Head,,1,1",
     )
 
     code, out, err = _run(
@@ -785,9 +788,11 @@ def _dump(database: Path) -> tuple[list[tuple[object, ...]], ...]:
         managers = [
             tuple(row)
             for row in connection.execute(
-                "SELECT p.roll_number, m.roll_number FROM person AS p"
-                " LEFT JOIN person AS m ON m.id = p.reports_to"
-                " ORDER BY p.roll_number"
+                "SELECT p.roll_number, pv.vertical_id, m.roll_number"
+                " FROM person_vertical AS pv"
+                " JOIN person AS p ON p.id = pv.person_id"
+                " LEFT JOIN person AS m ON m.id = pv.reports_to"
+                " ORDER BY p.roll_number, pv.vertical_id"
             ).fetchall()
         ]
         verticals = [
@@ -1254,7 +1259,7 @@ def test_roll_numbers_are_trimmed_preserve_case_and_resolve_managers_case_insens
         "  ADMIN-01  ,Admin One,900000000000000001,+15550100001,"
         "Admin,,1,1",
         "head-01,Head One,900000000000000002,+15550100002,"
-        "Head, admin-01 ,1,1",
+        "Head,,1,1",
         "AH-01,AH One,900000000000000003,+15550100003,"
         "AH,HEAD-01,1,1",
         "Vol-01,Vol One,900000000000000004,+15550100004,"
@@ -1270,9 +1275,8 @@ def test_roll_numbers_are_trimmed_preserve_case_and_resolve_managers_case_insens
         "AH-01",
         "Vol-01",
     ]
-    assert report.preview.max_depth == 3
+    assert report.preview.max_depth == 2
     assert set(report.preview.role_pairs) == {
-        ("Admin", "Head", 1),
         ("Head", "AH", 1),
         ("AH", "Volunteer", 1),
     }
@@ -1284,7 +1288,7 @@ def test_roll_numbers_are_trimmed_preserve_case_and_resolve_managers_case_insens
 
     people = _people(database)
     assert list(people) == ["ADMIN-01", "AH-01", "Vol-01", "head-01"]
-    assert people["head-01"]["manager_roll"] == "ADMIN-01"
+    assert people["head-01"]["manager_roll"] is None
     assert people["AH-01"]["manager_roll"] == "head-01"
     assert people["Vol-01"]["manager_roll"] == "AH-01"
 
@@ -1399,23 +1403,86 @@ def test_admin_fc_and_fco_cannot_have_a_manager(role: str) -> None:
     ]
 
 
-def test_head_may_have_no_manager_or_report_to_an_admin() -> None:
-    for body_rows in (
-        (
+def test_head_cannot_have_a_manager() -> None:
+    report = validate_roster_text(
+        _csv_body(
             "FAKE-HEAD-01,Fake Head 01,900000000000000001,"
             "+15550100001,Head,,1,1",
         ),
-        (
+        known_vertical_ids=frozenset({1}),
+    )
+    assert report.ok
+
+    bad = validate_roster_text(
+        _csv_body(
             "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
             "+15550100001,Admin,,1,1",
             "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
             "+15550100002,Head,FAKE-ADMIN-01,1,1",
         ),
-    ):
-        report = validate_roster_text(
-            _csv_body(*body_rows), known_vertical_ids=frozenset({1})
-        )
-        assert report.ok
+        known_vertical_ids=frozenset({1}),
+    )
+    assert not bad.ok
+    assert [(issue.row, issue.code) for issue in bad.issues] == [
+        (3, "ROLE_CANNOT_HAVE_MANAGER")
+    ]
+
+
+def test_multi_vertical_volunteer_resolves_one_manager_per_vertical(
+    tmp_path: Path,
+) -> None:
+    database = _database(tmp_path)
+    csv_path = _csv(
+        tmp_path,
+        "HEAD-1,Head 1,900000000000000001,+15550100001,Head,,1,1",
+        "HEAD-2,Head 2,900000000000000002,+15550100002,Head,,2,1",
+        "AH-1,AH 1,900000000000000003,+15550100003,AH,HEAD-1,1,1",
+        "AH-2,AH 2,900000000000000004,+15550100004,AH,HEAD-2,2,1",
+        "VOL-1,Vol 1,900000000000000005,+15550100005,Volunteer,AH-1;AH-2,1;2,1",
+    )
+    report = validate_roster(csv_path, known_vertical_ids=frozenset({1, 2}))
+    assert report.ok
+    conn = connect(database)
+    try:
+        assert apply_roster(conn, report.rows) == 5
+        edges = {
+            (int(r["vertical_id"]), str(r["manager_roll"]))
+            for r in conn.execute(
+                "SELECT pv.vertical_id, m.roll_number AS manager_roll"
+                " FROM person_vertical AS pv"
+                " JOIN person AS p ON p.id = pv.person_id"
+                " JOIN person AS m ON m.id = pv.reports_to"
+                " WHERE p.roll_number = 'VOL-1'"
+            ).fetchall()
+        }
+        assert edges == {(1, "AH-1"), (2, "AH-2")}
+    finally:
+        conn.close()
+
+
+def test_ambiguous_or_missing_vertical_manager_is_rejected() -> None:
+    ambiguous = validate_roster_text(
+        _csv_body(
+            "HEAD-1,Head 1,900000000000000001,+15550100001,Head,,1,1",
+            "AH-1,AH 1,900000000000000002,+15550100002,AH,HEAD-1,1,1",
+            "AH-2,AH 2,900000000000000003,+15550100003,AH,HEAD-1,1,1",
+            "VOL-1,Vol 1,900000000000000004,+15550100004,Volunteer,AH-1;AH-2,1,1",
+        ),
+        known_vertical_ids=frozenset({1}),
+    )
+    assert not ambiguous.ok
+    assert [(i.row, i.code) for i in ambiguous.issues] == [(5, "AMBIGUOUS_MANAGER")]
+
+    missing_v = validate_roster_text(
+        _csv_body(
+            "HEAD-1,Head 1,900000000000000001,+15550100001,Head,,1,1",
+            "AH-1,AH 1,900000000000000002,+15550100002,AH,HEAD-1,1,1",
+            "VOL-1,Vol 1,900000000000000003,+15550100003,Volunteer,AH-1,1;2,1",
+        ),
+        known_vertical_ids=frozenset({1, 2}),
+    )
+    assert not missing_v.ok
+    assert [(i.row, i.code) for i in missing_v.issues] == [(4, "MANAGER_NOT_IN_VERTICAL")]
 
 
 @pytest.mark.parametrize("role", ["Volunteer", "AH"])
@@ -1443,7 +1510,7 @@ def test_volunteer_and_ah_must_have_a_manager(role: str) -> None:
                 "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
                 "+15550100001,Admin,,1,1",
                 "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
-                "+15550100002,Head,FAKE-ADMIN-01,1,1",
+                "+15550100002,Head,,1,1",
                 "FAKE-AH-01,Fake AH 01,900000000000000003,"
                 "+15550100003,AH,FAKE-ADMIN-01,1,1",
             ),
@@ -1461,18 +1528,6 @@ def test_volunteer_and_ah_must_have_a_manager(role: str) -> None:
             ),
             4,
             id="volunteer-must-report-to-ah",
-        ),
-        pytest.param(
-            (
-                "FAKE-ADMIN-01,Fake Admin,900000000000000001,"
-                "+15550100001,Admin,,1,1",
-                "FAKE-HEAD-01,Fake Head 01,900000000000000002,"
-                "+15550100002,Head,FAKE-ADMIN-01,1,1",
-                "FAKE-HEAD-02,Fake Head 02,900000000000000003,"
-                "+15550100003,Head,FAKE-HEAD-01,1,1",
-            ),
-            4,
-            id="head-may-only-report-to-admin",
         ),
     ],
 )

@@ -2487,7 +2487,7 @@
     },
     "/me/manager": {
       "get": {
-        "description": "The caller's direct manager, or ``null`` while none is active.\n\nRole-agnostic by design: the reporting line, not the role, decides whether\nthere is a manager. Exception (d) of NFR-SEC-03 lets the payload carry the\nmanager's contact details; the row is emitted only while it is active.",
+        "description": "One direct-manager entry per vertical the caller belongs to (OD-F-1).\n\nException (d) of NFR-SEC-03 lets each entry carry that vertical manager's\ncontact details; deactivated managers are returned as ``null``.",
         "operationId": "me_manager_me_manager_get",
         "responses": {
           "200": {

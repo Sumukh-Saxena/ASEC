@@ -34,7 +34,7 @@ def _global_person(harness: ApiHarness, person_id: int, role: str, roll: str) ->
     try:
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
-            " reports_to, active, roll_number) VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+            " active, roll_number) VALUES (?, ?, ?, ?, ?, 1, ?)",
             (person_id, f"{role} Sender", f"user-{person_id}", f"phone-{person_id}", role, roll),
         )
         connection.commit()
@@ -48,11 +48,22 @@ def _harness(tmp_path: Path) -> ApiHarness:
     _global_person(harness, FC_ID, "FC", FC_ROLL)
     _global_person(harness, FCO_ID, "FCO", FCO_ROLL)
     _global_person(harness, FC2_ID, "FC", FC2_ROLL)
-    # Same active Head belongs to both verticals; fan-out must still be once.
+    # An AH may belong to both verticals. The shared AH must receive one
+    # notification even when both selected verticals contain them (OD-F-1).
     connection = connect(harness.database)
     try:
         connection.execute(
-            "INSERT INTO person_vertical (person_id, vertical_id) VALUES (2, 2)"
+            "INSERT INTO person (id, name, discord_user_id, phone, role,"
+            " active, roll_number) VALUES (?, ?, ?, ?, ?, 1, ?)",
+            (23, "Head Two", "user-23", "phone-23", "Head", "R-HEADTWO"),
+        )
+        connection.execute(
+            "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+            " VALUES (23, 2, NULL)"
+        )
+        connection.execute(
+            "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+            " VALUES (3, 2, 23)"
         )
         connection.commit()
     finally:
@@ -201,9 +212,9 @@ def test_fanout_is_distinct_per_active_member_and_retry_safe(tmp_path: Path) -> 
     )
     assert retry.status == 201
     assert retry.body == response.body
-    # Persons 1-4 are active members of vertical 1. Head 2 is in both;
-    # vertical 2 has two active members added by this harness, so recipient IDs
-    # are unique and the shared Head occurs once.
+    # Persons 1-4 are active members of vertical 1. AH 3 is also in
+    # vertical 2, which has two active members, so recipient IDs are unique
+    # and the shared AH occurs once.
     notifications = query(
         harness.database,
         "SELECT recipient_person_id, announcement_id FROM notification"
@@ -212,6 +223,6 @@ def test_fanout_is_distinct_per_active_member_and_retry_safe(tmp_path: Path) -> 
     )
     ids = [row["recipient_person_id"] for row in notifications]
     assert len(ids) == len(set(ids))
-    assert ids.count(2) == 1
+    assert ids.count(3) == 1
     assert all(row["announcement_id"] == announcement_id for row in notifications)
     assert count(harness.database, "notification") == len(ids)

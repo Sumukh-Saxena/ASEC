@@ -111,9 +111,16 @@ export interface MeResponse {
   person: Person;
 }
 
-/** `GET /me/manager`; manager is null when no active direct manager exists. */
-export interface ManagerResponse {
+/** One vertical membership and its direct manager (OD-F-1). */
+export interface VerticalManagerEntry {
+  vertical_id: number;
+  vertical_name: string;
   manager: Person | null;
+}
+
+/** `GET /me/manager`; returns one entry per vertical the caller belongs to. */
+export interface ManagerResponse {
+  managers: VerticalManagerEntry[];
 }
 
 export interface ConsentStatusResponse {

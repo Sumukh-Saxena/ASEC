@@ -49,8 +49,8 @@ def _harness(tmp_path: Path) -> ApiHarness:
         ):
             connection.execute(
                 "INSERT INTO person (id, name, discord_user_id, phone, role,"
-                " reports_to, active, roll_number)"
-                " VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+                " active, roll_number)"
+                " VALUES (?, ?, ?, ?, ?, 1, ?)",
                 (
                     person_id, name, f"user-{person_id}",
                     f"synthetic-phone-{person_id}", role, roll_number,
@@ -470,8 +470,8 @@ def test_any_fco_can_advance_and_record_actions_without_handler_lockout(
     try:
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
-            " reports_to, active, roll_number)"
-            " VALUES (?, 'Second FCO', ?, ?, 'FCO', NULL, 1, ?)",
+            " active, roll_number)"
+            " VALUES (?, 'Second FCO', ?, ?, 'FCO', 1, ?)",
             (second_fco_id, "user-22", "synthetic-phone-22", "R-FCO-2"),
         )
         connection.commit()

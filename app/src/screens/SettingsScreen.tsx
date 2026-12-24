@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import appPackage from '../../package.json';
-import { Person } from '../api/contract';
+import { Person, VerticalManagerEntry } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { Button } from '../components/Button';
 import { DashboardApi } from '../dashboard/dashboardApi';
@@ -25,7 +25,7 @@ export function SettingsScreen({
   push,
   onSignOut,
 }: SettingsScreenProps) {
-  const [manager, setManager] = useState<Person | null>(null);
+  const [managers, setManagers] = useState<VerticalManagerEntry[]>([]);
   const [managerLoaded, setManagerLoaded] = useState(false);
   const [managerLoading, setManagerLoading] = useState(true);
   const [managerError, setManagerError] = useState<string | null>(null);
@@ -42,7 +42,7 @@ export function SettingsScreen({
         throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
       }
       const response = await api.manager(token);
-      setManager(response.manager);
+      setManagers(response.managers);
       setManagerLoaded(true);
     } catch (error) {
       setManagerError(messageForApiError(error));
@@ -102,8 +102,14 @@ export function SettingsScreen({
             style={styles.secondaryButton}
           />
         </View>
-      ) : managerLoaded && manager ? (
-        <Text style={styles.value}>{manager.name}</Text>
+      ) : managerLoaded && managers.length > 0 ? (
+        <View>
+          {managers.map((entry) => (
+            <Text key={entry.vertical_id} style={styles.value}>
+              {entry.vertical_name}: {entry.manager ? entry.manager.name : 'No manager listed'}
+            </Text>
+          ))}
+        </View>
       ) : (
         <Text style={styles.value}>No manager listed</Text>
       )}

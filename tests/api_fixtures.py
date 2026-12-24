@@ -23,7 +23,7 @@ from typing import Any
 
 from backend.api import create_app
 from backend.config import Config
-from backend.db.connection import connect
+from backend.db.connection import connect, transaction
 from backend.db.migrations import apply_migrations
 from backend.notification_delivery import RecordingOtpSender
 
@@ -264,23 +264,22 @@ def _add_person(
 ) -> None:
     connection.execute(
         "INSERT INTO person"
-        " (id, name, discord_user_id, phone, role, reports_to, active,"
-        " roll_number)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " (id, name, discord_user_id, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             person_id,
             name,
             discord_id,
             f"ph-{person_id}",
             role,
-            reports_to,
             active,
             roll_number,
         ),
     )
     connection.execute(
-        "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, ?)",
-        (person_id, vertical_id),
+        "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+        " VALUES (?, ?, ?)",
+        (person_id, vertical_id, reports_to),
     )
 
 
@@ -305,26 +304,26 @@ def add_person(
     """
     connection = _connection(database)
     try:
-        with connection:
+        with transaction(connection):
             connection.execute(
                 "INSERT INTO person"
-                " (id, name, discord_user_id, phone, role, reports_to, active,"
+                " (id, name, discord_user_id, phone, role, active,"
                 " roll_number)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     person_id,
                     name,
                     discord_id,
                     f"ph-{person_id}" if phone is None else phone,
                     role,
-                    reports_to,
                     active,
                     roll_number,
                 ),
             )
             connection.execute(
-                "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, ?)",
-                (person_id, vertical_id),
+                "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+                " VALUES (?, ?, ?)",
+                (person_id, vertical_id, reports_to),
             )
     finally:
         connection.close()
@@ -365,7 +364,7 @@ def seed_team(database: Path) -> None:
         roll_number=VOL3_ROLL,
         discord_id="100000000000000010",
         vertical_id=2,
-        reports_to=8,
+        reports_to=None,
     )
     add_person(
         database,

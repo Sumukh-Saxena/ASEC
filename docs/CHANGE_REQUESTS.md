@@ -71,3 +71,23 @@ The new team task route is a non-matrix operation with explicit role sets
 (Head, AH), like `TEAM_READ` and `TEAM_MEMBERS_READ`; the AH-list helper for
 cross-vertical selection is also non-matrix (Head, AH). No existing matrix cell
 is changed by CR1-CR4.
+
+## Dec 2026 Owner-Approved Updates (2026-12-24, `docs/DECISIONS.md` §F)
+
+The following owner-approved changes extend and supersede parts of the baseline
+above (tracked as Slices 0–6):
+
+- **OD-F-1**: Manager (`reports_to`) moves from `person` to `person_vertical`
+  with `created_at`; My Team and announcements are scoped per vertical.
+- **OD-F-2**: Google sign-in (Firebase Auth via `google-auth`) replaces Discord
+  OTP; OTP endpoints are removed.
+- **OD-F-3**: AHs add/remove their own volunteers per vertical; phone uniqueness
+  applies to active people only; Admin can fix others.
+- **OD-F-4**: FCOs may create `INTERNAL` tasks (EXPLICIT to AHs/volunteers, or
+  OPEN claimable by volunteers only) in any vertical; that vertical's Heads are
+  notified but cannot edit, reassign, or cancel FCO-created tasks.
+- **OD-F-5**: Optional Connect Discord OAuth2 linking with confirmation step;
+  `roster-correct` supports set and clear; notifications never fail without a
+  Discord ID.
+- **OD-F-6**: `/task` Discord slash command for AH, Head, and FCO reusing the
+  task service and approval rules.

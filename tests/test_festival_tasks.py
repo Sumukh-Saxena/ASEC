@@ -33,7 +33,7 @@ def _global_person(
     try:
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
-            " reports_to, active, roll_number) VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+            " active, roll_number) VALUES (?, ?, ?, ?, ?, 1, ?)",
             (
                 person_id,
                 name,
@@ -57,8 +57,8 @@ def _seed(database: Path) -> None:
     try:
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
-            " reports_to, active, roll_number) VALUES (?, 'Head Two',"
-            " '100000000000000008', 'synthetic-phone-8', 'Head', NULL, 1, ?)",
+            " active, roll_number) VALUES (?, 'Head Two',"
+            " '100000000000000008', 'synthetic-phone-8', 'Head', 1, ?)",
             (HEAD2_ID, HEAD2_ROLL),
         )
         connection.execute(

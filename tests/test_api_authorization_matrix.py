@@ -98,7 +98,7 @@ def harness(tmp_path: Path) -> ApiHarness:
         roll_number=VOL3_ROLL,
         discord_id="100000000000000010",
         vertical_id=2,
-        reports_to=8,
+        reports_to=None,
     )
     add_person(
         built.database,
@@ -839,12 +839,12 @@ def test_fc_fco_cross_vertical_grants_are_denied_and_recorded(
     connection = connect(database)
     try:
         connection.execute(
-            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-            " VALUES (60, 'Festival Chief', 'ph-60', 'FC', NULL, 1, 'R-FC-60')"
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (60, 'Festival Chief', 'ph-60', 'FC', 1, 'R-FC-60')"
         )
         connection.execute(
-            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-            " VALUES (61, 'Festival Coordinator', 'ph-61', 'FCO', NULL, 1, 'R-FCO-61')"
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (61, 'Festival Coordinator', 'ph-61', 'FCO', 1, 'R-FCO-61')"
         )
         connection.commit()
 
@@ -905,8 +905,8 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
     connection = connect(database)
     try:
         connection.execute(
-            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-            " VALUES (?, ?, ?, ?, NULL, 1, ?)",
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (?, ?, ?, ?, 1, ?)",
             (person_id, role, f"ph-{role}", role, f"R-{role}"),
         )
         connection.commit()

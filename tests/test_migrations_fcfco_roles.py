@@ -46,12 +46,15 @@ def test_0031_rebuilds_roles_and_keeps_insert_guard(
         assert apply_migrations(connection) == list(range(31, LATEST_MIGRATION_VERSION + 1))
 
         preserved = connection.execute(
-            "SELECT id, role, reports_to FROM person ORDER BY id"
+            "SELECT id, role FROM person ORDER BY id"
         ).fetchall()
-        assert [(row["id"], row["role"], row["reports_to"]) for row in preserved] == [
-            (1, "Admin", None),
-            (2, "Head", 1),
+        assert [(row["id"], row["role"]) for row in preserved] == [
+            (1, "Admin"),
+            (2, "Head"),
         ]
+        assert "reports_to" not in {
+            row["name"] for row in connection.execute("PRAGMA table_info(person)")
+        }
         assert connection.execute(
             "SELECT vertical_id FROM person_vertical WHERE person_id = 2"
         ).fetchone()["vertical_id"] == 1
@@ -70,24 +73,23 @@ def test_0031_rebuilds_roles_and_keeps_insert_guard(
         ):
             connection.execute(
                 "INSERT INTO person (id, name, discord_user_id, phone, role,"
-                " reports_to, active, roll_number)"
-                " VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+                " active, roll_number) VALUES (?, ?, ?, ?, ?, 1, ?)",
                 (person_id, role, f"u-{role.lower()}", phone, role, roll),
             )
             assert connection.execute(
-                "SELECT role, reports_to FROM person WHERE id = ?", (person_id,)
-            ).fetchone()["reports_to"] is None
+                "SELECT role FROM person WHERE id = ?", (person_id,)
+            ).fetchone()["role"] == role
 
         with pytest.raises(sqlite3.IntegrityError, match="person_role_known"):
             connection.execute(
-                "INSERT INTO person (name, discord_user_id, phone, role, reports_to,"
-                " active, roll_number) VALUES ('Invalid', 'u-invalid', 'ph-invalid',"
-                " 'Coordinator', NULL, 1, 'R-INVALID')"
+                "INSERT INTO person (name, discord_user_id, phone, role, active,"
+                " roll_number) VALUES ('Invalid', 'u-invalid', 'ph-invalid',"
+                " 'Coordinator', 1, 'R-INVALID')"
             )
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(sqlite3.IntegrityError, match="person_role_known"):
             connection.execute("UPDATE person SET role = 'Coordinator' WHERE id = 2")
-        with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("UPDATE person SET reports_to = 1 WHERE id = 3")
+        with pytest.raises(sqlite3.IntegrityError, match="person_role_cannot_hold_vertical"):
+            connection.execute("UPDATE person SET role = 'FCO' WHERE id = 2")
 
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     finally:

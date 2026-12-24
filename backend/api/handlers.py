@@ -912,33 +912,38 @@ def me_manager(
     request: Request,
     person: PersonDep,
 ) -> dict[str, object]:
-    """The caller's direct manager, or ``null`` while none is active.
+    """One direct-manager entry per vertical the caller belongs to (OD-F-1).
 
-    Role-agnostic by design: the reporting line, not the role, decides whether
-    there is a manager. Exception (d) of NFR-SEC-03 lets the payload carry the
-    manager's contact details; the row is emitted only while it is active.
+    Exception (d) of NFR-SEC-03 lets each entry carry that vertical manager's
+    contact details; deactivated managers are returned as ``null``.
     """
+    entries: list[dict[str, object]] = []
     with _request_state(request) as state:
         _authorize(state.connection, person, "ME_MANAGER")
-        manager_id = visibility.direct_manager(
-            state.connection, person.person_id
-        )
-        manager = None
-        fields: frozenset[str] = frozenset()
-        if manager_id is not None:
-            row = state.connection.execute(
-                "SELECT active FROM person WHERE id = ?", (manager_id,)
-            ).fetchone()
-            if row is not None and int(row["active"]) == 1:
-                manager = visibility.person_record(
-                    state.connection, manager_id
-                )
-                fields = visibility.visible_fields(
-                    state.connection, person, manager_id
-                )
-    if manager is None:  # no reporting edge, or the manager is deactivated
-        return {"manager": None}
-    return {"manager": visible_person_payload(manager, fields)}
+        for edge in visibility.direct_managers(state.connection, person.person_id):
+            manager_payload: dict[str, object] | None = None
+            if edge.manager_person_id is not None:
+                row = state.connection.execute(
+                    "SELECT active FROM person WHERE id = ?",
+                    (edge.manager_person_id,),
+                ).fetchone()
+                if row is not None and int(row["active"]) == 1:
+                    manager = visibility.person_record(
+                        state.connection, edge.manager_person_id
+                    )
+                    if manager is not None:
+                        fields = visibility.visible_fields(
+                            state.connection, person, edge.manager_person_id
+                        )
+                        manager_payload = visible_person_payload(manager, fields)
+            entries.append(
+                {
+                    "vertical_id": edge.vertical_id,
+                    "vertical_name": edge.vertical_name,
+                    "manager": manager_payload,
+                }
+            )
+    return {"managers": entries}
 
 
 @router.get("/privacy-notice")

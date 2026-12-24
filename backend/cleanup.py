@@ -121,8 +121,8 @@ def _purge_database(connection: sqlite3.Connection) -> tuple[int, bool]:
     targets = [table for table in FESTIVAL_TABLES if table in existing]
     deleted_rows = 0
     with transaction(connection):
-        if "person" in targets:
-            connection.execute("UPDATE person SET reports_to = NULL")
+        if "person_vertical" in targets:
+            connection.execute("UPDATE person_vertical SET reports_to = NULL")
         for table in targets:
             cursor = connection.execute(f'DELETE FROM "{table}"')
             deleted_rows += max(0, int(cursor.rowcount))

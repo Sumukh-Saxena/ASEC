@@ -24,14 +24,17 @@ function apiFor(body: unknown, status = 200) {
 }
 
 describe('S5 GET /me/manager contract', () => {
-  it('uses the session-bearing endpoint and validates the manager record', async () => {
-    const { api, fetchImpl } = apiFor({ manager: MANAGER });
+  it('uses the session-bearing endpoint and validates per-vertical manager entries', async () => {
+    const payload = {
+      managers: [{ vertical_id: 1, vertical_name: 'PR', manager: MANAGER }],
+    };
+    const { api, fetchImpl } = apiFor(payload);
     expect(ENDPOINTS.meManager).toMatchObject({
       method: 'GET',
       path: '/me/manager',
       sessionBearing: true,
     });
-    await expect(api.manager('token')).resolves.toEqual({ manager: MANAGER });
+    await expect(api.manager('token')).resolves.toEqual(payload);
     expect(fetchImpl).toHaveBeenCalledWith(
       'https://api.example.test/me/manager',
       expect.objectContaining({
@@ -41,13 +44,19 @@ describe('S5 GET /me/manager contract', () => {
     );
   });
 
-  it('accepts the documented null manager', async () => {
-    const { api } = apiFor({ manager: null });
-    await expect(api.manager('token')).resolves.toEqual({ manager: null });
+  it('accepts empty managers and null manager entries', async () => {
+    const { api: emptyApi } = apiFor({ managers: [] });
+    await expect(emptyApi.manager('token')).resolves.toEqual({ managers: [] });
+
+    const payload = {
+      managers: [{ vertical_id: 1, vertical_name: 'PR', manager: null }],
+    };
+    const { api: nullApi } = apiFor(payload);
+    await expect(nullApi.manager('token')).resolves.toEqual(payload);
   });
 
   it('rejects malformed manager bodies', async () => {
-    const { api } = apiFor({ manager: { id: 'bad' } });
+    const { api } = apiFor({ managers: [{ vertical_id: 1, manager: { id: 'bad' } }] });
     await expect(api.manager('token')).rejects.toMatchObject({
       kind: 'unexpected_body',
     });

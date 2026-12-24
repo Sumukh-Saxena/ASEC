@@ -72,13 +72,13 @@ _DATASETS: tuple[Dataset, ...] = (
     Dataset("verticals", "SELECT id, name FROM vertical ORDER BY id"),
     Dataset(
         "persons",
-        "SELECT id, name, discord_user_id, phone, role, reports_to, active"
+        "SELECT id, name, discord_user_id, phone, role, active"
         " FROM person ORDER BY id",
     ),
     Dataset(
         "person_verticals",
-        "SELECT person_id, vertical_id FROM person_vertical"
-        " ORDER BY person_id, vertical_id",
+        "SELECT person_id, vertical_id, reports_to, created_at"
+        " FROM person_vertical ORDER BY person_id, vertical_id",
     ),
     Dataset(
         "consent_records",

@@ -31,13 +31,15 @@ def _seed_people(connection: sqlite3.Connection) -> None:
     for person_id, role in ((1, "Admin"), (2, "Head"), (3, "FCO"), (4, "FC")):
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
-            " reports_to, active, roll_number)"
-            " VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+            " active, roll_number)"
+            " VALUES (?, ?, ?, ?, ?, 1, ?)",
             (person_id, role, f"u-{person_id}", f"ph-{person_id}", role, f"R-{role}"),
         )
-    connection.execute(
-        "INSERT INTO person_vertical (person_id, vertical_id) VALUES (2, 1)"
-    )
+        if role == "Head":
+            connection.execute(
+                "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, 1)",
+                (person_id,),
+            )
 
 
 def _seed_notification_chain(connection: sqlite3.Connection) -> None:
