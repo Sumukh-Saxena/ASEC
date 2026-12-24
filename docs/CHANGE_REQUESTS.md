@@ -81,13 +81,8 @@ above (tracked as Slices 0–6):
   with `created_at`; My Team and announcements are scoped per vertical.
 - **OD-F-2**: Google sign-in (Firebase Auth via `google-auth`) replaces Discord
   OTP; OTP endpoints are removed.
-- **OD-F-3**: AHs add/remove their own volunteers per vertical; phone uniqueness
-  applies to active people only; Admin can fix others.
-- **OD-F-4**: FCOs may create `INTERNAL` tasks (EXPLICIT to AHs/volunteers, or
-  OPEN claimable by volunteers only) in any vertical; that vertical's Heads are
-  notified but cannot edit, reassign, or cancel FCO-created tasks.
-- **OD-F-5**: Optional Connect Discord OAuth2 linking with confirmation step;
-  `roster-correct` supports set and clear; notifications never fail without a
-  Discord ID.
-- **OD-F-6**: `/task` Discord slash command for AH, Head, and FCO reusing the
-  task service and approval rules.
+- **OD-F-3**: AHs add/remove their own volunteers per vertical using name and roll number only (phone nullable and collected from the volunteer later); phone uniqueness applies to active people only; Admin can fix/remove others via backend/CLI only (no Admin UI).
+- **OD-F-4**: FCOs may create `INTERNAL` tasks (EXPLICIT to AHs/volunteers, or OPEN claimable by volunteers only) in any vertical; that vertical's Heads are notified but cannot edit, reassign, or cancel FCO-created tasks.
+- **OD-F-5**: Optional Connect Discord OAuth2 linking (skippable with permanent warning) with confirmation step; `roster-correct` supports set and clear (CLI/backend only); notifications never fail without a Discord ID.
+- **OD-F-6**: `/task` Discord slash command for AH, Head, and FCO reusing the task service and approval rules; options in order `description`, `assignees` (single comma-separated mention string, no app-level count limit), `people`, `vertical`.
+- **OD-F-7**: Leave requests (FR-ROS-07) and volunteer phone onboarding `+91` default / phone display / Call dialer (FR-ROS-08, FR-UI-09..11).
