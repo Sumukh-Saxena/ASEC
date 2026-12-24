@@ -427,6 +427,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "DISCORD_OAUTH_START",
         "DISCORD_OAUTH_CALLBACK",
         "DISCORD_OAUTH_CONFIRM",
+        "DISCORD_INTERACTIONS",
         "PRIVACY_NOTICE",
         "ME",
         "ME_MANAGER",
@@ -496,6 +497,11 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "DISCORD_OAUTH_CONFIRM",
         "user confirms linking Discord ID using short-lived confirm token",
         SUBJECT_PERSON,
+    ),
+    _public_operation(
+        "DISCORD_INTERACTIONS",
+        "Discord slash-command webhook verified by Ed25519 signature",
+        SUBJECT_TASK,
     ),
     _public_operation(
         "PRIVACY_NOTICE", "any caller reads the current privacy notice", SUBJECT_NONE
@@ -909,6 +915,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/auth/discord/start"): "DISCORD_OAUTH_START",
     ("GET", "/auth/discord/callback"): "DISCORD_OAUTH_CALLBACK",
     ("POST", "/auth/discord/confirm"): "DISCORD_OAUTH_CONFIRM",
+    ("POST", "/discord/interactions"): "DISCORD_INTERACTIONS",
     ("GET", "/privacy-notice"): "PRIVACY_NOTICE",
     ("GET", "/me"): "ME",
     ("GET", "/me/manager"): "ME_MANAGER",

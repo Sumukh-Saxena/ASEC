@@ -40,6 +40,7 @@ from backend import (
     auth,
     coordination,
     dashboards,
+    discord_interactions,
     discord_oauth,
     festival_announcements,
     festival_escalations,
@@ -1087,6 +1088,39 @@ def discord_oauth_confirm(
         "</body></html>"
     )
     return HTMLResponse(content=page, status_code=200)
+
+
+@router.post("/discord/interactions")
+def discord_interactions_endpoint(
+    request: Request,
+) -> dict[str, Any]:
+    """OD-F-6 / EIR-06: verified Discord /task slash-command interactions endpoint."""
+    settings = request.app.state.discord_integration_settings
+    if not settings.public_key:
+        raise ApiError("INTERNAL_ERROR")
+    signature = request.headers.get("x-signature-ed25519", "")
+    timestamp = request.headers.get("x-signature-timestamp", "")
+    raw_body = _raw_body(request)
+    if not signature or not timestamp or not discord_interactions.verify_discord_signature(
+        public_key_hex=settings.public_key,
+        signature_hex=signature,
+        timestamp=timestamp,
+        body=raw_body,
+    ):
+        raise ApiError("UNAUTHENTICATED")
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ApiError("INVALID_REQUEST") from error
+    if not isinstance(payload, dict):
+        raise ApiError("INVALID_REQUEST")
+    with _request_state(request) as state:
+        return discord_interactions.handle_interaction(
+            state.connection,
+            payload=payload,
+            configured_guild_id=settings.guild_id,
+            now=state.now,
+        )
 
 
 @router.get("/me")
