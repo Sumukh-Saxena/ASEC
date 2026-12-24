@@ -11,6 +11,7 @@ Synthetic roster only (``seed_database`` + ``seed_team``).
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,27 @@ def _denials(harness: ApiHarness) -> list[str]:
     ]
 
 
+def test_an_inactive_head_is_refused_at_the_team_service_boundary(
+    harness: ApiHarness,
+) -> None:
+    """FR-AUT-05/06: service checks current active roster, not only HTTP auth."""
+    connection = connect(harness.database)
+    try:
+        row = connection.execute(
+            "SELECT id FROM person WHERE lower(trim(role)) = 'head' ORDER BY id LIMIT 1"
+        ).fetchone()
+        assert row is not None
+        head_id = int(row["id"])
+        connection.execute("UPDATE person SET active = 0 WHERE id = ?", (head_id,))
+        connection.commit()
+        with pytest.raises(team.TeamAuthorizationError) as excinfo:
+            team.team_overview(connection, actor_person_id=head_id)
+        assert excinfo.value.reason == "NOT_VERTICAL"
+    finally:
+        connection.close()
+    assert _denials(harness) == ["TEAM_READ"]
+
+
 def test_a_head_sees_only_the_ahs_in_their_own_vertical(
     harness: ApiHarness,
 ) -> None:
@@ -74,7 +96,7 @@ def test_a_head_sees_only_the_ahs_in_their_own_vertical(
         (9, "AH Two", "AH"),
     ]
     for item in response.json()["members"]:
-        assert set(item) == {"person_id", "name", "role"}
+        assert set(item) == {"person_id", "name", "role", "google_display_name", "phone"}
 
 
 def test_a_head_drills_into_one_ah_to_see_that_ahs_volunteers(
@@ -99,7 +121,22 @@ def test_a_head_drills_into_one_ah_to_see_that_ahs_volunteers(
 def test_a_head_sees_every_volunteer_reporting_to_their_ah(
     harness: ApiHarness,
 ) -> None:
-    """Owner decision 2026-12-11: the AH's reports, not the Head's vertical."""
+    """OD-F-1: My Team is scoped to the vertical; cross-vertical manager is refused."""
+    # AH 3 is in vertical 1 only, so assigning Volunteer Five in vertical 2
+    # to report to AH 3 violates the per-vertical manager invariant.
+    with pytest.raises(sqlite3.IntegrityError, match="person_vertical_manager_not_in_vertical"):
+        add_person(
+            harness.database,
+            person_id=12,
+            name="Volunteer Five",
+            role="Volunteer",
+            roll_number="R-VOL5",
+            discord_id="100000000000000012",
+            vertical_id=2,
+            reports_to=3,
+        )
+
+    # Same-vertical volunteer reporting to AH 3 IS visible to Head 1.
     add_person(
         harness.database,
         person_id=12,
@@ -107,7 +144,7 @@ def test_a_head_sees_every_volunteer_reporting_to_their_ah(
         role="Volunteer",
         roll_number="R-VOL5",
         discord_id="100000000000000012",
-        vertical_id=2,
+        vertical_id=1,
         reports_to=3,
     )
 
@@ -278,7 +315,7 @@ def _seed_cr3(harness: ApiHarness) -> None:
         roll_number="R-VOL5",
         discord_id="100000000000000013",
         vertical_id=2,
-        reports_to=3,
+        reports_to=AH_VERT2_ID,
     )
 
 
@@ -436,13 +473,18 @@ def test_cr3_filters_tasks_outside_the_viewers_verticals(
         ),
     )
 
+    # OD-F-1: My Team is scoped to the vertical, so Head 1 cannot view a
+    # volunteer who belongs only to vertical 2 (403 FORBIDDEN).
     response = _person_tasks(harness, HEAD_ROLL, VOLUNTEER_VERT2_ID)
 
-    assert response.status == 200, response.body
-    ids = {item["id"] for item in response.json()["tasks"]}
-    assert hidden not in ids
-    assert visible not in ids  # different person's task
-    assert ids == set()
+    assert response.status == 403, response.body
+
+    # Head 2 (vertical 2) sees only the vertical 2 task, never vertical 1's.
+    head2_response = _person_tasks(harness, HEAD2_ROLL, VOLUNTEER_VERT2_ID)
+    assert head2_response.status == 200, head2_response.body
+    ids = {item["id"] for item in head2_response.json()["tasks"]}
+    assert hidden in ids
+    assert visible not in ids
 
 
 def test_cr3_out_of_scope_people_are_refused_and_recorded(
@@ -530,7 +572,7 @@ def test_head_team_and_ah_tasks_payloads_contain_no_volunteer_data(
     assert "Volunteer" not in str(ah_list.json())
     for item in ah_list.json()["members"]:
         assert item["role"] == "AH"
-        assert set(item) == {"person_id", "name", "role"}
+        assert set(item) == {"person_id", "name", "role", "google_display_name", "phone"}
 
     ah_tasks = harness.call("GET", "/team/3/tasks", headers=head_headers)
     assert ah_tasks.status == 200

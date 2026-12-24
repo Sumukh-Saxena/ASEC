@@ -1,0 +1,21 @@
+{
+  "id": "14-long-message",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "Operations",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Neel please coordinate the help desk arrangements for the synthetic community event: confirm that the tables are placed near the entrance, keep a small box of spare pens and printed forms behind the counter, make sure two chairs remain available for volunteers, check that the direction signs are visible from the main walkway, and write a short status update for the coordination team once everything is ready."
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1],
+    "irrelevant_ids": [],
+    "proposal_count": 1,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Neel"}
+    ]
+  }
+}

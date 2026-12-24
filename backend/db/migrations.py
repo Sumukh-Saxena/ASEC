@@ -58,6 +58,10 @@ class Migration:
 ATOMIC_WINDOWS: tuple[frozenset[int], ...] = (
     frozenset({16, 17, 18}),
     frozenset({27}),
+    frozenset({41}),
+    frozenset({43}),
+    frozenset({47}),
+    frozenset({49}),
 )
 
 

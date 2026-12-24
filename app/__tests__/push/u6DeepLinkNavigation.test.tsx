@@ -71,6 +71,18 @@ describe('U6 parsePushDeepLink', () => {
     expect(parsePushDeepLink('/coordination/escalations/0')).toEqual({
       kind: 'inbox',
     });
+    expect(parsePushDeepLink('/festival-tasks/assigned-by-me/42')).toEqual({
+      kind: 'festivalTask',
+      taskId: 42,
+      mode: 'assignedByMe',
+    });
+    expect(parsePushDeepLink('/festival-tasks/assigned-to-me/43')).toEqual({
+      kind: 'festivalTask',
+      taskId: 43,
+      mode: 'assignedToMe',
+    });
+    expect(parsePushDeepLink('/team')).toEqual({ kind: 'team' });
+    expect(parsePushDeepLink('/settings')).toEqual({ kind: 'settings' });
     expect(parsePushDeepLink('/review/7')).toEqual({
       kind: 'inbox',
       bannerMessage: expect.stringMatching(/review is not in this version/i),
@@ -78,6 +90,12 @@ describe('U6 parsePushDeepLink', () => {
     expect(parsePushDeepLink('/tasks/abc')).toEqual({ kind: 'inbox' });
     expect(parsePushDeepLink('/tasks/0')).toEqual({ kind: 'inbox' });
     expect(parsePushDeepLink('/tasks/-5')).toEqual({ kind: 'inbox' });
+    expect(parsePushDeepLink('/festival-tasks/assigned-by-me/0')).toEqual({
+      kind: 'inbox',
+    });
+    expect(parsePushDeepLink('/festival-tasks/unknown/42')).toEqual({
+      kind: 'inbox',
+    });
     expect(parsePushDeepLink('/unknown/1')).toEqual({ kind: 'inbox' });
     expect(parsePushDeepLink('')).toEqual({ kind: 'inbox' });
     expect(parsePushDeepLink(null)).toEqual({ kind: 'inbox' });
@@ -149,6 +167,15 @@ describe('U6 dispatchPushIntent', () => {
     dispatchPushIntent({ kind: 'escalation', escalationId: 9 }, navigate);
     expect(navigate).toHaveBeenCalledWith('EscalationDetail', {
       escalationId: 9,
+    });
+
+    dispatchPushIntent(
+      { kind: 'festivalTask', taskId: 12, mode: 'assignedToMe' },
+      navigate,
+    );
+    expect(navigate).toHaveBeenCalledWith('FestivalTaskDetail', {
+      taskId: 12,
+      mode: 'assignedToMe',
     });
 
     dispatchPushIntent(

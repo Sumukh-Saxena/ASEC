@@ -20,6 +20,8 @@ byte-for-byte on a retry with the same key.
 
 from __future__ import annotations
 
+import html
+import ipaddress
 import json
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -28,9 +30,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend import (
@@ -38,15 +41,19 @@ from backend import (
     auth,
     coordination,
     dashboards,
+    discord_interactions,
+    discord_oauth,
     festival_announcements,
     festival_escalations,
     festival_tasks,
+    leave_requests,
     notification_delivery,
     privacy,
     review,
     system_control,
     team,
     visibility,
+    volunteer_roster,
 )
 from backend import tasks as task_service
 from backend.api import idempotency, read_models
@@ -95,7 +102,7 @@ from backend.api.serializers import (
 )
 from backend.api.source_rate_limit import consume_source_attempt
 from backend.auth import AuthenticatedPerson
-from backend.db.connection import connect_readonly
+from backend.db.connection import connect_readonly, transaction
 from backend.db.migrations import MigrationError, schema_is_current
 from backend.heartbeat import ProcessName, read_heartbeat
 from backend.review import AssigneeSelection, ProposalEdit
@@ -110,21 +117,29 @@ class RequestState:
     now: str
 
 
-class OtpRequestBody(BaseModel):
-    """``POST /auth/otp``; unknown fields are rejected, not ignored."""
+class GoogleSignInBody(BaseModel):
+    """``POST /auth/google``; Firebase Google ID token exchange."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id_token: str = Field(min_length=1, max_length=8192)
+
+
+class DevLoginBody(BaseModel):
+    """``POST /auth/dev-login``; local-only dev bypass."""
 
     model_config = ConfigDict(extra="forbid")
 
     roll_number: str = Field(min_length=1, max_length=64)
+    secret: str = Field(min_length=1, max_length=256)
 
 
-class VerifyRequestBody(BaseModel):
-    """``POST /auth/verify``; the code is bounded and never logged."""
+class PhoneUpdateBody(BaseModel):
+    """``POST /me/phone`` (FR-ROS-08): canonical E.164 phone, default +91."""
 
     model_config = ConfigDict(extra="forbid")
 
-    roll_number: str = Field(min_length=1, max_length=64)
-    code: str = Field(min_length=1, max_length=12)
+    phone: str = Field(min_length=7, max_length=24)
 
 
 class ConsentRequestBody(BaseModel):
@@ -392,6 +407,34 @@ class PushEndpointBody(BaseModel):
     provider: Literal["FCM"] = "FCM"
 
 
+class LeaveRequestCreateBody(BaseModel):
+    """``POST /leave-requests`` (FR-ROS-07)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vertical_id: int = Field(ge=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class LeaveRequestDecisionBody(BaseModel):
+    """``POST /leave-requests/{request_id}/decision`` (FR-ROS-07)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["APPROVED", "DECLINED"]
+    note: str | None = Field(default=None, max_length=500)
+
+
+class AddVolunteerBody(BaseModel):
+    """``POST /team/volunteers`` (FR-ROS-04): name and roll number only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vertical_id: int = Field(ge=1)
+    name: str = Field(min_length=1, max_length=200)
+    roll_number: str = Field(min_length=1, max_length=64)
+
+
 class SystemControlBody(BaseModel):
     """``POST /admin/system/pause|resume`` (owner decision C)."""
 
@@ -412,6 +455,8 @@ _DOMAIN_ERRORS = (
     festival_escalations.FestivalEscalationError,
     notification_delivery.NotificationError,
     team.TeamError,
+    volunteer_roster.VolunteerRosterError,
+    leave_requests.LeaveRequestError,
 )
 
 
@@ -451,7 +496,43 @@ def auth_error(error: auth.AuthError) -> ApiError:
         return ApiError("RATE_LIMITED")
     if error.reason == auth.REASON_INVALID_REQUEST:
         return ApiError("INVALID_REQUEST")
+    if error.reason == auth.REASON_UNKNOWN_PERSON:
+        return ApiError("UNKNOWN_PERSON")
+    if error.reason in {
+        auth.REASON_INACTIVE_PERSON,
+        auth.REASON_UID_MISMATCH,
+        auth.REASON_DEV_LOGIN_DISABLED,
+        auth.REASON_DOMAIN_NOT_ALLOWED,
+        auth.REASON_INVALID_PROVIDER,
+        auth.REASON_EMAIL_NOT_VERIFIED,
+    }:
+        return ApiError("FORBIDDEN")
+    if error.reason == auth.REASON_AUTH_NOT_CONFIGURED:
+        return ApiError("INTERNAL_ERROR")
     return ApiError("UNAUTHENTICATED")
+
+
+_FORWARDING_HEADERS = (
+    "x-forwarded-for",
+    "forwarded",
+    "x-real-ip",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+)
+
+
+def _is_loopback_client(request: Request) -> bool:
+    client = request.client
+    if client is None or not client.host:
+        return False
+    try:
+        return ipaddress.ip_address(client.host).is_loopback
+    except ValueError:
+        return False
+
+
+def _has_forwarding_headers(request: Request) -> bool:
+    return any(header in request.headers for header in _FORWARDING_HEADERS)
 
 
 def _consume_source_attempt(
@@ -557,6 +638,8 @@ def _api_error(error: Exception) -> ApiError:
             festival_announcements.FestivalAnnouncementNotFoundError,
             festival_escalations.FestivalEscalationNotFoundError,
             notification_delivery.NotificationNotFoundError,
+            volunteer_roster.VolunteerRosterNotFoundError,
+            leave_requests.LeaveRequestNotFoundError,
         ),
     ):
         return ApiError("NOT_FOUND")
@@ -572,6 +655,8 @@ def _api_error(error: Exception) -> ApiError:
             festival_escalations.FestivalEscalationAuthorizationError,
             notification_delivery.NotificationAuthorizationError,
             team.TeamAuthorizationError,
+            volunteer_roster.VolunteerRosterAuthorizationError,
+            leave_requests.LeaveRequestAuthorizationError,
         ),
     ):
         return ApiError("FORBIDDEN")
@@ -590,6 +675,8 @@ def _api_error(error: Exception) -> ApiError:
             festival_tasks.FestivalTaskStateError,
             festival_escalations.FestivalEscalationIneligibleError,
             festival_escalations.FestivalEscalationConflictError,
+            volunteer_roster.VolunteerRosterConflictError,
+            leave_requests.LeaveRequestConflictError,
         ),
     ):
         return ApiError("CONFLICT")
@@ -602,6 +689,8 @@ def _api_error(error: Exception) -> ApiError:
             festival_tasks.InvalidFestivalTaskError,
             festival_announcements.InvalidFestivalAnnouncementError,
             festival_escalations.InvalidFestivalEscalationError,
+            volunteer_roster.VolunteerRosterValidationError,
+            leave_requests.LeaveRequestValidationError,
         ),
     ):
         return ApiError("INVALID_REQUEST")
@@ -647,6 +736,15 @@ def _run_mutation(
     Without the header nothing changes. With it, a replay returns the stored
     status and body without calling the service, a different request under the
     same key is a 422 ``IDEMPOTENCY_KEY_REUSED``, and only a 2xx is stored.
+
+    A keyed mutation runs inside one outer ``BEGIN IMMEDIATE`` transaction:
+    the replay lookup, the service's own (savepoint) transaction and the stored
+    response either all commit together or not at all. Serializing keyed
+    writers on the same database also means a concurrent request with the same
+    key waits and then replays the winner instead of executing the work twice.
+    A mapped domain/authorization failure still commits the outer transaction
+    so a denial recorded after the failed service savepoint survives
+    (FR-AUT-06), while the service's own writes were already rolled back.
     """
     raw_key = request.headers.get(idempotency.KEY_HEADER)
     if raw_key is None:
@@ -658,40 +756,77 @@ def _run_mutation(
     digest = idempotency.request_hash(
         request.method, request.url.path, _raw_body(request)
     )
-    try:
-        stored = idempotency.lookup(
-            state.connection,
-            person_id=person.person_id,
-            route_key=operation,
-            key=key,
-            request_hash=digest,
-            now=state.now,
-        )
-    except idempotency.IdempotencyKeyReused as error:
-        raise ApiError("IDEMPOTENCY_KEY_REUSED") from error
-    if stored is not None:
-        return Response(
-            content=stored.body,
-            status_code=stored.status,
-            media_type="application/json",
-        )
-
-    status, payload = _execute(work)
-    body = _canonical(payload)
-    idempotency.store(
-        state.connection,
-        person_id=person.person_id,
-        route_key=operation,
-        key=key,
-        request_hash=digest,
-        status=status,
-        body=body,
-        now=state.now,
-        settings=settings,
-    )
-    return Response(
-        content=body, status_code=status, media_type="application/json"
-    )
+    stored_response: Response | None = None
+    pending_error: ApiError | None = None
+    status = 0
+    body: str | None = None
+    with transaction(state.connection):
+        try:
+            stored = idempotency.lookup(
+                state.connection,
+                person_id=person.person_id,
+                route_key=operation,
+                key=key,
+                request_hash=digest,
+                now=state.now,
+            )
+        except idempotency.IdempotencyKeyReused as error:
+            raise ApiError("IDEMPOTENCY_KEY_REUSED") from error
+        if stored is not None:
+            stored_response = Response(
+                content=stored.body,
+                status_code=stored.status,
+                media_type="application/json",
+            )
+        else:
+            try:
+                status, payload = _execute(work)
+            except ApiError as error:
+                # Commit the outer transaction below to preserve any denial
+                # row recorded in its own savepoint after the failed service
+                # transaction rolled back (FR-AUT-06).
+                pending_error = error
+            else:
+                body = _canonical(payload)
+                stored_now = idempotency.store(
+                    state.connection,
+                    person_id=person.person_id,
+                    route_key=operation,
+                    key=key,
+                    request_hash=digest,
+                    status=status,
+                    body=body,
+                    now=state.now,
+                    settings=settings,
+                )
+                if not stored_now and 200 <= status < 300:
+                    # Another request with the same key committed first (or
+                    # the row is still live). Return the winner's stored
+                    # response rather than this request's body.
+                    try:
+                        winner = idempotency.lookup(
+                            state.connection,
+                            person_id=person.person_id,
+                            route_key=operation,
+                            key=key,
+                            request_hash=digest,
+                            now=state.now,
+                        )
+                    except idempotency.IdempotencyKeyReused as error:
+                        raise ApiError("IDEMPOTENCY_KEY_REUSED") from error
+                    if winner is not None:
+                        stored_response = Response(
+                            content=winner.body,
+                            status_code=winner.status,
+                            media_type="application/json",
+                        )
+    if pending_error is not None:
+        raise pending_error
+    if stored_response is not None:
+        return stored_response
+    if body is None:
+        raise ApiError("INTERNAL_ERROR")
+    return Response(content=body, status_code=status, media_type="application/json")
 
 
 def _raw_body(request: Request) -> bytes:
@@ -778,49 +913,56 @@ def readyz(request: Request) -> Response | dict[str, str]:
     return {"status": "ready"}
 
 
-@router.post("/auth/otp", status_code=202)
-def request_otp(
-    body: OtpRequestBody,
-    request: Request,
-) -> dict[str, str]:
-    """Accept an OTP request. The same 202 is returned for every outcome.
-
-    The response cannot reveal whether the roll number exists, whether the
-    person is active, whether a challenge was created or whether a DM left the
-    building: those outcomes live only in the private ``auth_attempt`` ledger.
-    Only an unusable request value (empty after trimming) is a 422, and that
-    decision is the service's, not the handler's.
-    """
-    with _request_state(request) as state:
-        if not _consume_source_attempt(request, state, kind="OTP_REQUEST"):
-            return {"status": "accepted"}
-        try:
-            auth.request_otp(
-                state.connection,
-                roll_number=body.roll_number,
-                sender=request.app.state.otp_sender,
-                now=state.now,
-                settings=request.app.state.auth_settings,
-            )
-        except auth.AuthError as error:
-            raise auth_error(error) from error
-    return {"status": "accepted"}
-
-
-@router.post("/auth/verify")
-def verify_otp(
-    body: VerifyRequestBody,
+@router.post("/auth/google")
+def google_sign_in(
+    body: GoogleSignInBody,
     request: Request,
 ) -> dict[str, object]:
-    """Exchange a valid code for one session token (returned only here)."""
+    """Exchange a verified Firebase Google ID token for one session token."""
     with _request_state(request) as state:
         if not _consume_source_attempt(request, state, kind="VERIFY"):
             raise ApiError("RATE_LIMITED")
+        fest = request.app.state.fest_settings
+        if not fest.allowed_email_domain or not fest.firebase_project_id:
+            raise ApiError("INTERNAL_ERROR")
         try:
-            session = auth.verify_otp(
+            session = auth.sign_in_with_google(
+                state.connection,
+                id_token=body.id_token,
+                allowed_email_domain=fest.allowed_email_domain,
+                firebase_project_id=fest.firebase_project_id,
+                now=state.now,
+                settings=request.app.state.auth_settings,
+                verifier=request.app.state.google_token_verifier,
+            )
+        except auth.AuthError as error:
+            raise auth_error(error) from error
+        person = auth.authenticate(state.connection, session.token, now=state.now)
+        return session_payload(session, person)
+
+
+@router.post("/auth/dev-login")
+def dev_login(
+    body: DevLoginBody,
+    request: Request,
+) -> dict[str, object]:
+    """Local-only dev login bypass; default off and refused in production."""
+    dev_settings = request.app.state.dev_login_settings
+    if (
+        request.app.state.production
+        or not dev_settings.enabled
+        or not dev_settings.secret
+    ):
+        raise ApiError("FORBIDDEN")
+    if _has_forwarding_headers(request) or not _is_loopback_client(request):
+        raise ApiError("FORBIDDEN")
+    with _request_state(request) as state:
+        try:
+            session = auth.dev_login(
                 state.connection,
                 roll_number=body.roll_number,
-                code=body.code,
+                secret=body.secret,
+                expected_secret=dev_settings.secret,
                 now=state.now,
                 settings=request.app.state.auth_settings,
             )
@@ -844,6 +986,160 @@ def logout(
     return Response(status_code=204)
 
 
+def _discord_oauth_error(error: discord_oauth.DiscordOAuthError) -> ApiError:
+    if error.reason in {
+        discord_oauth.REASON_ALREADY_LINKED,
+        discord_oauth.REASON_DISCORD_TAKEN,
+    }:
+        return ApiError("CONFLICT")
+    if error.reason == discord_oauth.REASON_NOT_GUILD_MEMBER:
+        return ApiError("FORBIDDEN")
+    if error.reason == discord_oauth.REASON_NOT_CONFIGURED:
+        return ApiError("INTERNAL_ERROR")
+    return ApiError("INVALID_REQUEST")
+
+
+@router.get("/auth/discord/start")
+def discord_oauth_start(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, str]:
+    """Start optional Discord OAuth2 linking (single-use 10-min state)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "DISCORD_OAUTH_START")
+        fest = request.app.state.fest_settings
+        if not fest.public_base_url:
+            raise ApiError("INTERNAL_ERROR")
+        try:
+            result = discord_oauth.start_link(
+                state.connection,
+                person_id=person.person_id,
+                public_base_url=fest.public_base_url,
+                settings=request.app.state.discord_integration_settings,
+                now=state.now,
+            )
+        except discord_oauth.DiscordOAuthError as error:
+            raise _discord_oauth_error(error) from error
+    return {
+        "authorize_url": result.authorize_url,
+        "expires_at": result.expires_at,
+    }
+
+
+@router.get("/auth/discord/callback", response_class=HTMLResponse)
+def discord_oauth_callback(
+    request: Request,
+    code: str = Query(min_length=1, max_length=512),
+    state_token: str = Query(alias="state", min_length=1, max_length=512),
+) -> HTMLResponse:
+    """Discord OAuth2 callback returning an explicit confirmation page."""
+    with _request_state(request) as state:
+        fest = request.app.state.fest_settings
+        if not fest.public_base_url:
+            raise ApiError("INTERNAL_ERROR")
+        try:
+            conf = discord_oauth.handle_callback(
+                state.connection,
+                state=state_token,
+                code=code,
+                public_base_url=fest.public_base_url,
+                settings=request.app.state.discord_integration_settings,
+                now=state.now,
+                client=request.app.state.discord_oauth_client,
+            )
+        except discord_oauth.DiscordOAuthError as error:
+            raise _discord_oauth_error(error) from error
+    safe_name = html.escape(conf.asec_name)
+    safe_roll = html.escape(conf.roll_number)
+    safe_token = html.escape(conf.confirm_token)
+    page = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>Confirm Discord Link</title></head><body>"
+        "<h1>Confirm Discord Link</h1>"
+        f"<p>Link this Discord account to <strong>{safe_name}</strong>"
+        f" (roll number: <code>{safe_roll}</code>)?</p>"
+        "<form method='post' action='/auth/discord/confirm'>"
+        f"<input type='hidden' name='confirm_token' value='{safe_token}'/>"
+        "<button type='submit'>Confirm link</button>"
+        "</form></body></html>"
+    )
+    return HTMLResponse(content=page, status_code=200)
+
+
+@router.post("/auth/discord/confirm", response_class=HTMLResponse)
+def discord_oauth_confirm(
+    request: Request,
+) -> HTMLResponse:
+    """Finalize Discord linking after explicit confirmation."""
+    raw = _raw_body(request)
+    confirm_token = ""
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("confirm_token"), str):
+                confirm_token = data["confirm_token"]
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ApiError("INVALID_REQUEST") from error
+    else:
+        parsed = parse_qs(raw.decode("utf-8", errors="replace"))
+        values = parsed.get("confirm_token")
+        if values:
+            confirm_token = values[0]
+    if not confirm_token or len(confirm_token) > 512:
+        raise ApiError("INVALID_REQUEST")
+    with _request_state(request) as state:
+        try:
+            discord_oauth.confirm_link(
+                state.connection,
+                confirm_token=confirm_token,
+                now=state.now,
+            )
+        except discord_oauth.DiscordOAuthError as error:
+            raise _discord_oauth_error(error) from error
+    page = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        "<title>Discord Linked</title></head><body>"
+        "<h1>Discord account linked</h1>"
+        "<p>You can return to the ASEC app now.</p>"
+        "</body></html>"
+    )
+    return HTMLResponse(content=page, status_code=200)
+
+
+@router.post("/discord/interactions")
+def discord_interactions_endpoint(
+    request: Request,
+) -> dict[str, Any]:
+    """OD-F-6 / EIR-06: verified Discord /task slash-command interactions endpoint."""
+    settings = request.app.state.discord_integration_settings
+    if not settings.public_key:
+        raise ApiError("INTERNAL_ERROR")
+    signature = request.headers.get("x-signature-ed25519", "")
+    timestamp = request.headers.get("x-signature-timestamp", "")
+    raw_body = _raw_body(request)
+    if not signature or not timestamp or not discord_interactions.verify_discord_signature(
+        public_key_hex=settings.public_key,
+        signature_hex=signature,
+        timestamp=timestamp,
+        body=raw_body,
+    ):
+        raise ApiError("UNAUTHENTICATED")
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ApiError("INVALID_REQUEST") from error
+    if not isinstance(payload, dict):
+        raise ApiError("INVALID_REQUEST")
+    with _request_state(request) as state:
+        return discord_interactions.handle_interaction(
+            state.connection,
+            payload=payload,
+            configured_guild_id=settings.guild_id,
+            now=state.now,
+        )
+
+
 @router.get("/me")
 def me(
     request: Request,
@@ -861,38 +1157,78 @@ def me(
     return {"person": self_person_payload(record, fields)}
 
 
+@router.post("/me/phone")
+def update_my_phone(
+    body: PhoneUpdateBody,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, str]:
+    """FR-ROS-08: save caller's phone (default +91), unique among active people."""
+    raw = body.phone.strip().replace(" ", "").replace("-", "")
+    if not raw.startswith("+"):
+        if raw.startswith("0") and len(raw) == 11:
+            raw = "+91" + raw[1:]
+        elif len(raw) == 10 and raw.isdigit():
+            raw = "+91" + raw
+        else:
+            raw = "+" + raw
+    digits = raw[1:]
+    if not digits.isdigit() or not (7 <= len(digits) <= 15):
+        raise ApiError("INVALID_REQUEST")
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "ME_PHONE_UPDATE")
+        with transaction(state.connection):
+            collision = state.connection.execute(
+                "SELECT id FROM person"
+                " WHERE active = 1 AND phone = ? AND id != ?",
+                (raw, person.person_id),
+            ).fetchone()
+            if collision is not None:
+                raise ApiError("CONFLICT")
+            state.connection.execute(
+                "UPDATE person SET phone = ? WHERE id = ?",
+                (raw, person.person_id),
+            )
+    return {"phone": raw}
+
+
 @router.get("/me/manager")
 def me_manager(
     request: Request,
     person: PersonDep,
 ) -> dict[str, object]:
-    """The caller's direct manager, or ``null`` while none is active.
+    """One direct-manager entry per vertical the caller belongs to (OD-F-1).
 
-    Role-agnostic by design: the reporting line, not the role, decides whether
-    there is a manager. Exception (d) of NFR-SEC-03 lets the payload carry the
-    manager's contact details; the row is emitted only while it is active.
+    Exception (d) of NFR-SEC-03 lets each entry carry that vertical manager's
+    contact details; deactivated managers are returned as ``null``.
     """
+    entries: list[dict[str, object]] = []
     with _request_state(request) as state:
         _authorize(state.connection, person, "ME_MANAGER")
-        manager_id = visibility.direct_manager(
-            state.connection, person.person_id
-        )
-        manager = None
-        fields: frozenset[str] = frozenset()
-        if manager_id is not None:
-            row = state.connection.execute(
-                "SELECT active FROM person WHERE id = ?", (manager_id,)
-            ).fetchone()
-            if row is not None and int(row["active"]) == 1:
-                manager = visibility.person_record(
-                    state.connection, manager_id
-                )
-                fields = visibility.visible_fields(
-                    state.connection, person, manager_id
-                )
-    if manager is None:  # no reporting edge, or the manager is deactivated
-        return {"manager": None}
-    return {"manager": visible_person_payload(manager, fields)}
+        for edge in visibility.direct_managers(state.connection, person.person_id):
+            manager_payload: dict[str, object] | None = None
+            if edge.manager_person_id is not None:
+                row = state.connection.execute(
+                    "SELECT active FROM person WHERE id = ?",
+                    (edge.manager_person_id,),
+                ).fetchone()
+                if row is not None and int(row["active"]) == 1:
+                    manager = visibility.person_record(
+                        state.connection, edge.manager_person_id
+                    )
+                    if manager is not None:
+                        fields = visibility.visible_fields(
+                            state.connection, person, edge.manager_person_id
+                        )
+                        manager_payload = visible_person_payload(manager, fields)
+            entries.append(
+                {
+                    "vertical_id": edge.vertical_id,
+                    "vertical_name": edge.vertical_name,
+                    "manager": manager_payload,
+                }
+            )
+    return {"managers": entries}
 
 
 @router.get("/privacy-notice")
@@ -1314,7 +1650,9 @@ def list_festival_task_assignees(
     """FC-only read of active Head/FCO identities without contact fields."""
     with _request_state(request) as state:
         _authorize(state.connection, person, "FESTIVAL_TASK_ASSIGNEES")
-        assignees = festival_tasks.list_assignable_people(state.connection)
+        assignees = festival_tasks.list_assignable_people(
+            state.connection, actor_person_id=person.person_id
+        )
     return {"assignees": assignees}
 
 
@@ -2026,6 +2364,7 @@ def mark_notification_read(
                         state.connection,
                         notification_id,
                         person_id=person.person_id,
+                        now=state.now,
                     ),
                 },
             )
@@ -2140,6 +2479,156 @@ def team_overview(
             )
         )
     return payload
+
+
+@router.post("/team/volunteers", status_code=201)
+def add_team_volunteer(
+    body: AddVolunteerBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-04: AH adds a volunteer (name and roll number only) to own vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VOLUNTEER_ADD")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = volunteer_roster.add_volunteer(
+                state.connection,
+                actor_person_id=person.person_id,
+                vertical_id=body.vertical_id,
+                name=body.name,
+                roll_number=body.roll_number,
+                now=state.now,
+            )
+            return 201, {
+                "person_id": result.person_id,
+                "name": result.name,
+                "roll_number": result.roll_number,
+                "vertical_id": result.vertical_id,
+                "attached_existing": result.attached_existing,
+                "reactivated": result.reactivated,
+                "google_display_name": result.google_display_name,
+            }
+
+        return _run_mutation(request, state, person, "VOLUNTEER_ADD", work)
+
+
+@router.delete("/team/volunteers/{person_id}")
+def remove_team_volunteer(
+    person_id: int,
+    vertical_id: Annotated[int, Query(ge=1)],
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-05: AH removes their own volunteer from one vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VOLUNTEER_REMOVE", person_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            result = volunteer_roster.remove_volunteer_from_vertical(
+                state.connection,
+                actor_person_id=person.person_id,
+                person_id=person_id,
+                vertical_id=vertical_id,
+                now=state.now,
+            )
+            return 200, {
+                "person_id": result.person_id,
+                "vertical_id": result.vertical_id,
+                "unassigned_task_ids": list(result.unassigned_task_ids),
+                "deactivated": result.deactivated,
+            }
+
+        return _run_mutation(request, state, person, "VOLUNTEER_REMOVE", work)
+
+
+def _leave_request_payload(view: leave_requests.LeaveRequestView) -> dict[str, object]:
+    return {
+        "id": view.id,
+        "person_id": view.person_id,
+        "person_name": view.person_name,
+        "vertical_id": view.vertical_id,
+        "vertical_name": view.vertical_name,
+        "manager_id": view.manager_id,
+        "status": view.status,
+        "reason": view.reason,
+        "requested_at": view.requested_at,
+        "decided_by": view.decided_by,
+        "decided_at": view.decided_at,
+        "decision_note": view.decision_note,
+    }
+
+
+@router.post("/leave-requests", status_code=201)
+def create_leave_request(
+    body: LeaveRequestCreateBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-07: volunteer requests to leave one vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "LEAVE_REQUEST_CREATE")
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = leave_requests.create_leave_request(
+                state.connection,
+                actor_person_id=person.person_id,
+                vertical_id=body.vertical_id,
+                reason=body.reason,
+                now=state.now,
+            )
+            return 201, {"leave_request": _leave_request_payload(view)}
+
+        return _run_mutation(request, state, person, "LEAVE_REQUEST_CREATE", work)
+
+
+@router.get("/leave-requests")
+def list_leave_requests(
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FR-ROS-07: volunteer sees own; AH sees pending requests to decide."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "LEAVE_REQUEST_LIST")
+        _status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "leave_requests": [
+                        _leave_request_payload(v)
+                        for v in leave_requests.list_leave_requests(
+                            state.connection, actor_person_id=person.person_id
+                        )
+                    ]
+                },
+            )
+        )
+    return payload
+
+
+@router.post("/leave-requests/{request_id}/decision")
+def decide_leave_request(
+    request_id: int,
+    body: LeaveRequestDecisionBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """FR-ROS-07: AH approves or declines a volunteer's leave request."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "LEAVE_REQUEST_DECIDE", request_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            view = leave_requests.decide_leave_request(
+                state.connection,
+                actor_person_id=person.person_id,
+                request_id=request_id,
+                decision=body.decision,
+                note=body.note,
+                now=state.now,
+            )
+            return 200, {"leave_request": _leave_request_payload(view)}
+
+        return _run_mutation(request, state, person, "LEAVE_REQUEST_DECIDE", work)
 
 
 @router.get("/team/{person_id}/members")
@@ -2312,6 +2801,11 @@ def admin_evaluation_export(
                             state.connection,
                             actor_person_id=person.person_id,
                             config=request.app.state.config,
+                            consent_policy=privacy.consent_policy_from_notice(
+                                request.app.state.privacy_notice,
+                                festival_id=request.app.state.festival_id,
+                                required=True,
+                            ),
                         )
                     ]
                 },

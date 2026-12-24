@@ -111,9 +111,16 @@ export interface MeResponse {
   person: Person;
 }
 
-/** `GET /me/manager`; manager is null when no active direct manager exists. */
-export interface ManagerResponse {
+/** One vertical membership and its direct manager (OD-F-1). */
+export interface VerticalManagerEntry {
+  vertical_id: number;
+  vertical_name: string;
   manager: Person | null;
+}
+
+/** `GET /me/manager`; returns one entry per vertical the caller belongs to. */
+export interface ManagerResponse {
+  managers: VerticalManagerEntry[];
 }
 
 export interface ConsentStatusResponse {
@@ -146,7 +153,8 @@ export interface Person {
   name: string;
   role: string;
   vertical_ids: number[];
-  phone?: string;
+  phone?: string | null;
+  discord_linked?: boolean;
 }
 
 /**
@@ -219,8 +227,37 @@ export interface MyAssignment {
   assigned_by?: { person_id: number; name: string; role: string };
 }
 
-export interface TeamMember { person_id: number; name: string; role: string }
+export interface TeamMember {
+  person_id: number;
+  name: string;
+  role: string;
+  google_display_name?: string | null;
+  phone?: string | null;
+}
 export interface TeamResponse { members: TeamMember[] }
+
+export interface AddVolunteerRequest {
+  vertical_id: number;
+  name: string;
+  roll_number: string;
+}
+
+export interface AddVolunteerResponse {
+  person_id: number;
+  name: string;
+  roll_number: string;
+  vertical_id: number;
+  attached_existing: boolean;
+  reactivated: boolean;
+  google_display_name: string | null;
+}
+
+export interface RemoveVolunteerResponse {
+  person_id: number;
+  vertical_id: number;
+  unassigned_task_ids: number[];
+  deactivated: boolean;
+}
 
 /** CR1: active AH id/name pairs of one vertical, for assignee selection only. */
 export interface AhSummary { person_id: number; name: string }
@@ -902,6 +939,7 @@ export interface CreateTaskRequest {
   description: string;
   assignee_person_ids: number[];
   people_needed?: number;
+  people_needed_unlimited?: boolean;
   responsible_vertical_id?: number;
   request_message?: string;
 }
@@ -996,17 +1034,21 @@ export const STATUS = {
  * and an unknown roll number alike, while `/me` and `/auth/logout` answer 401
  * for an unknown, expired or revoked token.
  */
+export interface GoogleSignInRequest {
+  id_token: string;
+}
+
 export const ENDPOINTS = {
-  requestOtp: {
+  googleSignIn: {
     method: 'POST',
-    path: '/auth/otp',
-    operation: 'request_otp_auth_otp_post',
+    path: '/auth/google',
+    operation: 'google_sign_in_auth_google_post',
     sessionBearing: false,
   },
-  verifyOtp: {
+  devLogin: {
     method: 'POST',
-    path: '/auth/verify',
-    operation: 'verify_otp_auth_verify_post',
+    path: '/auth/dev-login',
+    operation: 'dev_login_auth_dev_login_post',
     sessionBearing: false,
   },
   logout: {
@@ -1025,6 +1067,12 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/me/manager',
     operation: 'me_manager_me_manager_get',
+    sessionBearing: true,
+  },
+  updateMyPhone: {
+    method: 'POST',
+    path: '/me/phone',
+    operation: 'update_my_phone_me_phone_post',
     sessionBearing: true,
   },
   meConsent: {
@@ -1315,6 +1363,12 @@ export const ENDPOINTS = {
   team: { method: 'GET', path: '/team', operation: 'team_overview_team_get', sessionBearing: true },
   teamMembers: { method: 'GET', path: '/team/{person_id}/members', operation: 'team_members_team__person_id__members_get', sessionBearing: true },
   teamPersonTasks: { method: 'GET', path: '/team/{person_id}/tasks', operation: 'team_person_tasks_team__person_id__tasks_get', sessionBearing: true },
+  addVolunteer: { method: 'POST', path: '/team/volunteers', operation: 'add_team_volunteer_team_volunteers_post', sessionBearing: true },
+  removeVolunteer: { method: 'DELETE', path: '/team/volunteers/{person_id}', operation: 'remove_team_volunteer_team_volunteers__person_id__delete', sessionBearing: true },
+  createLeaveRequest: { method: 'POST', path: '/leave-requests', operation: 'create_leave_request_leave_requests_post', sessionBearing: true },
+  listLeaveRequests: { method: 'GET', path: '/leave-requests', operation: 'list_leave_requests_leave_requests_get', sessionBearing: true },
+  decideLeaveRequest: { method: 'POST', path: '/leave-requests/{request_id}/decision', operation: 'decide_leave_request_leave_requests__request_id__decision_post', sessionBearing: true },
+  discordOAuthStart: { method: 'GET', path: '/auth/discord/start', operation: 'discord_oauth_start_auth_discord_start_get', sessionBearing: true },
 } as const;
 
 export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];

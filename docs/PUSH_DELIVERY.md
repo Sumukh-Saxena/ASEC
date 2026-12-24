@@ -13,11 +13,19 @@ what has and has not been verified against the real service.
 
 One tick:
 
-1. recovers rows left `SENDING` by a crashed process (recorded as a lost send);
-2. claims eligible `PENDING`/`FAILED` rows in one transaction;
+1. recovers stale `SENDING` claims left by a crashed process (a live claim is protected by its `claimed_at` lease);
+2. claims eligible `PENDING`/`FAILED` rows in one transaction and records `claimed_at`;
 3. renders each notification from current domain state;
 4. sends it through FCM with no transaction open;
-5. writes the attempt and the new state (`SENT`, `FAILED`, `EXHAUSTED`).
+5. writes the attempt and the new state (`SENT`, `FAILED`, `EXHAUSTED`) only while this worker still owns the claim.
+
+A `SENDING` claim is leased: the row records when it was claimed and is not
+recovered while the lease is live (`NOTIFICATION_CLAIM_LEASE_SECONDS`, default
+300 seconds). Only after the lease expires does recovery return an ambiguous row
+to `PENDING` with a `WORKER_CRASH_AFTER_SEND` attempt; an old worker whose lease
+expired cannot overwrite the new claim. Delivery remains at-least-once because
+the provider call happens outside the transaction, so keep the lease longer than
+the provider call timeout.
 
 `--once` runs exactly one tick and exits. Without `--once` the process waits
 `WORKER_INTERVAL_SECONDS` after a success and retries failed ticks with the
@@ -105,7 +113,9 @@ new empty database.
 A second `deliver` against the same database exits 2 with
 `deliver is already running against this database`. The lock is released on
 normal exit, Ctrl+C and process death; the marker file may remain and is safe to
-leave in place. Do not run `deliver` and another delivery hook against the same
+leave in place. The claim lease prevents resetting a live `SENDING` row, but it
+does not replace the lock: after a lease expires an ambiguous send can still be
+retried. Do not run `deliver` and another delivery hook against the same
 database at the same time.
 
 ## Pause switch

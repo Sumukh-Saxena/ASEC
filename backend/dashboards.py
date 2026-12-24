@@ -277,17 +277,20 @@ def _task_progress_view(
 def _review_queue(
     connection: sqlite3.Connection, person_id: int
 ) -> tuple[ReviewQueueItem, ...]:
-    """Pending proposals whose reviewer (the primary sender) is ``person_id``.
+    """Proposals awaiting a reviewer decision whose primary sender is ``person_id``.
 
-    Phase 6 routes review by the primary message's sender, so this selects the
-    same rows the review route would authorize, without content.
+    An edit moves a proposal to ``EDITED`` without deciding it (FR-REV-01), so
+    both open states belong in the queue (FR-REV-03/04, FR-UI-03). Phase 6
+    routes review by the primary message's sender, so this selects the same
+    rows the review route would authorize, without content.
     """
     rows = connection.execute(
         "SELECT p.id AS proposal_id, p.ptype, p.description,"
         " p.source_vertical_id, p.generated_at"
         " FROM proposal AS p"
         " JOIN source_message AS m ON m.id = p.primary_message_id"
-        " WHERE p.review_state = 'PENDING' AND m.sender_person_id = ?"
+        " WHERE p.review_state IN ('PENDING', 'EDITED')"
+        " AND m.sender_person_id = ?"
         " ORDER BY p.id",
         (person_id,),
     ).fetchall()
@@ -519,8 +522,10 @@ def ah_dashboard(
     volunteers = _people(
         connection,
         actor,
-        "SELECT p.id FROM person AS p WHERE p.active = 1"
-        " AND p.reports_to = ? AND lower(trim(p.role)) = 'volunteer'"
+        "SELECT DISTINCT p.id FROM person AS p"
+        " JOIN person_vertical AS pv ON pv.person_id = p.id"
+        " WHERE p.active = 1 AND pv.reports_to = ?"
+        " AND lower(trim(p.role)) = 'volunteer'"
         " ORDER BY p.id",
         (actor.person_id,),
     )

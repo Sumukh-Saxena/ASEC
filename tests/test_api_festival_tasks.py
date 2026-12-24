@@ -55,7 +55,7 @@ def _global_person(
     try:
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
-            " reports_to, active, roll_number) VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+            " active, roll_number) VALUES (?, ?, ?, ?, ?, 1, ?)",
             (
                 person_id,
                 name,
@@ -480,6 +480,28 @@ def test_status_is_assignee_only_and_transitions_are_validated(
     assert _status(harness, HEAD2_ROLL, task_id, "IN_PROGRESS").status == 200
     assert _status(harness, HEAD2_ROLL, task_id, "IN_PROGRESS").status == 409
     assert _status(harness, HEAD2_ROLL, task_id, "NOT_STARTED").status == 409
+
+
+def test_festival_task_ownership_refusals_are_recorded(tmp_path: Path) -> None:
+    """FR-AUT-06: service-level ownership refusals leave an audit row."""
+    harness = _harness(tmp_path)
+    task_id = _create(harness, FC_ROLL, HEAD2_ID).json()["festival_task"]["id"]
+
+    assert _status(harness, HEAD_ROLL, task_id, "IN_PROGRESS").status == 403
+    assert _cancel(harness, FC2_ROLL, task_id).status == 403
+
+    rows = query(
+        harness.database,
+        "SELECT operation, subject_type, subject_id, reason"
+        " FROM authorization_denial ORDER BY id",
+    )
+    assert [
+        (row["operation"], row["subject_type"], row["subject_id"], row["reason"])
+        for row in rows
+    ] == [
+        ("FESTIVAL_TASK_STATUS", "FESTIVAL_TASK", task_id, "NOT_ASSIGNEE"),
+        ("FESTIVAL_TASK_CANCEL", "FESTIVAL_TASK", task_id, "NOT_ASSIGNER"),
+    ]
 
 
 def test_fc_cancels_unfinished_own_task_and_notifies_assignee(

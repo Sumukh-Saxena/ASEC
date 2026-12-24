@@ -1,9 +1,12 @@
 import { ApiClient } from './api/client';
 import {
+  AddVolunteerRequest,
+  AddVolunteerResponse,
   ENDPOINTS,
   Endpoint,
   PersonTasksResponse,
   personTasksPath,
+  RemoveVolunteerResponse,
   TeamResponse,
 } from './api/contract';
 import { ApiError } from './api/errors';
@@ -38,10 +41,30 @@ function isPersonTasks(value: unknown): value is PersonTasksResponse {
   );
 }
 
+export interface LeaveRequestItem {
+  id: number;
+  person_id: number;
+  person_name: string;
+  vertical_id: number;
+  vertical_name: string;
+  manager_id: number;
+  status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'CLOSED';
+  reason: string | null;
+  requested_at: string;
+  decided_by: number | null;
+  decided_at: string | null;
+  decision_note: string | null;
+}
+
 export interface TeamApi {
   overview(token: string): Promise<TeamResponse>;
   members(token: string, ahPersonId: number): Promise<TeamResponse>;
   tasks(token: string, personId: number): Promise<PersonTasksResponse>;
+  addVolunteer?(token: string, body: AddVolunteerRequest): Promise<AddVolunteerResponse>;
+  removeVolunteer?(token: string, personId: number, verticalId: number): Promise<RemoveVolunteerResponse>;
+  listLeaveRequests?(token: string): Promise<{ leave_requests: LeaveRequestItem[] }>;
+  createLeaveRequest?(token: string, verticalId: number, reason?: string): Promise<{ leave_request: LeaveRequestItem }>;
+  decideLeaveRequest?(token: string, requestId: number, decision: 'APPROVED' | 'DECLINED', note?: string): Promise<{ leave_request: LeaveRequestItem }>;
 }
 
 export class HttpTeamApi implements TeamApi {
@@ -67,5 +90,64 @@ export class HttpTeamApi implements TeamApi {
     const response = await this.client.get<unknown>(endpoint, { token });
     if (!isPersonTasks(response)) throw new ApiError('unexpected_body');
     return response;
+  }
+
+  async addVolunteer(token: string, body: AddVolunteerRequest): Promise<AddVolunteerResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.addVolunteer, { token, body });
+    if (!isRecord(response) || !isNumber(response.person_id) || !isString(response.name)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response as unknown as AddVolunteerResponse;
+  }
+
+  async removeVolunteer(token: string, personId: number, verticalId: number): Promise<RemoveVolunteerResponse> {
+    const endpoint = {
+      ...ENDPOINTS.removeVolunteer,
+      path: `/team/volunteers/${personId}?vertical_id=${encodeURIComponent(String(verticalId))}`,
+    } as unknown as Endpoint;
+    const response = await this.client.request<unknown>(endpoint, { token });
+    if (!isRecord(response) || !isNumber(response.person_id)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response as unknown as RemoveVolunteerResponse;
+  }
+
+  async listLeaveRequests(token: string): Promise<{ leave_requests: LeaveRequestItem[] }> {
+    const response = await this.client.get<unknown>(ENDPOINTS.listLeaveRequests, { token });
+    if (!isRecord(response) || !Array.isArray(response.leave_requests)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response as unknown as { leave_requests: LeaveRequestItem[] };
+  }
+
+  async createLeaveRequest(token: string, verticalId: number, reason?: string): Promise<{ leave_request: LeaveRequestItem }> {
+    const response = await this.client.post<unknown>(ENDPOINTS.createLeaveRequest, {
+      token,
+      body: { vertical_id: verticalId, ...(reason ? { reason } : {}) },
+    });
+    if (!isRecord(response) || !isRecord(response.leave_request)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response as unknown as { leave_request: LeaveRequestItem };
+  }
+
+  async decideLeaveRequest(
+    token: string,
+    requestId: number,
+    decision: 'APPROVED' | 'DECLINED',
+    note?: string,
+  ): Promise<{ leave_request: LeaveRequestItem }> {
+    const endpoint = {
+      ...ENDPOINTS.decideLeaveRequest,
+      path: `/leave-requests/${requestId}/decision`,
+    } as unknown as Endpoint;
+    const response = await this.client.post<unknown>(endpoint, {
+      token,
+      body: { decision, ...(note ? { note } : {}) },
+    });
+    if (!isRecord(response) || !isRecord(response.leave_request)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response as unknown as { leave_request: LeaveRequestItem };
   }
 }

@@ -578,3 +578,103 @@ def test_an_announcement_has_no_target(conn: sqlite3.Connection) -> None:
     )
 
     assert render_notification(conn, notification_id).deep_link is None
+
+
+def test_festival_task_notifications_link_to_the_recipient_view(
+    conn: sqlite3.Connection,
+) -> None:
+    conn.execute(
+        "INSERT INTO festival_task"
+        " (id, assigner_person_id, assignee_person_id, description, status,"
+        "  created_at, updated_at)"
+        " VALUES (1, 1, 3, 'Prepare the festival desk', 'NOT_STARTED', ?, ?)",
+        (CREATED_AT, CREATED_AT),
+    )
+
+    def add_festival_notice(event_type: str, recipient_id: int, key: str) -> int:
+        cursor = conn.execute(
+            "INSERT INTO notification"
+            " (event_type, recipient_person_id, dedupe_key, festival_task_id,"
+            "  delivery_state, created_at)"
+            " VALUES (?, ?, ?, 1, 'PENDING', ?)",
+            (event_type, recipient_id, key, CREATED_AT),
+        )
+        return int(cursor.lastrowid or 0)
+
+    assigned = add_festival_notice("FESTIVAL_TASK_ASSIGNED", 3, "assigned")
+    changed_by_assigner = add_festival_notice(
+        "FESTIVAL_TASK_STATUS_CHANGED", 1, "changed-by-assigner"
+    )
+    changed_by_assignee = add_festival_notice(
+        "FESTIVAL_TASK_STATUS_CHANGED", 3, "changed-by-assignee"
+    )
+
+    assert render_notification(conn, assigned).deep_link == (
+        "/festival-tasks/assigned-to-me/1"
+    )
+    assert render_notification(conn, changed_by_assigner).deep_link == (
+        "/festival-tasks/assigned-by-me/1"
+    )
+    assert render_notification(conn, changed_by_assignee).deep_link == (
+        "/festival-tasks/assigned-to-me/1"
+    )
+
+
+def test_roster_and_leave_notifications_render_their_app_destinations(
+    conn: sqlite3.Connection,
+) -> None:
+    _seed_task_one(conn)
+    shared = conn.execute(
+        "INSERT INTO notification"
+        " (event_type, recipient_person_id, dedupe_key, subject_person_id,"
+        "  delivery_state, created_at)"
+        " VALUES ('VOLUNTEER_SHARED_VERTICAL', 2, 'shared', 3, 'PENDING', ?)",
+        (CREATED_AT,),
+    )
+    removed = _task_notification(
+        conn,
+        event_type="ASSIGNEE_REMOVED_FROM_VERTICAL",
+        recipient_person_id=2,
+    )
+    conn.execute(
+        "INSERT INTO vertical_leave_request"
+        " (id, person_id, vertical_id, manager_id, status, requested_at)"
+        " VALUES (1, 3, 1, 2, 'PENDING', ?)",
+        (CREATED_AT,),
+    )
+    leave_created = conn.execute(
+        "INSERT INTO notification"
+        " (event_type, recipient_person_id, dedupe_key, leave_request_id,"
+        "  delivery_state, created_at)"
+        " VALUES ('LEAVE_REQUEST_CREATED', 2, 'leave-created', 1, 'PENDING', ?)",
+        (CREATED_AT,),
+    )
+    conn.execute(
+        "UPDATE vertical_leave_request"
+        " SET status = 'DECLINED', decided_by = 2, decided_at = ? WHERE id = 1",
+        (CREATED_AT,),
+    )
+    leave_decided = conn.execute(
+        "INSERT INTO notification"
+        " (event_type, recipient_person_id, dedupe_key, leave_request_id,"
+        "  delivery_state, created_at)"
+        " VALUES ('LEAVE_REQUEST_DECIDED', 3, 'leave-decided', 1, 'PENDING', ?)",
+        (CREATED_AT,),
+    )
+
+    views = [
+        render_notification(conn, int(shared.lastrowid or 0)),
+        render_notification(conn, removed),
+        render_notification(conn, int(leave_created.lastrowid or 0)),
+        render_notification(conn, int(leave_decided.lastrowid or 0)),
+    ]
+    assert [view.deep_link for view in views] == [
+        "/team",
+        "/tasks/1",
+        "/team",
+        "/settings",
+    ]
+    assert "Volunteer One" in views[0].body
+    assert "clip the wires" in views[1].body
+    assert "requested to leave Logistics" in views[2].body
+    assert "DECLINED" in views[3].body

@@ -103,14 +103,42 @@ dependency is needed:
 python -m pytest tests/test_ai_settings.py
 ```
 
-To serve a local model, set, for example:
+To run a local model, start the standalone model service and point the backend
+at it. Fake mode needs no model or network access:
+
+```sh
+python -m model_service serve                 # fake mode: model_id fake-model
+```
 
 ```sh
 AI_BASE_URL=http://127.0.0.1:9000
-AI_MODEL_ID=local-model
-AI_PROMPT_VERSION=prompt-v1
+AI_MODEL_ID=fake-model
+AI_PROMPT_VERSION=prompt-v2
 ```
 
-and leave `AI_API_KEY` unset if the local endpoint needs no credential. The
-worker logs `AI mode=FULL ...` once at startup. With the variables absent the
-same worker logs `AI mode=OFF ...` and makes no model call.
+`AI_MODEL_ID` must equal the service's reported model id
+(`MODEL_SERVICE_FAKE_MODEL_ID` in fake mode or `MODEL_SERVICE_OLLAMA_MODEL` in
+Ollama mode) and `AI_PROMPT_VERSION` must equal `MODEL_SERVICE_PROMPT_VERSION`
+(the service rejects other prompt versions with HTTP 400). Leave `AI_API_KEY`
+unset unless `MODEL_SERVICE_API_KEY` is set, in which case both must match. See
+[`MODEL_SERVICE.md`](MODEL_SERVICE.md) for Ollama setup, the service environment
+variables and prompt versioning. The worker logs `AI mode=FULL ...` once at
+startup. With the variables absent the same worker logs `AI mode=OFF ...` and
+makes no model call.
+
+## Privacy boundary and local evaluation
+
+The worker's `HttpModelAdapter` masks personal-data shapes and rejects raw
+Discord identifiers before calling the service. The local evaluation CLIs
+(`try`, `compare`, `realcheck`) and the standalone service share the same
+privacy boundary (`model_service/privacy.py`): PII shapes including institute
+roll numbers are masked before every model call, raw Discord identifiers are
+rejected, source inputs are never mutated, and persisted reports/state/diagnostics
+redact free text including model-generated summaries and rendered metadata.
+The `compare` and `realcheck` checkpoints are v2, kind-tagged files keyed by
+the full sanitized request/cache identity, and failed calls are never cached or
+reused. See [`MODEL_SERVICE.md`](MODEL_SERVICE.md#privacy-boundary) and
+[`MODEL_SERVICE.md`](MODEL_SERVICE.md#known-limitation-evaluation-instructions-differ-from-production)
+for the request boundary and the known `DEFAULT_INSTRUCTIONS` divergence
+between evaluation requests and production `CLASSIFICATION_POLICY`/
+`PROPOSAL_PROMPT` instructions.

@@ -37,6 +37,7 @@ from backend.notification_events import (
     EVENT_ANNOUNCEMENT,
     EVENT_ASSIGNEE_ACCEPTED,
     EVENT_ASSIGNEE_DENIED,
+    EVENT_ASSIGNEE_REMOVED_FROM_VERTICAL,
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_CROSS_VERTICAL_REQUEST,
     EVENT_FCO_COORDINATION_NUDGE,
@@ -45,6 +46,8 @@ from backend.notification_events import (
     EVENT_FESTIVAL_TASK_ASSIGNED,
     EVENT_FESTIVAL_TASK_STATUS_CHANGED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
+    EVENT_LEAVE_REQUEST_CREATED,
+    EVENT_LEAVE_REQUEST_DECIDED,
     EVENT_OPEN_TASK_AVAILABLE,
     EVENT_PROPOSAL_READY,
     EVENT_TASK_ASSIGNED,
@@ -52,6 +55,7 @@ from backend.notification_events import (
     EVENT_TASK_DECLINED,
     EVENT_TASK_EDITED,
     EVENT_TASK_REASSIGNED,
+    EVENT_VOLUNTEER_SHARED_VERTICAL,
     EVENT_WORK_COMPLETED,
     announcement_key,
     stage_notification,
@@ -478,7 +482,8 @@ def _notification_row(
     row = connection.execute(
         "SELECT n.id, n.event_type, n.recipient_person_id, n.dedupe_key, n.proposal_id,"
         " n.task_id, n.approval_request_id, n.announcement_id,"
-        " n.festival_task_id, n.festival_task_history_id,"
+        " n.festival_task_id, n.festival_task_history_id, n.leave_request_id,"
+        " n.subject_person_id,"
         " n.delivery_state, n.created_at, r.read_at"
         " FROM notification AS n"
         " LEFT JOIN notification_read AS r ON r.notification_id = n.id"
@@ -874,16 +879,28 @@ def _render_event(
         task = _subject_row(
             connection, "festival_task", int(row["festival_task_id"])
         )
+        if recipient_id != int(task["assignee_person_id"]):
+            raise NotificationRenderError(
+                f"festival task notification {int(row['id'])} recipient is not its assignee"
+            )
         return (
             "Festival task assigned",
             f"Festival task assigned to you: {task['description']}",
-            f"/festival-tasks/{int(task['id'])}",
+            f"/festival-tasks/assigned-to-me/{int(task['id'])}",
         )
 
     if event_type == EVENT_FESTIVAL_TASK_STATUS_CHANGED:
         task = _subject_row(
             connection, "festival_task", int(row["festival_task_id"])
         )
+        if recipient_id == int(task["assigner_person_id"]):
+            view = "assigned-by-me"
+        elif recipient_id == int(task["assignee_person_id"]):
+            view = "assigned-to-me"
+        else:
+            raise NotificationRenderError(
+                f"festival task notification {int(row['id'])} recipient is not involved"
+            )
         history_id = row["festival_task_history_id"]
         if history_id is None:
             status = str(task["status"])
@@ -902,12 +919,80 @@ def _render_event(
             return (
                 "Festival task cancelled",
                 f"Festival task cancelled: {task['description']}",
-                f"/festival-tasks/{int(task['id'])}",
+                f"/festival-tasks/{view}/{int(task['id'])}",
             )
         return (
             "Festival task updated",
             f"Festival task {status}: {task['description']}",
-            f"/festival-tasks/{int(task['id'])}",
+            f"/festival-tasks/{view}/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_VOLUNTEER_SHARED_VERTICAL:
+        subject_id = row["subject_person_id"]
+        if subject_id is None:
+            raise NotificationRenderError(
+                f"notification {int(row['id'])} missing subject_person_id"
+            )
+        person_row = _subject_row(connection, "person", int(subject_id))
+        return (
+            "Volunteer added to another vertical",
+            f"{person_row['name']} ({person_row['roll_number']}) was added to another vertical.",
+            "/team",
+        )
+
+    if event_type == EVENT_ASSIGNEE_REMOVED_FROM_VERTICAL:
+        task = _task_row(connection, int(row["task_id"]))
+        return (
+            "Volunteer removed from task",
+            f"A volunteer was removed from task: {_task_description(task)}",
+            f"/tasks/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_LEAVE_REQUEST_CREATED:
+        leave_id = row["leave_request_id"]
+        if leave_id is None:
+            raise NotificationRenderError(
+                f"notification {int(row['id'])} missing leave_request_id"
+            )
+        lr = connection.execute(
+            "SELECT lr.id, p.name AS person_name, v.name AS vertical_name"
+            " FROM vertical_leave_request AS lr"
+            " JOIN person AS p ON p.id = lr.person_id"
+            " JOIN vertical AS v ON v.id = lr.vertical_id"
+            " WHERE lr.id = ?",
+            (int(leave_id),),
+        ).fetchone()
+        if lr is None:
+            raise NotificationRenderError(
+                f"leave request {int(leave_id)} not found for notification {int(row['id'])}"
+            )
+        return (
+            "Leave request",
+            f"{lr['person_name']} requested to leave {lr['vertical_name']}.",
+            "/team",
+        )
+
+    if event_type == EVENT_LEAVE_REQUEST_DECIDED:
+        leave_id = row["leave_request_id"]
+        if leave_id is None:
+            raise NotificationRenderError(
+                f"notification {int(row['id'])} missing leave_request_id"
+            )
+        lr = connection.execute(
+            "SELECT lr.id, lr.status, v.name AS vertical_name"
+            " FROM vertical_leave_request AS lr"
+            " JOIN vertical AS v ON v.id = lr.vertical_id"
+            " WHERE lr.id = ?",
+            (int(leave_id),),
+        ).fetchone()
+        if lr is None:
+            raise NotificationRenderError(
+                f"leave request {int(leave_id)} not found for notification {int(row['id'])}"
+            )
+        return (
+            "Leave request updated",
+            f"Your request to leave {lr['vertical_name']} was {lr['status']}.",
+            "/settings",
         )
 
     raise NotificationRenderError(f"no renderer for event type {event_type!r}")
@@ -951,7 +1036,11 @@ def list_notifications(
 
 
 def mark_read(
-    connection: sqlite3.Connection, notification_id: int, *, person_id: int
+    connection: sqlite3.Connection,
+    notification_id: int,
+    *,
+    person_id: int,
+    now: str | None = None,
 ) -> bool:
     """Mark the caller's own notification read; return False when already read.
 
@@ -976,11 +1065,12 @@ def mark_read(
         )
         raise NotificationAuthorizationError("NOT_RECIPIENT")
 
+    read_at = _utc_now() if now is None else now
     with transaction(connection):
         cursor = connection.execute(
             "INSERT INTO notification_read (notification_id, read_at) VALUES (?, ?)"
             " ON CONFLICT (notification_id) DO NOTHING",
-            (notification_id, _utc_now()),
+            (notification_id, read_at),
         )
         return cursor.rowcount == 1
 
@@ -1094,23 +1184,52 @@ def _set_delivery_state(
     connection: sqlite3.Connection, notification_id: int, state: str
 ) -> None:
     connection.execute(
-        "UPDATE notification SET delivery_state = ? WHERE id = ?",
+        "UPDATE notification SET delivery_state = ?, claimed_at = NULL WHERE id = ?",
         (state, notification_id),
     )
 
 
-def _recover_sending(
-    connection: sqlite3.Connection, *, now: str, settings: NotificationSettings
-) -> None:
-    """Close claims left behind by a worker that died between send and update.
+@dataclass(frozen=True)
+class _Claim:
+    notification_id: int
+    attempt_number: int
+    claimed_at: str
 
-    The lost send is recorded as a failed attempt, so the duplicate is visible
-    in the attempt ledger (the plan's at-least-once caveat).
+
+def _recover_sending(
+    connection: sqlite3.Connection,
+    *,
+    now: str,
+    settings: NotificationSettings,
+) -> None:
+    """Return claims abandoned by a crashed worker to PENDING.
+
+    A live claim is protected by its ``claimed_at`` lease: another worker must
+    not reset a row that is currently being delivered. Only rows whose claim is
+    older than ``settings.claim_lease_seconds`` (or legacy rows with no claim
+    timestamp) are recovered. The provider call happens outside any
+    transaction, so a crash between send and the state update leaves an
+    ambiguous SENDING row: the message may or may not have been delivered.
+    Recovery records that as a failed attempt (visible in the attempt ledger)
+    and always returns the row to PENDING, even when this was the configured
+    final attempt, so an ambiguous delivery is retried instead of being
+    silently dropped. Delivery is therefore at-least-once; a duplicate
+    provider send is possible and is made explicit in the attempt ledger.
     """
+    cutoff = _parse_time(now) - timedelta(seconds=settings.claim_lease_seconds)
     rows = connection.execute(
-        "SELECT id FROM notification WHERE delivery_state = 'SENDING' ORDER BY id"
+        "SELECT id, claimed_at FROM notification"
+        " WHERE delivery_state = 'SENDING' ORDER BY id"
     ).fetchall()
     for row in rows:
+        raw_claimed_at = row["claimed_at"]
+        if raw_claimed_at is not None:
+            try:
+                claimed_at = _parse_time(str(raw_claimed_at))
+            except ValueError:
+                claimed_at = None
+            if claimed_at is not None and claimed_at > cutoff:
+                continue
         notification_id = int(row["id"])
         attempt_number = _next_attempt_number(connection, notification_id)
         _insert_attempt(
@@ -1121,12 +1240,7 @@ def _recover_sending(
             error="WORKER_CRASH_AFTER_SEND",
             recorded_at=now,
         )
-        state = (
-            "EXHAUSTED"
-            if attempt_number >= settings.max_attempts
-            else "PENDING"
-        )
-        _set_delivery_state(connection, notification_id, state)
+        _set_delivery_state(connection, notification_id, "PENDING")
 
 
 def _backoff_elapsed(
@@ -1158,7 +1272,7 @@ def _claim(
     limit: int,
     now: str,
     settings: NotificationSettings,
-) -> list[tuple[int, int]]:
+) -> list[_Claim]:
     """Select, backoff-filter and claim rows in one BEGIN IMMEDIATE transaction."""
     with transaction(connection):
         _recover_sending(connection, now=now, settings=settings)
@@ -1167,7 +1281,7 @@ def _claim(
             " WHERE delivery_state IN ('PENDING', 'FAILED')"
             " ORDER BY created_at, id"
         ).fetchall()
-        claimed: list[tuple[int, int]] = []
+        claimed: list[_Claim] = []
         for row in rows:
             if len(claimed) >= limit:
                 break
@@ -1177,14 +1291,18 @@ def _claim(
             ):
                 continue
             cursor = connection.execute(
-                "UPDATE notification SET delivery_state = 'SENDING'"
+                "UPDATE notification SET delivery_state = 'SENDING', claimed_at = ?"
                 " WHERE id = ? AND delivery_state IN ('PENDING', 'FAILED')",
-                (notification_id,),
+                (now, notification_id),
             )
             if cursor.rowcount != 1:
                 continue
             claimed.append(
-                (notification_id, _next_attempt_number(connection, notification_id))
+                _Claim(
+                    notification_id=notification_id,
+                    attempt_number=_next_attempt_number(connection, notification_id),
+                    claimed_at=now,
+                )
             )
         return claimed
 
@@ -1229,13 +1347,31 @@ def _finish(
     *,
     notification_id: int,
     attempt_number: int,
+    claimed_at: str,
     outcome: str,
     state: str,
     error: str | None,
     now: str,
     deactivate_token: tuple[int, str] | None = None,
-) -> None:
+) -> bool:
+    """Record an attempt only while this worker still owns the claim.
+
+    If the lease expired and another worker recovered/re-claimed the row while
+    the provider call was running, this stale worker must not insert a second
+    attempt with a colliding number or overwrite the new owner's state.
+    """
     with transaction(connection):
+        row = connection.execute(
+            "SELECT delivery_state, claimed_at FROM notification WHERE id = ?",
+            (notification_id,),
+        ).fetchone()
+        if (
+            row is None
+            or str(row["delivery_state"]) != "SENDING"
+            or row["claimed_at"] is None
+            or str(row["claimed_at"]) != claimed_at
+        ):
+            return False
         _insert_attempt(
             connection,
             notification_id=notification_id,
@@ -1252,6 +1388,7 @@ def _finish(
                 " WHERE person_id = ? AND token = ? AND provider = 'FCM' AND active = 1",
                 (person_id, token),
             )
+        return True
 
 
 def deliver_pending(
@@ -1284,52 +1421,57 @@ def deliver_pending(
     sent = 0
     retrying = 0
     exhausted = 0
-    for notification_id, attempt_number in claimed:
+    for claim in claimed:
+        notification_id = claim.notification_id
+        attempt_number = claim.attempt_number
         row = _notification_row(connection, notification_id)
         recipient_id = int(row["recipient_person_id"])
         person = connection.execute(
             "SELECT active FROM person WHERE id = ?", (recipient_id,)
         ).fetchone()
         if person is None or int(person["active"]) != 1:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="NO_ENDPOINT",
                 state="EXHAUSTED",
                 error="RECIPIENT_INACTIVE",
                 now=current,
-            )
-            exhausted += 1
+            ):
+                exhausted += 1
             continue
 
         token = _active_endpoint_token(connection, recipient_id)
         if token is None:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="NO_ENDPOINT",
                 state="EXHAUSTED",
                 error="NO_ACTIVE_ENDPOINT",
                 now=current,
-            )
-            exhausted += 1
+            ):
+                exhausted += 1
             continue
 
         try:
             view = render_notification(connection, notification_id)
         except NotificationRenderError:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="FAILED",
                 state="EXHAUSTED",
                 error="RENDER_ERROR",
                 now=current,
-            )
-            exhausted += 1
+            ):
+                exhausted += 1
             continue
 
         try:
@@ -1346,31 +1488,34 @@ def deliver_pending(
             deactivate = (
                 (recipient_id, token) if _is_invalid_token_error(error) else None
             )
-            _finish(
+            finished = _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="FAILED",
                 state="EXHAUSTED" if terminal else "FAILED",
                 error=_sanitized_push_error(error),
                 now=current,
                 deactivate_token=deactivate,
             )
-            if terminal:
-                exhausted += 1
-            else:
-                retrying += 1
+            if finished:
+                if terminal:
+                    exhausted += 1
+                else:
+                    retrying += 1
         else:
-            _finish(
+            if _finish(
                 connection,
                 notification_id=notification_id,
                 attempt_number=attempt_number,
+                claimed_at=claim.claimed_at,
                 outcome="SENT",
                 state="SENT",
                 error=None,
                 now=current,
-            )
-            sent += 1
+            ):
+                sent += 1
 
     return DeliveryBatch(
         attempted=len(claimed),
@@ -1434,9 +1579,12 @@ def _announcement_recipients(
                 "AH_VOLUNTEERS announcement has no sending AH"
             )
         rows = connection.execute(
-            "SELECT id FROM person WHERE active = 1 AND role = 'Volunteer'"
-            " AND reports_to = ? ORDER BY id",
-            (int(ah_person_id),),
+            "SELECT p.id FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE p.active = 1 AND p.role = 'Volunteer'"
+            " AND pv.reports_to = ? AND pv.vertical_id = ?"
+            " ORDER BY p.id",
+            (int(ah_person_id), int(announcement["audience_vertical_id"])),
         ).fetchall()
     elif audience_type == "FCFCO":
         rows = connection.execute(

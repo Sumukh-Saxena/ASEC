@@ -111,9 +111,7 @@ def test_consent_status_acceptance_and_repeat_return_the_append_only_record(
         "accepted_at": None,
     }
     assert harness.call("GET", "/me", headers=headers).status == 200
-    assert harness.call(
-        "POST", "/auth/otp", json_body={"roll_number": VOLUNTEER_ROLL}
-    ).status == 202
+    assert harness.google_sign_in(VOLUNTEER_ROLL).status == 200
 
     accepted = harness.call(
         "POST",

@@ -1,0 +1,27 @@
+{
+  "id": "09-two-tasks",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "Operations",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Kabir arrange the speakers for the main stage"
+    },
+    {
+      "message_id": 2,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Zoya collect the extension cables from the help desk"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1, 2],
+    "irrelevant_ids": [],
+    "proposal_count": 2,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Kabir"},
+      {"primary_message_id": 2, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Zoya"}
+    ]
+  }
+}

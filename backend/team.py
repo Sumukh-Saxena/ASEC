@@ -1,13 +1,13 @@
 """Read-only team hierarchy for Heads and AHs (FR-UI-03/04, NFR-SEC-03).
 
 The view is derived from the roster on every request, never from the token:
-``person_vertical`` decides which AHs a Head may see, and ``person.reports_to``
-decides whose volunteers an AH (or that AH's Head) may see. Only ``name`` and
-``role`` leave this module; phone, email and roll-number data are never read.
+``person_vertical`` decides which AHs a Head may see, and
+``person_vertical.reports_to`` decides whose volunteers an AH (or that AH's
+Head) may see within the shared vertical(s). Only ``name`` and ``role`` leave
+this module; phone, email and roll-number data are never read.
 
-Owner decision 2026-12-11: a Head's drill-down lists every active volunteer
-reporting to the chosen AH, even when that volunteer belongs to another
-vertical, and Admin is not admitted to the team view at all.
+Owner decision 2026-12-24 (OD-F-1): My Team is scoped to the viewer's
+vertical(s), and Admin is not admitted to the team view at all.
 """
 
 from __future__ import annotations
@@ -40,11 +40,13 @@ class TeamAuthorizationError(TeamError):
 
 @dataclass(frozen=True)
 class TeamMember:
-    """One row of the read-only hierarchy: name and role only."""
+    """One row of the read-only hierarchy."""
 
     person_id: int
     name: str
     role: str
+    google_display_name: str | None = None
+    phone: str | None = None
 
 
 @dataclass(frozen=True)
@@ -76,10 +78,17 @@ class PersonTasks:
 
 
 def _role(connection: sqlite3.Connection, person_id: int) -> str:
+    """The person's role, or "" when the person is missing or inactive.
+
+    Service-layer authorization uses this as its active check too, so an
+    inactive actor can never be treated as a Head or AH (FR-AUT-05/06).
+    """
     row = connection.execute(
-        "SELECT role FROM person WHERE id = ?", (person_id,)
+        "SELECT role, active FROM person WHERE id = ?", (person_id,)
     ).fetchone()
-    return "" if row is None else str(row["role"]).strip()
+    if row is None or int(row["active"]) != 1:
+        return ""
+    return str(row["role"]).strip()
 
 
 def _vertical_ids(
@@ -102,6 +111,12 @@ def _members(
                 person_id=int(row["id"]),
                 name=str(row["name"]),
                 role=str(row["role"]),
+                google_display_name=(
+                    None
+                    if row["google_display_name"] is None
+                    else str(row["google_display_name"])
+                ),
+                phone=None if row["phone"] is None else str(row["phone"]),
             )
             for row in rows
         )
@@ -116,7 +131,7 @@ def team_overview(
     if role == "Head":
         return _members(
             connection,
-            "SELECT DISTINCT p.id, p.name, p.role FROM person AS p"
+            "SELECT DISTINCT p.id, p.name, p.role, p.google_display_name, p.phone FROM person AS p"
             " JOIN person_vertical AS pv ON pv.person_id = p.id"
             " WHERE p.active = 1 AND lower(trim(p.role)) = 'ah'"
             " AND p.id != ? AND pv.vertical_id IN ("
@@ -127,10 +142,13 @@ def team_overview(
     if role == "AH":
         return _members(
             connection,
-            "SELECT p.id, p.name, p.role FROM person AS p"
-            " WHERE p.active = 1 AND p.reports_to = ?"
+            "SELECT DISTINCT p.id, p.name, p.role, p.google_display_name, p.phone FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE p.active = 1 AND pv.reports_to = ?"
+            " AND pv.vertical_id IN ("
+            " SELECT vertical_id FROM person_vertical WHERE person_id = ?)"
             " AND lower(trim(p.role)) = 'volunteer' ORDER BY p.id",
-            (actor_person_id,),
+            (actor_person_id, actor_person_id),
         )
     _deny(connection, actor_person_id, OPERATION_TEAM_READ, None, REASON_NOT_VERTICAL)
     raise TeamAuthorizationError(REASON_NOT_VERTICAL)
@@ -183,10 +201,13 @@ def team_members(
 
     return _members(
         connection,
-        "SELECT p.id, p.name, p.role FROM person AS p"
-        " WHERE p.active = 1 AND p.reports_to = ?"
+        "SELECT DISTINCT p.id, p.name, p.role, p.google_display_name, p.phone FROM person AS p"
+        " JOIN person_vertical AS pv ON pv.person_id = p.id"
+        " WHERE p.active = 1 AND pv.reports_to = ?"
+        " AND pv.vertical_id IN ("
+        " SELECT vertical_id FROM person_vertical WHERE person_id = ?)"
         " AND lower(trim(p.role)) = 'volunteer' ORDER BY p.id",
-        (ah_person_id,),
+        (ah_person_id, actor_person_id),
     )
 
 
@@ -216,7 +237,7 @@ def person_tasks(
         raise TeamAuthorizationError(REASON_NOT_VERTICAL)
 
     target = connection.execute(
-        "SELECT id, role, active, reports_to FROM person WHERE id = ?",
+        "SELECT id, role, active FROM person WHERE id = ?",
         (person_id,),
     ).fetchone()
     if target is None or int(target["active"]) != 1:
@@ -230,8 +251,19 @@ def person_tasks(
         raise TeamAuthorizationError(REASON_NOT_VERTICAL)
 
     target_role = str(target["role"]).strip().lower()
+    viewer_verticals = _vertical_ids(connection, actor_person_id)
     if actor_role == "AH":
-        if target_role != "volunteer" or target["reports_to"] != actor_person_id:
+        is_direct_report = (
+            connection.execute(
+                "SELECT 1 FROM person_vertical"
+                " WHERE person_id = ? AND reports_to = ?"
+                " AND vertical_id IN ("
+                " SELECT vertical_id FROM person_vertical WHERE person_id = ?)",
+                (person_id, actor_person_id, actor_person_id),
+            ).fetchone()
+            is not None
+        )
+        if target_role != "volunteer" or not is_direct_report:
             _deny(
                 connection,
                 actor_person_id,
@@ -240,18 +272,20 @@ def person_tasks(
                 REASON_NOT_VERTICAL,
             )
             raise TeamAuthorizationError(REASON_NOT_VERTICAL)
-        viewer_verticals = _vertical_ids(connection, actor_person_id)
     else:
-        viewer_verticals = _vertical_ids(connection, actor_person_id)
         allowed = False
         if target_role == "ah":
             allowed = bool(_vertical_ids(connection, person_id) & viewer_verticals)
-        elif target_role == "volunteer" and target["reports_to"] is not None:
-            ah_id = int(target["reports_to"])
-            allowed = (
-                _role(connection, ah_id).strip().lower() == "ah"
-                and bool(_vertical_ids(connection, ah_id) & viewer_verticals)
-            )
+        elif target_role == "volunteer":
+            manager_rows = connection.execute(
+                "SELECT pv.reports_to FROM person_vertical AS pv"
+                " JOIN person AS m ON m.id = pv.reports_to"
+                " WHERE pv.person_id = ? AND lower(trim(m.role)) = 'ah'"
+                " AND pv.vertical_id IN ("
+                " SELECT vertical_id FROM person_vertical WHERE person_id = ?)",
+                (person_id, actor_person_id),
+            ).fetchall()
+            allowed = bool(manager_rows)
         if not allowed:
             _deny(
                 connection,

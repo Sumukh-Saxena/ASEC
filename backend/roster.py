@@ -79,14 +79,15 @@ VERTICAL_REQUIRED_ROLES = frozenset({"Head", "AH", "Volunteer"})
 VERTICAL_FORBIDDEN_ROLES = frozenset({"FC", "FCO"})
 
 #: Roles that cannot have a manager (also reported for any named manager).
-NO_MANAGER_ROLES = frozenset({"Admin", "FC", "FCO"})
+NO_MANAGER_ROLES = frozenset({"Admin", "Head", "FC", "FCO"})
 
-#: Allowed manager role for the roles that have a role-chain rule (Option C).
-#: Head may have no manager; AH and Volunteer must have one.
+#: Roles allowed to belong to more than one vertical (OD-F-1, FR-ROS-06).
+MULTI_VERTICAL_ROLES = frozenset({"AH", "Volunteer"})
+
+#: Allowed manager role for the roles that have a role-chain rule (OD-F-1).
 REQUIRED_MANAGER_ROLE = {
     "Volunteer": "AH",
     "AH": "Head",
-    "Head": "Admin",
 }
 MANDATORY_MANAGER_ROLES = frozenset({"Volunteer", "AH"})
 
@@ -231,8 +232,8 @@ class RosterReport:
                 row.role,
             )
             for row in self.rows
-            if row.reports_to_roll_number is not None
-            and (manager_key := row.reports_to_roll_number.casefold()) in by_roll
+            for manager_key in _manager_keys(row.reports_to_roll_number)
+            if manager_key in by_roll
         )
         return RosterPreview(
             role_counts=tuple(
@@ -413,6 +414,12 @@ def _parse_row(
         issues.append(RosterIssue(line, "VERTICAL_REQUIRED"))
     if role in VERTICAL_FORBIDDEN_ROLES and vertical_ids:
         issues.append(RosterIssue(line, "VERTICAL_NOT_ALLOWED"))
+    if (
+        role is not None
+        and role not in MULTI_VERTICAL_ROLES
+        and len(vertical_ids) > 1
+    ):
+        issues.append(RosterIssue(line, "MULTI_VERTICAL_NOT_ALLOWED"))
 
     if roll_number:
         roll_key = roll_number.casefold()
@@ -512,22 +519,39 @@ def _parse_verticals(raw: str) -> tuple[tuple[int, ...], bool]:
     return tuple(vertical_ids), bad
 
 
-def _check_managers(
-    rows: list[RosterRow], issues: list[RosterIssue]
-) -> None:
-    by_roll: dict[str, RosterRow] = {}
-    for row in rows:
-        by_roll.setdefault(row.roll_number.casefold(), row)
-
-    edges: dict[str, str] = {}
-    for row in rows:
-        row_key = row.roll_number.casefold()
-        manager = row.reports_to_roll_number
-        if manager is None:
-            if row.role in MANDATORY_MANAGER_ROLES:
-                issues.append(RosterIssue(row.line, "MANAGER_REQUIRED"))
+def _manager_keys(raw: str | None) -> tuple[str, ...]:
+    """Parse semicolon-separated manager roll numbers (casefolded, deduped)."""
+    if raw is None:
+        return ()
+    keys: list[str] = []
+    for token in raw.split(";"):
+        item = token.strip()
+        if item == "":
             continue
-        manager_key = manager.casefold()
+        key = item.casefold()
+        if key not in keys:
+            keys.append(key)
+    return tuple(keys)
+
+
+def _resolve_vertical_managers(
+    row: RosterRow,
+    by_roll: dict[str, RosterRow],
+) -> tuple[dict[int, str], list[RosterIssue]]:
+    """Resolve exactly one valid manager per vertical for Volunteer/AH rows."""
+    issues: list[RosterIssue] = []
+    resolved: dict[int, str] = {}
+    row_key = row.roll_number.casefold()
+    manager_keys = _manager_keys(row.reports_to_roll_number)
+
+    if not manager_keys:
+        if row.role in MANDATORY_MANAGER_ROLES:
+            issues.append(RosterIssue(row.line, "MANAGER_REQUIRED"))
+        return resolved, issues
+
+    valid_managers: list[RosterRow] = []
+    required_role = REQUIRED_MANAGER_ROLE.get(row.role)
+    for manager_key in manager_keys:
         if manager_key == row_key:
             issues.append(RosterIssue(row.line, "SELF_MANAGER"))
             continue
@@ -535,36 +559,70 @@ def _check_managers(
         if manager_row is None:
             issues.append(RosterIssue(row.line, "UNKNOWN_MANAGER"))
             continue
-        edges[row_key] = manager_key
-        if row.role in REQUIRED_MANAGER_ROLE:
+        if required_role is not None:
             if not manager_row.active:
                 issues.append(RosterIssue(row.line, "INACTIVE_MANAGER"))
-            elif manager_row.role != REQUIRED_MANAGER_ROLE[row.role]:
+                continue
+            if manager_row.role != required_role:
                 issues.append(RosterIssue(row.line, "ROLE_CHAIN"))
+                continue
+        valid_managers.append(manager_row)
+
+    for vertical_id in row.vertical_ids:
+        matches = [
+            m for m in valid_managers if vertical_id in m.vertical_ids
+        ]
+        if len(matches) == 1:
+            resolved[vertical_id] = matches[0].roll_number.casefold()
+        elif len(matches) > 1:
+            issues.append(RosterIssue(row.line, "AMBIGUOUS_MANAGER"))
+        elif row.role in MANDATORY_MANAGER_ROLES and valid_managers:
+            issues.append(RosterIssue(row.line, "MANAGER_NOT_IN_VERTICAL"))
+    return resolved, issues
+
+
+def _check_managers(
+    rows: list[RosterRow], issues: list[RosterIssue]
+) -> None:
+    by_roll: dict[str, RosterRow] = {}
+    for row in rows:
+        by_roll.setdefault(row.roll_number.casefold(), row)
+
+    edges: dict[str, tuple[str, ...]] = {}
+    for row in rows:
+        row_key = row.roll_number.casefold()
+        if row.role in NO_MANAGER_ROLES:
+            continue
+        resolved, row_issues = _resolve_vertical_managers(row, by_roll)
+        issues.extend(row_issues)
+        if resolved:
+            edges[row_key] = tuple(dict.fromkeys(resolved.values()))
 
     # Every node on a cycle is reported once, on its own CSV line.
-    done: set[str] = set()
+    state: dict[str, int] = {}  # 0/absent=unvisited, 1=visiting, 2=done
     reported: set[str] = set()
+
+    def dfs(node: str, stack: list[str]) -> None:
+        state[node] = 1
+        stack.append(node)
+        for nxt in edges.get(node, ()):
+            nxt_state = state.get(nxt, 0)
+            if nxt_state == 0:
+                dfs(nxt, stack)
+            elif nxt_state == 1:
+                cycle_start = stack.index(nxt)
+                for member in stack[cycle_start:]:
+                    if member not in reported:
+                        issues.append(
+                            RosterIssue(by_roll[member].line, "REPORT_CYCLE")
+                        )
+                        reported.add(member)
+        stack.pop()
+        state[node] = 2
+
     for start in by_roll:
-        if start in done:
-            continue
-        path: list[str] = []
-        position: dict[str, int] = {}
-        node: str | None = start
-        while node is not None and node not in done:
-            if node in position:
-                break
-            position[node] = len(path)
-            path.append(node)
-            node = edges.get(node)
-        if node is not None and node in position:
-            for member in path[position[node]:]:
-                if member not in reported:
-                    issues.append(
-                        RosterIssue(by_roll[member].line, "REPORT_CYCLE")
-                    )
-                    reported.add(member)
-        done.update(path)
+        if state.get(start, 0) == 0:
+            dfs(start, [])
 
 
 def _max_depth(rows: tuple[RosterRow, ...]) -> int:
@@ -578,17 +636,15 @@ def _max_depth(rows: tuple[RosterRow, ...]) -> int:
         if roll_number in memo:
             return memo[roll_number]
         row = by_roll.get(roll_number)
-        manager = (
-            None
-            if row is None or row.reports_to_roll_number is None
-            else row.reports_to_roll_number.casefold()
+        managers = (
+            () if row is None else _manager_keys(row.reports_to_roll_number)
         )
-        if manager is None or manager not in by_roll or manager in seen:
-            memo[roll_number] = 0
-            return 0
-        value = 1 + depth(manager, seen | {roll_number})
-        memo[roll_number] = value
-        return value
+        best = 0
+        for manager in managers:
+            if manager in by_roll and manager not in seen:
+                best = max(best, 1 + depth(manager, seen | {roll_number}))
+        memo[roll_number] = best
+        return best
 
     return max(
         (depth(roll_number, frozenset()) for roll_number in by_roll),
@@ -684,11 +740,14 @@ def apply_roster(
                 " into a fresh database"
             )
         ids: dict[str, int] = {}
+        by_roll: dict[str, RosterRow] = {
+            row.roll_number.casefold(): row for row in rows
+        }
         for row in rows:
             cursor = connection.execute(
                 "INSERT INTO person"
-                " (name, discord_user_id, phone, role, reports_to, active,"
-                " roll_number) VALUES (?, ?, ?, ?, NULL, ?, ?)",
+                " (name, discord_user_id, phone, role, active, roll_number)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     row.name,
                     row.discord_user_id,
@@ -699,23 +758,23 @@ def apply_roster(
                 ),
             )
             ids[row.roll_number.casefold()] = int(cursor.lastrowid or 0)
-        for row in rows:
-            manager = row.reports_to_roll_number
-            if manager is None:
-                continue
-            connection.execute(
-                "UPDATE person SET reports_to = ? WHERE id = ?",
-                (
-                    ids[manager.casefold()],
-                    ids[row.roll_number.casefold()],
-                ),
+        # Insert managers (Head -> AH -> Volunteer) so person_vertical triggers
+        # always see the manager's membership row first.
+        role_order = {"Admin": 0, "FC": 0, "FCO": 0, "Head": 1, "AH": 2, "Volunteer": 3}
+        for row in sorted(rows, key=lambda r: role_order.get(r.role, 9)):
+            resolved, _ = (
+                ({}, [])
+                if row.role in NO_MANAGER_ROLES
+                else _resolve_vertical_managers(row, by_roll)
             )
-        for row in rows:
             for vertical_id in row.vertical_ids:
+                manager_key = resolved.get(vertical_id)
+                manager_id = None if manager_key is None else ids.get(manager_key)
                 connection.execute(
-                    "INSERT INTO person_vertical (person_id, vertical_id)"
-                    " VALUES (?, ?)",
-                    (ids[row.roll_number.casefold()], vertical_id),
+                    "INSERT INTO person_vertical"
+                    " (person_id, vertical_id, reports_to)"
+                    " VALUES (?, ?, ?)",
+                    (ids[row.roll_number.casefold()], vertical_id, manager_id),
                 )
         for override in overrides:
             connection.execute(
@@ -825,6 +884,90 @@ def correct_person_discord_id(
             sessions_revoked=max(0, int(sessions.rowcount)),
             challenges_consumed=max(0, int(challenges.rowcount)),
             override_used=override_used,
+        )
+
+
+def clear_person_discord_id(
+    connection: sqlite3.Connection,
+    *,
+    roll_number: str,
+    reason: str,
+    now: str,
+    commit: bool,
+    actor: str = CORRECTION_ACTOR_CLI,
+) -> PersonCorrectionResult:
+    """Clear one person's linked Discord id with an append-only audit row (OD-F-5)."""
+    roll_text = roll_number.strip()
+    reason_text = reason.strip()
+    actor_text = actor.strip()
+    corrected_at = _canonical_correction_time(now)
+    if roll_text == "":
+        raise PersonCorrectionError(CORRECTION_UNKNOWN_ROLL)
+    if reason_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_REASON)
+    if actor_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_ACTOR)
+
+    row = connection.execute(
+        "SELECT id, discord_user_id FROM person WHERE roll_number = ? COLLATE NOCASE",
+        (roll_text,),
+    ).fetchone()
+    if row is None:
+        raise PersonCorrectionError(CORRECTION_UNKNOWN_ROLL)
+    person_id = int(row["id"])
+    old_discord_id = (
+        None if row["discord_user_id"] is None else str(row["discord_user_id"])
+    )
+    if not commit:
+        return PersonCorrectionResult(
+            committed=False,
+            category=CORRECTION_CATEGORY,
+            updated=0,
+            sessions_revoked=_active_session_count(connection, person_id),
+            challenges_consumed=_pending_challenge_count(connection, person_id),
+            override_used=False,
+        )
+
+    with transaction(connection):
+        connection.execute(
+            "UPDATE person SET discord_user_id = NULL WHERE id = ?",
+            (person_id,),
+        )
+        connection.execute(
+            "INSERT INTO person_correction"
+            " (person_id, old_discord_user_id_masked,"
+            " old_discord_user_id_hash, new_discord_user_id_masked,"
+            " new_discord_user_id_hash, reason, corrected_at, actor,"
+            " override_flag)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+            (
+                person_id,
+                _mask_discord_id(old_discord_id),
+                _hash_discord_id(old_discord_id),
+                _mask_discord_id(None),
+                _hash_discord_id(None),
+                reason_text,
+                corrected_at,
+                actor_text,
+            ),
+        )
+        sessions = connection.execute(
+            "UPDATE auth_session SET revoked_at = ?"
+            " WHERE person_id = ? AND revoked_at IS NULL",
+            (corrected_at, person_id),
+        )
+        challenges = connection.execute(
+            "UPDATE otp_challenge SET consumed_at = ?"
+            " WHERE person_id = ? AND consumed_at IS NULL",
+            (corrected_at, person_id),
+        )
+        return PersonCorrectionResult(
+            committed=True,
+            category=CORRECTION_CATEGORY,
+            updated=1,
+            sessions_revoked=max(0, int(sessions.rowcount)),
+            challenges_consumed=max(0, int(challenges.rowcount)),
+            override_used=False,
         )
 
 

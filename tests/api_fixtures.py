@@ -1,4 +1,4 @@
-"""Shared stdlib ASGI caller and synthetic API harness (W2).
+"""Shared stdlib ASGI caller and synthetic API harness.
 
 There is no ``httpx``: the app is driven by handing it a plain ASGI scope and
 collecting the ``http.response.start`` / ``http.response.body`` messages, which
@@ -6,8 +6,7 @@ is all the framework's own test client does at the bottom. The one real-socket
 check lives in ``tests/test_api_server_smoke.py`` and uses uvicorn plus
 ``urllib``.
 
-Every value here is synthetic. An OTP code exists only in memory, as the
-recording sender's output; no fixture writes one to disk, a log or a response.
+Every identity, Firebase token claim and login secret here is synthetic.
 """
 
 from __future__ import annotations
@@ -22,8 +21,9 @@ from pathlib import Path
 from typing import Any
 
 from backend.api import create_app
+from backend.auth import GoogleTokenVerifier
 from backend.config import Config
-from backend.db.connection import connect
+from backend.db.connection import connect, transaction
 from backend.db.migrations import apply_migrations
 from backend.notification_delivery import RecordingOtpSender
 
@@ -99,6 +99,7 @@ def call(
     body: bytes | None = None,
     query: str = "",
     content_length: int | None = None,
+    omit_content_length: bool = False,
     client: tuple[str, int] = ("127.0.0.1", 54321),
 ) -> ApiResponse:
     """Drive one request through the ASGI app without a network socket."""
@@ -117,7 +118,7 @@ def call(
         raw.update({key.lower(): value for key, value in headers.items()})
     if content_length is not None:
         raw["content-length"] = str(content_length)
-    elif payload is not None:
+    elif payload is not None and not omit_content_length:
         raw["content-length"] = str(len(payload))
 
     scope: dict[str, Any] = {
@@ -263,23 +264,22 @@ def _add_person(
 ) -> None:
     connection.execute(
         "INSERT INTO person"
-        " (id, name, discord_user_id, phone, role, reports_to, active,"
-        " roll_number)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        " (id, name, discord_user_id, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
         (
             person_id,
             name,
             discord_id,
             f"ph-{person_id}",
             role,
-            reports_to,
             active,
             roll_number,
         ),
     )
     connection.execute(
-        "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, ?)",
-        (person_id, vertical_id),
+        "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+        " VALUES (?, ?, ?)",
+        (person_id, vertical_id, reports_to),
     )
 
 
@@ -304,26 +304,26 @@ def add_person(
     """
     connection = _connection(database)
     try:
-        with connection:
+        with transaction(connection):
             connection.execute(
                 "INSERT INTO person"
-                " (id, name, discord_user_id, phone, role, reports_to, active,"
+                " (id, name, discord_user_id, phone, role, active,"
                 " roll_number)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     person_id,
                     name,
                     discord_id,
                     f"ph-{person_id}" if phone is None else phone,
                     role,
-                    reports_to,
                     active,
                     roll_number,
                 ),
             )
             connection.execute(
-                "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, ?)",
-                (person_id, vertical_id),
+                "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+                " VALUES (?, ?, ?)",
+                (person_id, vertical_id, reports_to),
             )
     finally:
         connection.close()
@@ -364,7 +364,7 @@ def seed_team(database: Path) -> None:
         roll_number=VOL3_ROLL,
         discord_id="100000000000000010",
         vertical_id=2,
-        reports_to=8,
+        reports_to=None,
     )
     add_person(
         database,
@@ -385,8 +385,9 @@ def build_app(
     sender: RecordingOtpSender,
     config: Config | None = None,
     connection_factory: Callable[[], sqlite3.Connection] | None = None,
+    google_token_verifier: GoogleTokenVerifier | None = None,
 ) -> Any:
-    """Build one app over ``database`` with an injected clock and sender."""
+    """Build one app over ``database`` with synthetic auth dependencies."""
     factory = (
         connection_factory
         if connection_factory is not None
@@ -401,14 +402,58 @@ def build_app(
             else config
         ),
         otp_sender=sender,
+        google_token_verifier=(
+            _test_google_token_verifier
+            if google_token_verifier is None
+            else google_token_verifier
+        ),
     )
+
+
+TEST_DEV_LOGIN_SECRET = "test-dev-login-secret"
+TEST_ALLOWED_EMAIL_DOMAIN = "asec.test"
+TEST_FIREBASE_PROJECT_ID = "synthetic-asec-project"
+TEST_GOOGLE_TOKEN_PREFIX = "synthetic-google:"
+
+
+def google_id_token_for(roll_number: str) -> str:
+    """Return a synthetic Firebase token label for one roster roll number."""
+    return f"{TEST_GOOGLE_TOKEN_PREFIX}{roll_number}"
+
+
+def _test_google_token_verifier(
+    id_token: str, *, project_id: str
+) -> Mapping[str, object]:
+    """Translate synthetic token labels into verified Google claims."""
+    if project_id != TEST_FIREBASE_PROJECT_ID:
+        raise AssertionError("unexpected Firebase project in API test")
+    if not id_token.startswith(TEST_GOOGLE_TOKEN_PREFIX):
+        return {}
+    roll_number = id_token[len(TEST_GOOGLE_TOKEN_PREFIX) :].strip().lower()
+    email = f"{roll_number}@{TEST_ALLOWED_EMAIL_DOMAIN}"
+    return {
+        "sub": f"synthetic-uid:{roll_number}",
+        "email": email,
+        "email_verified": True,
+        "name": f"Synthetic {roll_number}",
+        "firebase": {"sign_in_provider": "google.com"},
+    }
 
 
 def api_config(values: Mapping[str, str] | None = None) -> Config:
     """Build synthetic API config with its required stable test HMAC key."""
-    merged = {"API_RATE_LIMIT_HMAC_KEY": TEST_API_RATE_LIMIT_HMAC_KEY}
+    merged = {
+        "API_RATE_LIMIT_HMAC_KEY": TEST_API_RATE_LIMIT_HMAC_KEY,
+        "ASEC_DEV_LOGIN_ENABLED": "true",
+        "ASEC_DEV_LOGIN_SECRET": TEST_DEV_LOGIN_SECRET,
+        "ALLOWED_EMAIL_DOMAIN": TEST_ALLOWED_EMAIL_DOMAIN,
+        "FIREBASE_PROJECT_ID": TEST_FIREBASE_PROJECT_ID,
+    }
     if values is not None:
         merged.update(values)
+    if merged.get("ASEC_PRODUCTION", "").strip().lower() in {"1", "true", "yes", "on"}:
+        merged.pop("ASEC_DEV_LOGIN_ENABLED", None)
+        merged.pop("ASEC_DEV_LOGIN_SECRET", None)
     return Config(merged)
 
 
@@ -424,49 +469,34 @@ class ApiHarness:
     def call(self, method: str, path: str, **kwargs: Any) -> ApiResponse:
         return call(self.app, method, path, **kwargs)
 
-    def request_code(
+    def google_sign_in(
         self,
         roll_number: str = VOLUNTEER_ROLL,
         *,
         client: tuple[str, int] = ("127.0.0.1", 54321),
     ) -> ApiResponse:
-        """Ask for a code through the route and return the 202 response."""
+        """Exchange synthetic Google identity claims for an ASEC session."""
         return self.call(
             "POST",
-            "/auth/otp",
-            json_body={"roll_number": roll_number},
-            client=client,
-        )
-
-    def last_code(self) -> str:
-        """The code the recording sender just received (in memory only)."""
-        if not self.sender.sent:
-            raise AssertionError("no OTP was handed to the sender")
-        return self.sender.sent[-1][1]
-
-    def verify(
-        self,
-        code: str,
-        roll_number: str = VOLUNTEER_ROLL,
-        *,
-        client: tuple[str, int] = ("127.0.0.1", 54321),
-    ) -> ApiResponse:
-        return self.call(
-            "POST",
-            "/auth/verify",
-            json_body={"roll_number": roll_number, "code": code},
+            "/auth/google",
+            json_body={"id_token": google_id_token_for(roll_number)},
             client=client,
         )
 
     def sign_in(self, roll_number: str = VOLUNTEER_ROLL) -> str:
-        """Run the real two-step sign-in and return the issued token."""
-        accepted = self.request_code(roll_number)
-        if accepted.status != 202:
-            raise AssertionError(f"unexpected OTP status {accepted.status}")
-        verified = self.verify(self.last_code(), roll_number)
-        if verified.status != 200:
-            raise AssertionError(f"unexpected verify status {verified.status}")
-        return str(verified.json()["token"])
+        """Sign in through the guarded local-only dev-login route."""
+        response = self.call(
+            "POST",
+            "/auth/dev-login",
+            json_body={
+                "roll_number": roll_number,
+                "secret": TEST_DEV_LOGIN_SECRET,
+            },
+            client=("127.0.0.1", 54321),
+        )
+        if response.status != 200:
+            raise AssertionError(f"unexpected dev-login status {response.status}")
+        return str(response.json()["token"])
 
     def me(self, token: str) -> ApiResponse:
         return self.call("GET", "/me", headers={"authorization": f"Bearer {token}"})

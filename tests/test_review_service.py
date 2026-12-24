@@ -32,6 +32,7 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import apply_migrations
+from backend.privacy import ConsentPolicy
 from backend.review import (
     DEFAULT_ADMIN_ROLE_TOKENS,
     REVIEW_STATES,
@@ -81,6 +82,11 @@ HEAD_V2_B = 15
 AH_V2_B = 16
 
 _ASSIGNEE_DEFAULT = (("Neha", "RESOLVED", VOLUNTEER, "MENTION"),)
+EVAL_CONSENT = ConsentPolicy(
+    festival_id="default",
+    notice_version="notice-v1",
+    text_sha256="a" * 64,
+)
 
 
 def _vertical(conn: sqlite3.Connection, vertical_id: int, name: str) -> None:
@@ -137,6 +143,23 @@ def _seed_world(conn: sqlite3.Connection) -> None:
     _person(conn, VOL_V2_B, "Manav", "Volunteer", 2)
     _person(conn, HEAD_V2_B, "Ira", "Head", 2)
     _person(conn, AH_V2_B, "Nikhil", "AH", 2)
+
+    for person_id in (
+        AH, VOLUNTEER, VOLUNTEER2, HEAD, ADMIN, AH_V2, HEAD_V2, VOL_V2,
+        VOL_V3, OTHER_AH, VOLUNTEER3, DUPLICATE_NAME, VOL_V2_B, HEAD_V2_B,
+        AH_V2_B,
+    ):
+        conn.execute(
+            "INSERT INTO consent_record (person_id, festival_id, notice_version,"
+            " accepted_at, text_sha256) VALUES (?, ?, ?, ?, ?)",
+            (
+                person_id,
+                EVAL_CONSENT.festival_id,
+                EVAL_CONSENT.notice_version,
+                "2026-01-01T00:00:00+00:00",
+                EVAL_CONSENT.text_sha256,
+            ),
+        )
 
     conn.execute(
         "INSERT INTO bucket (id, group_id, start_event_timestamp,"
@@ -1448,10 +1471,8 @@ def test_unsupported_sender_role_is_fail_closed(
     _assert_no_entity_writes(conn)
 
 
-@pytest.mark.parametrize("role,actor", [("FC", 20), ("FCO", 21)])
-def test_fc_fco_cannot_create_vertical_tasks(
-    conn: sqlite3.Connection, role: str, actor: int
-) -> None:
+def test_fc_cannot_create_vertical_tasks(conn: sqlite3.Connection) -> None:
+    role, actor = "FC", 20
     conn.execute(
         "INSERT INTO person (id, name, phone, role, active, roll_number)"
         " VALUES (?, ?, ?, ?, 1, ?)",
@@ -1471,6 +1492,36 @@ def test_fc_fco_cannot_create_vertical_tasks(
 
     assert str(excinfo.value) == "NOT_ROLE"
     assert _count(conn, "task") == 0
+
+
+def test_fco_can_create_internal_tasks_in_a_selected_vertical(
+    conn: sqlite3.Connection,
+) -> None:
+    role, actor = "FCO", 21
+    conn.execute(
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, 1, ?)",
+        (actor, role, f"ph-{role}", role, f"R-{role}"),
+    )
+
+    result = create_task(
+        conn,
+        actor_person_id=actor,
+        source_vertical_id=1,
+        task_type="INTERNAL",
+        assignment_mode="OPEN",
+        description="Arrange equipment",
+        people_needed=1,
+    )
+
+    task = conn.execute(
+        "SELECT creator_id, source_vertical_id, task_type, assignment_mode"
+        " FROM task WHERE id = ?",
+        (result.task_id,),
+    ).fetchone()
+    assert task is not None
+    assert tuple(task) == (actor, 1, "INTERNAL", "OPEN")
+    assert _count(conn, "task") == 1
 
 
 @pytest.mark.parametrize("role,assignee_id", [("FC", 20), ("FCO", 21)])
@@ -1848,7 +1899,9 @@ def test_eval_export_includes_every_edited_and_rejected_proposal(
 
     exported = {
         entry.proposal_id: entry
-        for entry in list_reviewed_proposals_for_eval(conn, actor_person_id=ADMIN)
+        for entry in list_reviewed_proposals_for_eval(
+        conn, actor_person_id=ADMIN, consent_policy=EVAL_CONSENT
+    )
     }
 
     assert set(exported) == {
@@ -1891,7 +1944,9 @@ def test_eval_export_row_carries_revisions_and_generated_final_delta(
     )
     _accept(conn, proposal_id, expected=1)
 
-    (entry,) = list_reviewed_proposals_for_eval(conn, actor_person_id=ADMIN)
+    (entry,) = list_reviewed_proposals_for_eval(
+        conn, actor_person_id=ADMIN, consent_policy=EVAL_CONSENT
+    )
 
     assert entry.proposal_id == proposal_id
     assert entry.review_state == "ACCEPTED"
@@ -1913,7 +1968,9 @@ def test_eval_export_direct_rejection_has_empty_delta(conn: sqlite3.Connection) 
     proposal_id = _make_proposal(conn)
     reject_proposal(conn, proposal_id, actor_person_id=AH)
 
-    (entry,) = list_reviewed_proposals_for_eval(conn, actor_person_id=ADMIN)
+    (entry,) = list_reviewed_proposals_for_eval(
+        conn, actor_person_id=ADMIN, consent_policy=EVAL_CONSENT
+    )
 
     assert entry.revisions == ()
     assert entry.generated_final_delta == ()
@@ -1927,7 +1984,9 @@ def test_eval_export_admin_actor_is_allowed(conn: sqlite3.Connection) -> None:
     proposal_id = _make_proposal(conn)
     reject_proposal(conn, proposal_id, actor_person_id=AH)
 
-    (entry,) = list_reviewed_proposals_for_eval(conn, actor_person_id=ADMIN)
+    (entry,) = list_reviewed_proposals_for_eval(
+        conn, actor_person_id=ADMIN, consent_policy=EVAL_CONSENT
+    )
 
     assert entry.proposal_id == proposal_id
     assert _denials(conn) == []
@@ -1995,6 +2054,62 @@ def test_eval_export_admin_token_is_configurable(conn: sqlite3.Connection) -> No
         conn,
         actor_person_id=18,
         policy=ReviewPolicy(admin_role_tokens=("Head",)),
+        consent_policy=EVAL_CONSENT,
     )
 
     assert entry.proposal_id == proposal_id
+
+
+def test_eval_export_withholds_everything_without_a_consent_policy(
+    conn: sqlite3.Connection,
+) -> None:
+    """FR-REV-08: consent is a precondition; absence of a policy fails closed."""
+    proposal_id = _make_proposal(conn)
+    reject_proposal(conn, proposal_id, actor_person_id=AH)
+
+    assert (
+        list_reviewed_proposals_for_eval(conn, actor_person_id=ADMIN) == ()
+    )
+
+
+def test_eval_export_withholds_a_proposal_when_a_concerned_person_did_not_consent(
+    conn: sqlite3.Connection,
+) -> None:
+    """FR-REV-08: every concerned person must hold the active notice consent."""
+    consented = _make_proposal(conn)
+    reject_proposal(conn, consented, actor_person_id=AH)
+    other = _make_proposal(conn, sender_person_id=OTHER_AH, assignees=())
+    reject_proposal(conn, other, actor_person_id=OTHER_AH)
+    conn.execute("DELETE FROM consent_record WHERE person_id = ?", (OTHER_AH,))
+
+    exported = {
+        entry.proposal_id
+        for entry in list_reviewed_proposals_for_eval(
+            conn, actor_person_id=ADMIN, consent_policy=EVAL_CONSENT
+        )
+    }
+
+    assert consented in exported
+    assert other not in exported
+
+
+def test_eval_export_withholds_a_proposal_with_an_unknown_sender(
+    conn: sqlite3.Connection,
+) -> None:
+    """FR-REV-08: an unmapped sender has no verifiable consent; fail closed."""
+    proposal_id = _make_proposal(conn, sender_person_id=None)
+    conn.execute(
+        "UPDATE proposal SET review_state = 'REJECTED' WHERE id = ?",
+        (proposal_id,),
+    )
+    conn.execute(
+        "INSERT INTO proposal_decision (proposal_id, decision, decided_by,"
+        " decided_at) VALUES (?, 'REJECTED', ?, ?)",
+        (proposal_id, AH, "2026-01-01T10:05:00+00:00"),
+    )
+
+    exported = list_reviewed_proposals_for_eval(
+        conn, actor_person_id=ADMIN, consent_policy=EVAL_CONSENT
+    )
+
+    assert exported == ()

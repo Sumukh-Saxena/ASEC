@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 
 from backend.authorization import (
     AuthorizationError,
+    record_denial,
     require_active_actor,
 )
 from backend.config import DEFAULT_FCO_PENDING_STALE_SECONDS
@@ -265,6 +266,14 @@ def _require_fco(
     except AuthorizationError as exc:
         raise CoordinationAuthorizationError(exc.reason) from exc
     if str(actor["role"]).strip().casefold() != "fco":
+        record_denial(
+            connection,
+            actor_person_id=actor_person_id,
+            operation=operation,
+            subject_type=subject_type,
+            subject_id=subject_id,
+            reason=REASON_NOT_FCO,
+        )
         raise CoordinationAuthorizationError(REASON_NOT_FCO)
     return actor
 

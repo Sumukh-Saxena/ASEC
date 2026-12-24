@@ -208,41 +208,24 @@ def test_outcome_and_logs_never_carry_the_code_token_or_discord_id(
     assert FAKE_DISCORD_ID not in caplog.text
 
 
-def test_request_otp_returns_the_same_202_for_known_unknown_and_inactive(
+def test_google_sign_in_needs_no_discord_id_or_dm(
     tmp_path: Path,
 ) -> None:
-    """D1 anti-enumeration: the route body and status never vary."""
+    """Google sign-in is independent of Discord and legacy OTP routes are gone."""
     from tests.api_fixtures import (
-        ADMIN_ROLL,
-        AH_ROLL,
-        INACTIVE_ROLL,
         NO_DISCORD_ROLL,
-        UNKNOWN_ROLL,
         build_harness,
     )
 
-    with DiscordLoopback(
-        lambda request: _channel_ok()
-        if request.path == CHANNEL_PATH
-        else json_response(403, {"code": 50007})
-    ) as fake:
+    with DiscordLoopback(lambda _request: json_response(500, {})) as fake:
         sender = _sender(fake)
         harness = build_harness(tmp_path, sender=sender)  # type: ignore[arg-type]
+        signed_in = harness.google_sign_in(NO_DISCORD_ROLL)
+        legacy = harness.call("POST", "/auth/otp", json_body={"roll_number": "R-NOBODY"})
 
-        responses = [
-            harness.request_code(roll)
-            for roll in (
-                AH_ROLL,
-                UNKNOWN_ROLL,
-                INACTIVE_ROLL,
-                NO_DISCORD_ROLL,
-                ADMIN_ROLL,
-            )
-        ]
-
-    assert {response.status for response in responses} == {202}
-    assert {response.body for response in responses} == {b'{"status":"accepted"}'}
-    assert FAKE_CODE not in "".join(response.body.decode() for response in responses)
+    assert signed_in.status == 200
+    assert legacy.status == 404
+    assert fake.snapshot() == []
 
 def test_no_mutual_guilds_after_open_is_classified_as_dm_closed() -> None:
     with DiscordLoopback(

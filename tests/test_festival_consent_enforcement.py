@@ -11,6 +11,7 @@ pytest.importorskip("fastapi")
 
 from backend.__main__ import PRODUCTION_DB_PATH_KEY, main
 from backend.ai_context import bucket_message_entries
+from backend.bucket_lifecycle import BucketState, bucket_processing_state
 from backend.config import Config
 from backend.db.connection import connect
 from backend.privacy import (
@@ -25,6 +26,7 @@ from backend.proposals import (
 )
 from backend.relevance import (
     MessageDecision,
+    RelevanceOutcome,
     RelevanceRequest,
     RelevanceResponse,
     run_relevance_pass,
@@ -313,5 +315,80 @@ def test_missing_consent_for_one_user_does_not_block_other_consented_user(
             connection, bucket_id, consent_policy=policy
         )
         assert [e.message_id for e in entries] == [vol_id]
+    finally:
+        connection.close()
+
+
+def test_all_unconsented_bucket_is_withheld_without_a_model_call(
+    tmp_path: Path,
+) -> None:
+    """Consent excluding every member message never records a fake AI pass."""
+    notice_path = _notice_file(tmp_path)
+    cfg = api_config(
+        {
+            "FESTIVAL_ID": "fest-2026",
+            "PRIVACY_NOTICE_VERSION": NOTICE_VERSION,
+            "PRIVACY_NOTICE_FILE": str(notice_path),
+        }
+    )
+    harness = build_harness(tmp_path, config=cfg)
+    notice = load_privacy_notice(cfg)
+    assert notice is not None
+    policy = ConsentPolicy(
+        festival_id="fest-2026",
+        notice_version=notice.version,
+        text_sha256=notice.text_sha256,
+    )
+    connection = connect(harness.database)
+    try:
+        bucket_id, ah_msg_id, _vol_msg_id, _unknown_msg_id = _seed_bucket(connection)
+        # No consent recorded yet: AH, volunteer and unknown sender are all
+        # ineligible, so the bucket has members but zero eligible messages.
+        classifier = RecordingClassifier()
+        result = run_relevance_pass(connection, classifier, consent_policy=policy)
+
+        assert classifier.requests == []
+        (outcome,) = result.outcomes
+        assert outcome.status is RelevanceOutcome.WITHHELD
+        assert outcome.attempt_ids == ()
+        assert outcome.decision_count == 0
+        assert bucket_processing_state(connection, bucket_id) is BucketState.CLOSED
+        assert (
+            connection.execute("SELECT COUNT(*) FROM processing_attempt").fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute("SELECT COUNT(*) FROM relevance_decision").fetchone()[0]
+            == 0
+        )
+        flags = connection.execute(
+            "SELECT flag_unclassified FROM source_message"
+        ).fetchall()
+        assert all(int(row["flag_unclassified"]) == 0 for row in flags)
+
+        # Consent later recorded: the same bucket is classified normally.
+        ah_id = int(
+            connection.execute(
+                "SELECT sender_person_id FROM source_message WHERE id = ?",
+                (ah_msg_id,),
+            ).fetchone()[0]
+        )
+        connection.execute(
+            "INSERT INTO consent_record (person_id, festival_id, notice_version,"
+            " accepted_at, text_sha256) VALUES (?, ?, ?, ?, ?)",
+            (
+                ah_id,
+                policy.festival_id,
+                policy.notice_version,
+                "2026-12-01T10:06:00+00:00",
+                policy.text_sha256,
+            ),
+        )
+        connection.commit()
+        second = run_relevance_pass(connection, classifier, consent_policy=policy)
+
+        assert [m.message_id for m in classifier.requests[0].messages] == [ah_msg_id]
+        assert second.outcomes[0].status is RelevanceOutcome.CLASSIFIED
+        assert bucket_processing_state(connection, bucket_id) is BucketState.PROCESSED
     finally:
         connection.close()

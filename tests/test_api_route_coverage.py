@@ -63,6 +63,8 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
     existing_roles = {"Admin", "Head", "AH", "Volunteer"}
     common_signed_in_routes = {
         "AUTH_LOGOUT",
+        "DISCORD_OAUTH_START",
+        "ME_PHONE_UPDATE",
         "ME",
         "ME_MANAGER",
         "ME_CONSENT_READ",
@@ -96,6 +98,7 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "COORDINATION_ESCALATION_READ": {"Head", "AH", "FCO"},
         "APPROVAL_OVERRIDE": {"FCO"},
         "TASK_DECLINE": {"Head"},
+        "TASK_CREATE": {"Head", "AH", "FCO"},
     }
     # S2a: FCO is an added decider on the existing cross-vertical approval
     # surface. The twelve FR-AUT-04 rows keep their four columns; this explicit

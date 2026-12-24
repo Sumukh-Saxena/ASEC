@@ -7,10 +7,11 @@ import { PrivacyNoticeResponse } from '../api/contract';
 export type { ConsentApi } from '../privacy/consentApi';
 
 export interface SessionApi {
-  requestOtp(rollNumber: string): Promise<void>;
-  verifyOtp(rollNumber: string, code: string): Promise<SessionResponse>;
+  signInWithGoogle(idToken: string): Promise<SessionResponse>;
   me(token: string): Promise<MeResponse>;
   logout(token: string): Promise<void>;
+  startDiscordLink?(token: string): Promise<{ authorize_url: string }>;
+  saveMyPhone?(token: string, phone: string): Promise<{ phone: string }>;
 }
 
 /**
@@ -93,6 +94,7 @@ export class SessionController {
         await this.resolveConsent(token, me.person, 'restore');
       } catch (error) {
         if (error instanceof ApiError && error.kind === 'unauthorized') {
+          await this.runPush(() => this.push?.signOut(token));
           await this.clearQuietly();
           this.setState({ status: 'signedOut' });
           return;
@@ -106,17 +108,12 @@ export class SessionController {
     }
   };
 
-  requestCode = async (rollNumber: string): Promise<void> => {
-    await this.api.requestOtp(rollNumber);
-  };
-
-  verifyCode = async (rollNumber: string, code: string): Promise<void> => {
+  signInWithGoogle = async (idToken: string): Promise<void> => {
     let session: SessionResponse;
     try {
-      session = await this.api.verifyOtp(rollNumber, code);
+      session = await this.api.signInWithGoogle(idToken);
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'unauthorized') {
-        // A rejected code never creates a session; keep the sign-in screen.
         this.setState({ status: 'signedOut' });
       }
       throw error;
@@ -129,6 +126,7 @@ export class SessionController {
       await this.resolveConsent(session.token, me.person, 'signIn');
     } catch (error) {
       if (error instanceof ApiError && error.kind === 'unauthorized') {
+        await this.runPush(() => this.push?.signOut(session.token));
         await this.clearQuietly();
         this.setState({ status: 'signedOut' });
       } else {
@@ -137,6 +135,28 @@ export class SessionController {
         }
       }
       throw error;
+    }
+  };
+
+  startDiscordLink = async (): Promise<{ authorize_url: string }> => {
+    const token = await this.store.load();
+    if (!token || !this.api.startDiscordLink) {
+      throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
+    }
+    return this.api.startDiscordLink(token);
+  };
+
+  saveMyPhone = async (phone: string): Promise<void> => {
+    const token = await this.store.load();
+    if (!token || !this.api.saveMyPhone) {
+      throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
+    }
+    const saved = await this.api.saveMyPhone(token, phone);
+    if (this.state.status === 'signedIn') {
+      this.setState({
+        status: 'signedIn',
+        me: { ...this.state.me, phone: saved.phone },
+      });
     }
   };
 
@@ -195,6 +215,16 @@ export class SessionController {
 
   /** The client's single central 401 hook. */
   handleUnauthorized = async (): Promise<void> => {
+    let token: string | null = null;
+    try {
+      token = await this.store.load();
+    } catch {
+      token = null;
+    }
+    if (token) {
+      // Best-effort endpoint deactivation before the local session disappears.
+      await this.runPush(() => this.push?.signOut(token));
+    }
     await this.clearQuietly();
     this.setState({ status: 'signedOut' });
   };

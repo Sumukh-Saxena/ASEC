@@ -740,3 +740,46 @@ def test_subject_deletion_restricted(conn: sqlite3.Connection) -> None:
             conn.execute(statement)
     remaining = conn.execute("SELECT COUNT(*) FROM notification").fetchone()[0]
     assert remaining == 2
+
+
+# --- 0040 claim lease -------------------------------------------------------
+
+
+def test_claim_lease_column_check_and_index(conn: sqlite3.Connection) -> None:
+    columns = {
+        row["name"]: row
+        for row in conn.execute("PRAGMA table_info(notification)").fetchall()
+    }
+    assert "claimed_at" in columns
+    assert columns["claimed_at"]["notnull"] == 0
+
+    _seed_message_chain(conn)
+    _attempt(conn)
+    _proposal(conn)
+    task_id = _task_row(conn, proposal_id=1)
+    notification_id = _notification(conn, task_id=task_id)
+    assert _row(conn, "notification", notification_id)["claimed_at"] is None
+
+    conn.execute(
+        "UPDATE notification SET claimed_at = '2026-05-01T10:00:00+00:00' WHERE id = ?",
+        (notification_id,),
+    )
+    assert (
+        _row(conn, "notification", notification_id)["claimed_at"]
+        == "2026-05-01T10:00:00+00:00"
+    )
+    for blank in ("", "   "):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "UPDATE notification SET claimed_at = ? WHERE id = ?",
+                (blank, notification_id),
+            )
+
+    indexes = {
+        row["name"]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index'"
+            " AND tbl_name = 'notification'"
+        ).fetchall()
+    }
+    assert "ix_notification_delivery_state" in indexes

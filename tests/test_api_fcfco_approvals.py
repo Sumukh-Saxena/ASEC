@@ -30,7 +30,7 @@ def _global_person(harness: ApiHarness, person_id: int, role: str, roll: str) ->
     try:
         connection.execute(
             "INSERT INTO person (id, name, discord_user_id, phone, role,"
-            " reports_to, active, roll_number) VALUES (?, ?, ?, ?, ?, NULL, 1, ?)",
+            " active, roll_number) VALUES (?, ?, ?, ?, ?, 1, ?)",
             (person_id, f"{role} Coordinator", f"user-{person_id}",
              f"synthetic-phone-{person_id}", role, roll),
         )

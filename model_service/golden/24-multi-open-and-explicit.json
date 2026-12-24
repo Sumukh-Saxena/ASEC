@@ -1,0 +1,32 @@
+{
+  "id": "24-multi-open-and-explicit",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "Operations",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Need three volunteers to guide guests at the entrance"
+    },
+    {
+      "message_id": 2,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Nisha please arrange drinking water near the help desk"
+    },
+    {
+      "message_id": 3,
+      "sender_name": "Synthetic Sender B",
+      "content": "🙏"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1, 2],
+    "irrelevant_ids": [3],
+    "proposal_count": 2,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "OPEN", "assignee_contains": null},
+      {"primary_message_id": 2, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Nisha"}
+    ]
+  }
+}

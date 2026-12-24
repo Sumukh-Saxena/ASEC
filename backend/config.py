@@ -16,6 +16,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
+from urllib.parse import urlsplit
 
 _SECRET_MARKERS = (
     "TOKEN",
@@ -638,21 +639,27 @@ DEFAULT_NOTIFICATION_MAX_ATTEMPTS = 5
 DEFAULT_NOTIFICATION_BACKOFF_BASE_SECONDS = 5.0
 DEFAULT_NOTIFICATION_BACKOFF_MAX_SECONDS = 300.0
 DEFAULT_NOTIFICATION_BATCH_LIMIT = 50
+#: A SENDING claim older than this is treated as abandoned by a crashed worker.
+#: The lease must exceed the provider call timeout so a live send is never
+#: reclaimed; it defaults to five minutes.
+DEFAULT_NOTIFICATION_CLAIM_LEASE_SECONDS = 300.0
 
 NOTIFICATION_MAX_ATTEMPTS_KEY = "NOTIFICATION_MAX_ATTEMPTS"
 NOTIFICATION_BACKOFF_BASE_KEY = "NOTIFICATION_BACKOFF_BASE_SECONDS"
 NOTIFICATION_BACKOFF_MAX_KEY = "NOTIFICATION_BACKOFF_MAX_SECONDS"
 NOTIFICATION_BATCH_LIMIT_KEY = "NOTIFICATION_BATCH_LIMIT"
+NOTIFICATION_CLAIM_LEASE_KEY = "NOTIFICATION_CLAIM_LEASE_SECONDS"
 
 
 @dataclass(frozen=True)
 class NotificationSettings:
-    """Validated notification retry and batch policy (O11-3, FR-NOT-04/05)."""
+    """Validated notification retry, batch and claim-lease policy (O11-3, FR-NOT-04/05)."""
 
     max_attempts: int = DEFAULT_NOTIFICATION_MAX_ATTEMPTS
     backoff_base_seconds: float = DEFAULT_NOTIFICATION_BACKOFF_BASE_SECONDS
     backoff_max_seconds: float = DEFAULT_NOTIFICATION_BACKOFF_MAX_SECONDS
     batch_limit: int = DEFAULT_NOTIFICATION_BATCH_LIMIT
+    claim_lease_seconds: float = DEFAULT_NOTIFICATION_CLAIM_LEASE_SECONDS
 
 
 def load_notification_settings(config: Config) -> NotificationSettings:
@@ -677,6 +684,9 @@ def load_notification_settings(config: Config) -> NotificationSettings:
         backoff_max_seconds=cap,
         batch_limit=_positive_int(
             config, NOTIFICATION_BATCH_LIMIT_KEY, defaults.batch_limit
+        ),
+        claim_lease_seconds=_positive_float(
+            config, NOTIFICATION_CLAIM_LEASE_KEY, defaults.claim_lease_seconds
         ),
     )
 
@@ -1323,3 +1333,158 @@ def retention_due(
     if festival_end is None:
         return False
     return today >= retention_date(festival_end, months)
+
+
+#: Per-fest deployment configuration (Slice 0; NFR-MNT-01, NFR-SEC-01/06).
+#: Nothing fest-specific is hard-coded in code: every value comes from env.
+FEST_NAME_KEY = "FEST_NAME"
+ALLOWED_EMAIL_DOMAIN_KEY = "ALLOWED_EMAIL_DOMAIN"
+PUBLIC_BASE_URL_KEY = "PUBLIC_BASE_URL"
+FIREBASE_PROJECT_ID_KEY = "FIREBASE_PROJECT_ID"
+
+DISCORD_GUILD_ID_KEY = "DISCORD_GUILD_ID"
+DISCORD_CLIENT_ID_KEY = "DISCORD_CLIENT_ID"
+DISCORD_CLIENT_SECRET_KEY = "DISCORD_CLIENT_SECRET"
+DISCORD_PUBLIC_KEY_KEY = "DISCORD_PUBLIC_KEY"
+DISCORD_OAUTH_STATE_TTL_KEY = "DISCORD_OAUTH_STATE_TTL_SECONDS"
+DEFAULT_DISCORD_OAUTH_STATE_TTL_SECONDS = 600
+
+ASEC_DEV_LOGIN_ENABLED_KEY = "ASEC_DEV_LOGIN_ENABLED"
+ASEC_DEV_LOGIN_SECRET_KEY = "ASEC_DEV_LOGIN_SECRET"
+
+
+def _optional_text(config: Config, key: str) -> str | None:
+    raw = config.get(key)
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    return stripped if stripped != "" else None
+
+
+@dataclass(frozen=True)
+class FestSettings:
+    """Reusable per-fest identity and URL settings (no multi-tenancy)."""
+
+    fest_name: str | None = None
+    allowed_email_domain: str | None = None
+    public_base_url: str | None = None
+    firebase_project_id: str | None = None
+
+
+def load_fest_settings(config: Config) -> FestSettings:
+    """Load and validate per-fest settings with zero hard-coded defaults."""
+    fest_name = _optional_text(config, FEST_NAME_KEY)
+
+    domain = _optional_text(config, ALLOWED_EMAIL_DOMAIN_KEY)
+    if domain is not None:
+        domain = domain.lower()
+        if (
+            "@" in domain
+            or "." not in domain
+            or "/" in domain
+            or any(ch.isspace() for ch in domain)
+        ):
+            raise ConfigError(
+                f"{ALLOWED_EMAIL_DOMAIN_KEY} must be a bare domain name"
+                f" (e.g. example.edu.in), got {domain!r}"
+            )
+
+    public_base_url = _optional_text(config, PUBLIC_BASE_URL_KEY)
+    if public_base_url is not None:
+        parsed = urlsplit(public_base_url)
+        production = load_production_flag(config)
+        allowed_schemes = ("https",) if production else ("http", "https")
+        if parsed.scheme not in allowed_schemes or not parsed.netloc:
+            raise ConfigError(
+                f"{PUBLIC_BASE_URL_KEY} must be a valid"
+                f" {'/'.join(allowed_schemes)} URL"
+            )
+        if parsed.query or parsed.fragment:
+            raise ConfigError(
+                f"{PUBLIC_BASE_URL_KEY} must not contain query or fragment"
+            )
+        public_base_url = public_base_url.rstrip("/")
+
+    firebase_project_id = _optional_text(config, FIREBASE_PROJECT_ID_KEY)
+    return FestSettings(
+        fest_name=fest_name,
+        allowed_email_domain=domain,
+        public_base_url=public_base_url,
+        firebase_project_id=firebase_project_id,
+    )
+
+
+@dataclass(frozen=True)
+class DiscordIntegrationSettings:
+    """Discord OAuth2 linking and /task interaction settings."""
+
+    guild_id: str | None = None
+    client_id: str | None = None
+    client_secret: str | None = None
+    public_key: str | None = None
+    bot_token: str | None = None
+    oauth_state_ttl_seconds: int = DEFAULT_DISCORD_OAUTH_STATE_TTL_SECONDS
+
+
+def load_discord_integration_settings(config: Config) -> DiscordIntegrationSettings:
+    """Load Discord guild, OAuth2, and slash-command settings."""
+    guild_id = _optional_text(config, DISCORD_GUILD_ID_KEY)
+    if guild_id is not None and not guild_id.isdigit():
+        raise ConfigError(
+            f"{DISCORD_GUILD_ID_KEY} must contain digits only"
+        )
+
+    client_id = _optional_text(config, DISCORD_CLIENT_ID_KEY)
+    client_secret = _optional_text(config, DISCORD_CLIENT_SECRET_KEY)
+    bot_token = _optional_text(config, DISCORD_BOT_TOKEN_KEY)
+
+    public_key = _optional_text(config, DISCORD_PUBLIC_KEY_KEY)
+    if public_key is not None:
+        public_key = public_key.lower()
+        if len(public_key) != 64 or any(
+            ch not in "0123456789abcdef" for ch in public_key
+        ):
+            raise ConfigError(
+                f"{DISCORD_PUBLIC_KEY_KEY} must be a 64-character hex Ed25519 key"
+            )
+
+    ttl = _positive_int(
+        config,
+        DISCORD_OAUTH_STATE_TTL_KEY,
+        DEFAULT_DISCORD_OAUTH_STATE_TTL_SECONDS,
+    )
+    return DiscordIntegrationSettings(
+        guild_id=guild_id,
+        client_id=client_id,
+        client_secret=client_secret,
+        public_key=public_key,
+        bot_token=bot_token,
+        oauth_state_ttl_seconds=ttl,
+    )
+
+
+@dataclass(frozen=True)
+class DevLoginSettings:
+    """Local-only dev login gate; refused in production and requires a secret."""
+
+    enabled: bool = False
+    secret: str | None = None
+
+
+def load_dev_login_settings(config: Config) -> DevLoginSettings:
+    """Load dev-login settings. Default off; refused when ASEC_PRODUCTION=true."""
+    enabled = _boolean(config, ASEC_DEV_LOGIN_ENABLED_KEY, default=False)
+    if not enabled:
+        return DevLoginSettings(enabled=False, secret=None)
+    if load_production_flag(config):
+        raise ConfigError(
+            f"{ASEC_DEV_LOGIN_ENABLED_KEY} cannot be enabled when"
+            f" {PRODUCTION_FLAG_KEY} is true"
+        )
+    secret = _optional_text(config, ASEC_DEV_LOGIN_SECRET_KEY)
+    if secret is None:
+        raise ConfigError(
+            f"{ASEC_DEV_LOGIN_SECRET_KEY} must be set when"
+            f" {ASEC_DEV_LOGIN_ENABLED_KEY} is true"
+        )
+    return DevLoginSettings(enabled=True, secret=secret)

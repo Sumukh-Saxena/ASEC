@@ -98,7 +98,7 @@ def harness(tmp_path: Path) -> ApiHarness:
         roll_number=VOL3_ROLL,
         discord_id="100000000000000010",
         vertical_id=2,
-        reports_to=8,
+        reports_to=None,
     )
     add_person(
         built.database,
@@ -770,6 +770,8 @@ def test_every_domain_route_is_bounded_by_its_matrix_cells() -> None:
         ceiling = _matrix_roles(*operation.matrix_operations)
         if name in {"APPROVAL_LIST", "APPROVAL_READ", "APPROVAL_DECIDE"}:
             ceiling |= {"FCO"}
+        if name == "TASK_CREATE":
+            ceiling |= {"FCO"}
         assert operation.allowed_roles <= ceiling, name
 
 
@@ -839,12 +841,12 @@ def test_fc_fco_cross_vertical_grants_are_denied_and_recorded(
     connection = connect(database)
     try:
         connection.execute(
-            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-            " VALUES (60, 'Festival Chief', 'ph-60', 'FC', NULL, 1, 'R-FC-60')"
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (60, 'Festival Chief', 'ph-60', 'FC', 1, 'R-FC-60')"
         )
         connection.execute(
-            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-            " VALUES (61, 'Festival Coordinator', 'ph-61', 'FCO', NULL, 1, 'R-FCO-61')"
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (61, 'Festival Coordinator', 'ph-61', 'FCO', 1, 'R-FCO-61')"
         )
         connection.commit()
 
@@ -893,26 +895,23 @@ def test_fc_fco_cross_vertical_grants_are_denied_and_recorded(
 def test_fc_fco_are_limited_to_common_routes_registered_today(
     tmp_path: Path, role: str
 ) -> None:
-    """Every current route defaults to deny except explicit role-scoped grants.
-
-    Future festival-task and AH-contact routes are intentionally not required
-    here; their slices add their own route-scoped tests when those routes exist.
-    The four existing FR-AUT-04 columns remain unchanged.
-    """
+    """Every route defaults to deny except explicit FC/FCO role-scoped grants."""
     database = tmp_path / f"default-deny-{role.lower()}.db"
     seed_database(database)
     person_id = 50 if role == "FC" else 51
     connection = connect(database)
     try:
         connection.execute(
-            "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-            " VALUES (?, ?, ?, ?, NULL, 1, ?)",
+            "INSERT INTO person (id, name, phone, role, active, roll_number)"
+            " VALUES (?, ?, ?, ?, 1, ?)",
             (person_id, role, f"ph-{role}", role, f"R-{role}"),
         )
         connection.commit()
 
         common_allowlist = {
             "AUTH_LOGOUT",
+            "DISCORD_OAUTH_START",
+            "ME_PHONE_UPDATE",
             "ME",
             "ME_MANAGER",
             "ME_CONSENT_READ",
@@ -937,6 +936,7 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "AH_CONTACT_LOOKUP",
             "FESTIVAL_TASK_LIST_ASSIGNED_TO",
             "FESTIVAL_TASK_STATUS",
+            "TASK_CREATE",
             "FESTIVAL_ANNOUNCEMENT_PUBLISH",
             "FESTIVAL_ANNOUNCEMENT_SENT",
             "COORDINATION_ESCALATION_LIST",

@@ -1,7 +1,14 @@
 export type PushRouteIntent =
   | { kind: 'task'; taskId: number }
+  | {
+      kind: 'festivalTask';
+      taskId: number;
+      mode: 'assignedByMe' | 'assignedToMe';
+    }
   | { kind: 'approval'; requestId: number }
   | { kind: 'escalation'; escalationId: number }
+  | { kind: 'team' }
+  | { kind: 'settings' }
   | { kind: 'inbox'; bannerMessage?: string };
 
 const REVIEW_NOT_SUPPORTED_MESSAGE = 'Review is not in this version.';
@@ -22,6 +29,23 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
       return { kind: 'task', taskId };
     }
   }
+  const festivalTaskMatch =
+    /^\/festival-tasks\/(assigned-by-me|assigned-to-me)\/([1-9]\d*)$/.exec(
+      trimmed,
+    );
+  if (festivalTaskMatch) {
+    const taskId = Number(festivalTaskMatch[2]);
+    if (Number.isSafeInteger(taskId) && taskId > 0) {
+      return {
+        kind: 'festivalTask',
+        taskId,
+        mode:
+          festivalTaskMatch[1] === 'assigned-by-me'
+            ? 'assignedByMe'
+            : 'assignedToMe',
+      };
+    }
+  }
   const approvalMatch = /^\/approvals\/([1-9]\d*)$/.exec(trimmed);
   if (approvalMatch) {
     const requestId = Number(approvalMatch[1]);
@@ -39,13 +63,27 @@ export function parsePushDeepLink(raw: unknown): PushRouteIntent {
       return { kind: 'escalation', escalationId };
     }
   }
+  if (trimmed === '/team') {
+    return { kind: 'team' };
+  }
+  if (trimmed === '/settings') {
+    return { kind: 'settings' };
+  }
   return { kind: 'inbox' };
 }
 
 export type PushNavigateFn = (
-  screen: 'TaskDetail' | 'ApprovalDetail' | 'EscalationDetail' | 'Notifications',
+  screen:
+    | 'TaskDetail'
+    | 'FestivalTaskDetail'
+    | 'ApprovalDetail'
+    | 'EscalationDetail'
+    | 'Team'
+    | 'Settings'
+    | 'Notifications',
   params?: {
     taskId?: number;
+    mode?: 'assignedByMe' | 'assignedToMe';
     requestId?: number;
     escalationId?: number;
     bannerMessage?: string;
@@ -60,12 +98,27 @@ export function dispatchPushIntent(
     navigate('TaskDetail', { taskId: intent.taskId });
     return;
   }
+  if (intent.kind === 'festivalTask') {
+    navigate('FestivalTaskDetail', {
+      taskId: intent.taskId,
+      mode: intent.mode,
+    });
+    return;
+  }
   if (intent.kind === 'approval') {
     navigate('ApprovalDetail', { requestId: intent.requestId });
     return;
   }
   if (intent.kind === 'escalation') {
     navigate('EscalationDetail', { escalationId: intent.escalationId });
+    return;
+  }
+  if (intent.kind === 'team') {
+    navigate('Team');
+    return;
+  }
+  if (intent.kind === 'settings') {
+    navigate('Settings');
     return;
   }
   navigate('Notifications', { bannerMessage: intent.bannerMessage });

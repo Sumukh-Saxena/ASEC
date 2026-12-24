@@ -17,8 +17,8 @@ def harness(tmp_path):
     [
         ("GET", "/healthz", None, 200),
         ("GET", "/missing", None, 404),
-        ("POST", "/auth/otp", {"roll_number": "R-NOBODY"}, 202),
-        ("POST", "/auth/otp", {"unexpected": "field"}, 422),
+        ("POST", "/auth/google", {"id_token": "synthetic-google:R-NOBODY"}, 403),
+        ("POST", "/auth/google", {"unexpected": "field"}, 422),
     ],
 )
 def test_api_responses_have_security_headers_and_keep_request_id(
@@ -45,11 +45,43 @@ def test_oversized_body_response_has_security_headers(harness) -> None:
 
     response = harness.call(
         "POST",
-        "/auth/otp",
-        json_body={"roll_number": "R-VOL"},
+        "/auth/google",
+        json_body={"id_token": "synthetic-google:R-VOL"},
         content_length=MAX_BODY_BYTES + 1,
     )
     assert response.status == 422
+    assert response.header("x-content-type-options") == "nosniff"
+    assert response.header("cache-control") == "no-store"
+    assert response.header("referrer-policy") == "no-referrer"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"omit_content_length": True},
+        {"content_length": 10},
+    ],
+)
+def test_an_oversized_streamed_body_without_a_truthful_length_is_refused(
+    harness, kwargs
+) -> None:
+    """The body cap applies to actual bytes, not only the declared length."""
+    import json
+
+    from backend.api.errors import MAX_BODY_BYTES
+
+    payload = json.dumps({"id_token": "synthetic-google:R-VOL"}).encode("utf-8")
+    body = payload + b" " * (MAX_BODY_BYTES + 1 - len(payload))
+
+    response = harness.call(
+        "POST",
+        "/auth/google",
+        body=body,
+        **kwargs,
+    )
+
+    assert response.status == 422
+    assert response.json()["error"]["code"] == "INVALID_REQUEST"
     assert response.header("x-content-type-options") == "nosniff"
     assert response.header("cache-control") == "no-store"
     assert response.header("referrer-policy") == "no-referrer"
@@ -63,8 +95,8 @@ def test_internal_error_response_has_security_headers(
     def fail(*args, **kwargs):
         raise RuntimeError("synthetic backend failure")
 
-    monkeypatch.setattr(handlers.auth, "request_otp", fail)
-    response = harness.request_code()
+    monkeypatch.setattr(handlers.auth, "sign_in_with_google", fail)
+    response = harness.google_sign_in()
     assert response.status == 500
     assert response.header("x-content-type-options") == "nosniff"
     assert response.header("cache-control") == "no-store"

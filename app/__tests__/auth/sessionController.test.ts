@@ -20,8 +20,7 @@ const ME: MeResponse = {
 
 function makeApi(overrides: Partial<SessionApi> = {}): SessionApi {
   return {
-    requestOtp: jest.fn(async () => undefined),
-    verifyOtp: jest.fn(
+    signInWithGoogle: jest.fn(
       async (): Promise<SessionResponse> => ({
         token: TOKEN,
         expires_at: '2026-12-03T00:00:00Z',
@@ -105,12 +104,9 @@ describe('SessionController sign-in', () => {
     const store = new SessionStore(new MemorySecureStorage());
     const controller = new SessionController({ api, store });
 
-    await controller.requestCode('R1');
-    expect(api.requestOtp).toHaveBeenCalledWith('R1');
+    await controller.signInWithGoogle('firebase-id-token');
 
-    await controller.verifyCode('R1', '123456');
-
-    expect(api.verifyOtp).toHaveBeenCalledWith('R1', '123456');
+    expect(api.signInWithGoogle).toHaveBeenCalledWith('firebase-id-token');
     expect(api.me).toHaveBeenCalledWith(TOKEN);
     await expect(store.load()).resolves.toBe(TOKEN);
     expect(controller.getState()).toEqual({
@@ -119,16 +115,16 @@ describe('SessionController sign-in', () => {
     });
   });
 
-  it('does not save a token when the code is rejected', async () => {
+  it('does not save a token when Google sign-in is rejected', async () => {
     const api = makeApi({
-      verifyOtp: jest.fn(async () => {
+      signInWithGoogle: jest.fn(async () => {
         throw new ApiError('unauthorized', 401);
       }),
     });
     const store = new SessionStore(new MemorySecureStorage());
     const controller = new SessionController({ api, store });
 
-    await expect(controller.verifyCode('R1', '123456')).rejects.toMatchObject({
+    await expect(controller.signInWithGoogle('bad-token')).rejects.toMatchObject({
       kind: 'unauthorized',
     });
 

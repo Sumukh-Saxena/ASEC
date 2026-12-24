@@ -684,7 +684,8 @@ phase, chiefly:
 - Post-MVP features (FR-PM-01..10 and §10.2 post-MVP scenarios) — reactions as acceptance,
   volunteer routing, context processing (episodes/relationships), human promotion
   interface, notification batching, multi-primary proposals, source edit versions,
-  attachments/tooling, FC role, voice/incidents.
+  attachments/tooling, voice/incidents. (FC/FCO were later promoted to MVP by owner
+  decision 2026-12-12; see `docs/DECISIONS.md` §E and `docs/fcfco/SPEC.md`.)
 
 ## 9. Workflow (every remaining slice)
 

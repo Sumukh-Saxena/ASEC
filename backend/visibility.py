@@ -17,9 +17,9 @@ the payload is built:
 * (c) an approval request carries the task description and the requester's
   note but never the source chat — the Phase 8 approval payload;
 * (d) a person sees the contact details of their own direct manager
-  (``person.reports_to``), because the person on the other end of the reporting
-  line is the one they must be able to reach. Only the immediate manager is
-  covered, never the manager's manager.
+  (``person_vertical.reports_to`` in that vertical), because the person on the
+  other end of the reporting line is the one they must be able to reach. Only
+  the immediate manager is covered, never the manager's manager.
 
 A field that the caller may not see is *absent* from the emitted payload; it is
 never returned as ``null``, which would imply the value itself is missing.
@@ -60,15 +60,25 @@ class PersonRecord:
     role: str
     vertical_ids: tuple[int, ...]
     phone: str | None
+    discord_linked: bool = False
 
 
 def _person_row(
     connection: sqlite3.Connection, person_id: int
 ) -> sqlite3.Row | None:
     return connection.execute(
-        "SELECT id, name, role, reports_to, phone FROM person WHERE id = ?",
+        "SELECT id, name, role, phone, discord_user_id FROM person WHERE id = ?",
         (person_id,),
     ).fetchone()
+
+
+@dataclass(frozen=True)
+class VerticalManager:
+    """One vertical membership and its direct manager edge (OD-F-1)."""
+
+    vertical_id: int
+    vertical_name: str
+    manager_person_id: int | None
 
 
 def _vertical_ids(
@@ -127,23 +137,68 @@ def can_view_person(
             & _vertical_ids(connection, target_person_id)
         )
     if role == "ah":
-        reports_to = target["reports_to"]
-        return reports_to is not None and int(reports_to) == actor.person_id
+        row = connection.execute(
+            "SELECT 1 FROM person_vertical"
+            " WHERE person_id = ? AND reports_to = ?"
+            " AND vertical_id IN ("
+            " SELECT vertical_id FROM person_vertical WHERE person_id = ?)",
+            (target_person_id, actor.person_id, actor.person_id),
+        ).fetchone()
+        return row is not None
     if role == "volunteer":
         return False
     return False
 
 
-def direct_manager(
+def direct_managers(
     connection: sqlite3.Connection, person_id: int
-) -> int | None:
-    """The person named by ``reports_to``, or ``None`` for no such edge.
+) -> tuple[VerticalManager, ...]:
+    """Return one ``VerticalManager`` per vertical the person belongs to."""
+    rows = connection.execute(
+        "SELECT pv.vertical_id, v.name AS vertical_name, pv.reports_to"
+        " FROM person_vertical AS pv"
+        " JOIN vertical AS v ON v.id = pv.vertical_id"
+        " WHERE pv.person_id = ?"
+        " ORDER BY pv.vertical_id",
+        (person_id,),
+    ).fetchall()
+    return tuple(
+        VerticalManager(
+            vertical_id=int(row["vertical_id"]),
+            vertical_name=str(row["vertical_name"]),
+            manager_person_id=(
+                None if row["reports_to"] is None else int(row["reports_to"])
+            ),
+        )
+        for row in rows
+    )
 
-    Only the immediate manager is returned. Whether that row is active and may
-    be emitted is the caller's decision; this helper reports the roster edge.
+
+def direct_manager(
+    connection: sqlite3.Connection,
+    person_id: int,
+    *,
+    vertical_id: int | None = None,
+) -> int | None:
+    """The person named by ``person_vertical.reports_to``, or ``None``.
+
+    When ``vertical_id`` is supplied, checks only that vertical; otherwise
+    returns the first non-null manager across the person's verticals.
     """
+    if vertical_id is not None:
+        row = connection.execute(
+            "SELECT reports_to FROM person_vertical"
+            " WHERE person_id = ? AND vertical_id = ?",
+            (person_id, vertical_id),
+        ).fetchone()
+        if row is None or row["reports_to"] is None:
+            return None
+        return int(row["reports_to"])
     row = connection.execute(
-        "SELECT reports_to FROM person WHERE id = ?", (person_id,)
+        "SELECT reports_to FROM person_vertical"
+        " WHERE person_id = ? AND reports_to IS NOT NULL"
+        " ORDER BY vertical_id LIMIT 1",
+        (person_id,),
     ).fetchone()
     if row is None or row["reports_to"] is None:
         return None
@@ -224,4 +279,5 @@ def person_record(
         role=str(row["role"]).strip(),
         vertical_ids=tuple(sorted(_vertical_ids(connection, person_id))),
         phone=None if row["phone"] is None else str(row["phone"]),
+        discord_linked=row["discord_user_id"] is not None,
     )

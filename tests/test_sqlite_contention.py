@@ -106,10 +106,12 @@ class RecordingConnection:
 
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.in_transaction = False
 
     def execute(self, sql: str) -> object:
         self.calls.append(sql)
         if sql == "BEGIN IMMEDIATE":
+            self.in_transaction = True
             return object()
         raise sqlite3.OperationalError("database is locked")
 

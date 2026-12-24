@@ -1,5 +1,8 @@
 # A hostname enables Caddy's automatic HTTPS certificate management (https://caddyserver.com/docs/automatic-https).
 api.example.org {
+	# NFR-SEC-06: the API terminates plain HTTP and does not emit HSTS itself,
+	# so the TLS-terminating proxy sets it for HTTPS responses.
+	header Strict-Transport-Security "max-age=31536000"
 	reverse_proxy 127.0.0.1:8000 {
 		header_up X-Forwarded-For {http.request.remote.host}
 	}

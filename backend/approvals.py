@@ -527,7 +527,10 @@ def decide_request(
                     notified=0,
                 )
 
-            if str(row["approval_state"]) != "PENDING":
+            if (
+                str(row["approval_state"]) != "PENDING"
+                or str(row["cancellation"]) != "ACTIVE"
+            ):
                 raise ApprovalError(REASON_STATE_CONTRADICTION)
 
             now = _utc_now()

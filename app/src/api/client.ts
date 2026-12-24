@@ -261,8 +261,8 @@ export function newIdempotencyKey(): string {
 
 /** Convenience for callers that need the five session endpoints together. */
 export const SESSION_ENDPOINTS = {
-  requestOtp: ENDPOINTS.requestOtp,
-  verifyOtp: ENDPOINTS.verifyOtp,
+  googleSignIn: ENDPOINTS.googleSignIn,
+  devLogin: ENDPOINTS.devLogin,
   logout: ENDPOINTS.logout,
   me: ENDPOINTS.me,
   healthz: ENDPOINTS.healthz,

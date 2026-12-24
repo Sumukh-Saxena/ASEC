@@ -25,8 +25,7 @@ from backend.db.connection import connect  # noqa: E402
 from backend.notification_delivery import RecordingOtpSender  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
-    VOLUNTEER_DISCORD,
-    VOLUNTEER_ROLL,
+    TEST_DEV_LOGIN_SECRET,
     Clock,
     api_config,
     build_app,
@@ -85,24 +84,30 @@ class _ThreadCheckingConnection:
         return getattr(self._connection, name)
 
 
-class _SlowSender(RecordingOtpSender):
-    """Blocks only for the volunteer's Discord id, so setup can proceed."""
+class _SlowGoogleVerifier:
+    """Blocks one sign-in verification so concurrent request handling is tested."""
 
     def __init__(self) -> None:
-        super().__init__()
         self.entered = threading.Event()
         self.release = threading.Event()
 
-    def send(self, *, discord_id: str, code: str) -> None:
-        if discord_id == VOLUNTEER_DISCORD:
+    def __call__(self, id_token: str, *, project_id: str) -> dict[str, object]:
+        if id_token == "synthetic-google:R-VOL":
             self.entered.set()
             if not self.release.wait(timeout=20):
-                raise AssertionError("the slow sender was never released")
-        super().send(discord_id=discord_id, code=code)
+                raise AssertionError("the slow verifier was never released")
+        if project_id != "synthetic-asec-project":
+            raise AssertionError("unexpected Firebase project")
+        return {
+            "sub": "synthetic-uid:r-vol",
+            "email": "r-vol@asec.test",
+            "email_verified": True,
+            "firebase": {"sign_in_provider": "google.com"},
+        }
 
 
 def _app(
-    tmp_path: Path, sender: RecordingOtpSender
+    tmp_path: Path, verifier: _SlowGoogleVerifier
 ) -> tuple[Any, list[_ThreadCheckingConnection], Path]:
     database = tmp_path / "threads.db"
     seed_database(database)
@@ -119,31 +124,28 @@ def _app(
     app = build_app(
         database,
         clock=Clock(),
-        sender=sender,
+        sender=RecordingOtpSender(),
         config=api_config(),
         connection_factory=factory,
+        google_token_verifier=verifier,
     )
     return app, opened, database
 
 
 def _sign_in(app: Any, roll: str) -> str:
-    accepted = call(app, "POST", "/auth/otp", json_body={"roll_number": roll})
-    assert accepted.status == 202
-    sender = app.state.otp_sender
-    code = sender.sent[-1][1]
-    verified = call(
+    signed_in = call(
         app,
         "POST",
-        "/auth/verify",
-        json_body={"roll_number": roll, "code": code},
+        "/auth/dev-login",
+        json_body={"roll_number": roll, "secret": TEST_DEV_LOGIN_SECRET},
     )
-    assert verified.status == 200
-    return str(verified.json()["token"])
+    assert signed_in.status == 200
+    return str(signed_in.json()["token"])
 
 
 def test_a_blocked_sender_does_not_block_another_request(tmp_path: Path) -> None:
-    sender = _SlowSender()
-    app, opened, _database = _app(tmp_path, sender)
+    verifier = _SlowGoogleVerifier()
+    app, opened, _database = _app(tmp_path, verifier)
     admin_token = _sign_in(app, ADMIN_ROLL)
 
     blocked_result: dict[str, Any] = {}
@@ -152,13 +154,13 @@ def test_a_blocked_sender_does_not_block_another_request(tmp_path: Path) -> None
         blocked_result["response"] = call(
             app,
             "POST",
-            "/auth/otp",
-            json_body={"roll_number": VOLUNTEER_ROLL},
+            "/auth/google",
+            json_body={"id_token": "synthetic-google:R-VOL"},
         )
 
     worker = threading.Thread(target=blocked_request, daemon=True)
     worker.start()
-    assert sender.entered.wait(timeout=10), "the fake sender was never reached"
+    assert verifier.entered.wait(timeout=10), "the fake verifier was never reached"
 
     started = time.monotonic()
     other = call(
@@ -171,33 +173,33 @@ def test_a_blocked_sender_does_not_block_another_request(tmp_path: Path) -> None
 
     assert other.status == 200
     assert elapsed < 10
-    assert not sender.release.is_set()
-    sender.release.set()
+    assert not verifier.release.is_set()
+    verifier.release.set()
     worker.join(timeout=20)
     assert not worker.is_alive()
-    assert blocked_result["response"].status == 202
+    assert blocked_result["response"].status == 200
 
 
 def test_no_connection_object_is_used_from_another_thread(tmp_path: Path) -> None:
-    sender = _SlowSender()
-    app, opened, _database = _app(tmp_path, sender)
+    verifier = _SlowGoogleVerifier()
+    app, opened, _database = _app(tmp_path, verifier)
     admin_token = _sign_in(app, ADMIN_ROLL)
 
     worker = threading.Thread(
         target=lambda: call(
             app,
             "POST",
-            "/auth/otp",
-            json_body={"roll_number": VOLUNTEER_ROLL},
+            "/auth/google",
+            json_body={"id_token": "synthetic-google:R-VOL"},
         ),
         daemon=True,
     )
     worker.start()
-    assert sender.entered.wait(timeout=10)
+    assert verifier.entered.wait(timeout=10)
     assert call(
         app, "GET", "/me", headers={"authorization": f"Bearer {admin_token}"}
     ).status == 200
-    sender.release.set()
+    verifier.release.set()
     worker.join(timeout=20)
 
     assert opened, "the app opened no connection at all"
@@ -207,8 +209,8 @@ def test_no_connection_object_is_used_from_another_thread(tmp_path: Path) -> Non
 
 
 def test_each_concurrent_request_gets_its_own_connection(tmp_path: Path) -> None:
-    sender = _SlowSender()
-    app, opened, _database = _app(tmp_path, sender)
+    verifier = _SlowGoogleVerifier()
+    app, opened, _database = _app(tmp_path, verifier)
     admin_token = _sign_in(app, ADMIN_ROLL)
     before = len(opened)
 
@@ -216,17 +218,17 @@ def test_each_concurrent_request_gets_its_own_connection(tmp_path: Path) -> None
         target=lambda: call(
             app,
             "POST",
-            "/auth/otp",
-            json_body={"roll_number": VOLUNTEER_ROLL},
+            "/auth/google",
+            json_body={"id_token": "synthetic-google:R-VOL"},
         ),
         daemon=True,
     )
     worker.start()
-    assert sender.entered.wait(timeout=10)
+    assert verifier.entered.wait(timeout=10)
     assert call(
         app, "GET", "/me", headers={"authorization": f"Bearer {admin_token}"}
     ).status == 200
-    sender.release.set()
+    verifier.release.set()
     worker.join(timeout=20)
 
     assert len(opened) - before >= 2

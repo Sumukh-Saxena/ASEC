@@ -1,0 +1,23 @@
+[Unit]
+Description=ASEC model service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=asec
+Group=asec
+WorkingDirectory=/opt/asec
+EnvironmentFile=/etc/asec/asec.env
+ExecStart=/opt/asec/.venv/bin/python -m model_service serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

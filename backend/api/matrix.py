@@ -35,6 +35,19 @@ REASON_NOT_OWNER = "NOT_OWNER"
 REASON_NOT_VERTICAL = "NOT_VERTICAL"
 REASON_INACTIVE = "INACTIVE"
 REASON_NOT_RECIPIENT = "NOT_RECIPIENT"
+REASON_PHONE_REQUIRED = "PHONE_REQUIRED"
+
+#: Operations a Volunteer may call before completing phone onboarding.
+PHONE_ONBOARDING_EXEMPT_OPERATIONS = frozenset(
+    {
+        "ME",
+        "ME_PHONE_UPDATE",
+        "AUTH_LOGOUT",
+        "DISCORD_OAUTH_START",
+        "ME_CONSENT_READ",
+        "ME_CONSENT_ACCEPT",
+    }
+)
 
 #: The only reason tokens a route-level denial may carry (plan §4.4).
 STABLE_REASONS = frozenset(
@@ -44,6 +57,7 @@ STABLE_REASONS = frozenset(
         REASON_NOT_VERTICAL,
         REASON_INACTIVE,
         REASON_NOT_RECIPIENT,
+        REASON_PHONE_REQUIRED,
     }
 )
 
@@ -421,12 +435,17 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
     {
         "HEALTH",
         "READINESS",
-        "AUTH_OTP",
-        "AUTH_VERIFY",
+        "AUTH_GOOGLE",
+        "AUTH_DEV_LOGIN",
         "AUTH_LOGOUT",
+        "DISCORD_OAUTH_START",
+        "DISCORD_OAUTH_CALLBACK",
+        "DISCORD_OAUTH_CONFIRM",
+        "DISCORD_INTERACTIONS",
         "PRIVACY_NOTICE",
         "ME",
         "ME_MANAGER",
+        "ME_PHONE_UPDATE",
         "ME_CONSENT_READ",
         "ME_CONSENT_ACCEPT",
         "VERTICAL_LIST",
@@ -454,6 +473,11 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "TEAM_READ",
         "TEAM_MEMBERS_READ",
         "TEAM_PERSON_TASKS_READ",
+        "VOLUNTEER_ADD",
+        "VOLUNTEER_REMOVE",
+        "LEAVE_REQUEST_CREATE",
+        "LEAVE_REQUEST_LIST",
+        "LEAVE_REQUEST_DECIDE",
         "VERTICAL_AH_LIST",
         "VERTICAL_HEAD_LIST",
         "NOTIFICATION_LIST",
@@ -470,8 +494,37 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
 _OPERATION_LIST: tuple[Operation, ...] = (
     _public_operation("HEALTH", "any caller; liveness only", SUBJECT_NONE),
     _public_operation("READINESS", "any caller; read-only service readiness", SUBJECT_NONE),
-    _public_operation("AUTH_OTP", "any caller; sign-in request", SUBJECT_PERSON),
-    _public_operation("AUTH_VERIFY", "any caller; code exchange", SUBJECT_PERSON),
+    _public_operation(
+        "AUTH_GOOGLE",
+        "any caller; Firebase Google ID token exchange",
+        SUBJECT_PERSON,
+    ),
+    _public_operation(
+        "AUTH_DEV_LOGIN",
+        "local-only dev login when explicitly enabled",
+        SUBJECT_PERSON,
+    ),
+    _role_operation(
+        "DISCORD_OAUTH_START",
+        "any signed-in person starts optional Discord account linking",
+        SUBJECT_PERSON,
+        SIGNED_IN_ROLES,
+    ),
+    _public_operation(
+        "DISCORD_OAUTH_CALLBACK",
+        "Discord OAuth2 callback guarded by single-use state token",
+        SUBJECT_PERSON,
+    ),
+    _public_operation(
+        "DISCORD_OAUTH_CONFIRM",
+        "user confirms linking Discord ID using short-lived confirm token",
+        SUBJECT_PERSON,
+    ),
+    _public_operation(
+        "DISCORD_INTERACTIONS",
+        "Discord slash-command webhook verified by Ed25519 signature",
+        SUBJECT_TASK,
+    ),
     _public_operation(
         "PRIVACY_NOTICE", "any caller reads the current privacy notice", SUBJECT_NONE
     ),
@@ -487,6 +540,12 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "ME_MANAGER",
         "any signed-in person reads their own direct manager (only while active)",
         SUBJECT_PERSON, SIGNED_IN_ROLES,
+    ),
+    _role_operation(
+        "ME_PHONE_UPDATE",
+        "a volunteer saves their own phone number during onboarding (FR-ROS-08)",
+        SUBJECT_PERSON,
+        SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_CONSENT_READ", "a signed-in person reads their own consent",
@@ -641,6 +700,36 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         frozenset({"Head", "AH"}),
     ),
     _role_operation(
+        "VOLUNTEER_ADD",
+        "an AH adds a volunteer (name and roll number only) to their own vertical",
+        SUBJECT_PERSON,
+        frozenset({"AH"}),
+    ),
+    _role_operation(
+        "VOLUNTEER_REMOVE",
+        "an AH removes their own volunteer from a vertical",
+        SUBJECT_PERSON,
+        frozenset({"AH"}),
+    ),
+    _role_operation(
+        "LEAVE_REQUEST_CREATE",
+        "a volunteer requests to leave one of their verticals",
+        SUBJECT_PERSON,
+        frozenset({"Volunteer"}),
+    ),
+    _role_operation(
+        "LEAVE_REQUEST_LIST",
+        "a volunteer lists own leave requests; an AH lists pending ones for them",
+        SUBJECT_PERSON,
+        frozenset({"Volunteer", "AH"}),
+    ),
+    _role_operation(
+        "LEAVE_REQUEST_DECIDE",
+        "the volunteer's AH in that vertical approves or declines the leave request",
+        SUBJECT_PERSON,
+        frozenset({"AH"}),
+    ),
+    _role_operation(
         "VERTICAL_AH_LIST",
         "a Head or AH reads active AH names of one vertical for assignment (CR1)",
         SUBJECT_NONE,
@@ -654,9 +743,10 @@ _OPERATION_LIST: tuple[Operation, ...] = (
     ),
     _role_operation(
         "TASK_CREATE",
-        "an AH or Head creates a task in their own vertical (owner 2026-12-04)",
+        "an AH or Head creates a task in their own vertical, or an FCO creates"
+        " an INTERNAL task in any vertical (FR-TSK-17)",
         SUBJECT_TASK,
-        frozenset({"Head", "AH"}),
+        frozenset({"Head", "AH", "FCO"}),
         matrix_operations=("CREATE_TASK_OWN_VERTICAL", "RAISE_CROSS_VERTICAL"),
     ),
     _role_operation(
@@ -842,12 +932,17 @@ OPERATIONS: Mapping[str, Operation] = {
 ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/healthz"): "HEALTH",
     ("GET", "/readyz"): "READINESS",
-    ("POST", "/auth/otp"): "AUTH_OTP",
-    ("POST", "/auth/verify"): "AUTH_VERIFY",
+    ("POST", "/auth/google"): "AUTH_GOOGLE",
+    ("POST", "/auth/dev-login"): "AUTH_DEV_LOGIN",
     ("POST", "/auth/logout"): "AUTH_LOGOUT",
+    ("GET", "/auth/discord/start"): "DISCORD_OAUTH_START",
+    ("GET", "/auth/discord/callback"): "DISCORD_OAUTH_CALLBACK",
+    ("POST", "/auth/discord/confirm"): "DISCORD_OAUTH_CONFIRM",
+    ("POST", "/discord/interactions"): "DISCORD_INTERACTIONS",
     ("GET", "/privacy-notice"): "PRIVACY_NOTICE",
     ("GET", "/me"): "ME",
     ("GET", "/me/manager"): "ME_MANAGER",
+    ("POST", "/me/phone"): "ME_PHONE_UPDATE",
     ("GET", "/me/consent"): "ME_CONSENT_READ",
     ("POST", "/me/consent"): "ME_CONSENT_ACCEPT",
     ("GET", "/verticals"): "VERTICAL_LIST",
@@ -876,6 +971,11 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/team"): "TEAM_READ",
     ("GET", "/team/{person_id}/members"): "TEAM_MEMBERS_READ",
     ("GET", "/team/{person_id}/tasks"): "TEAM_PERSON_TASKS_READ",
+    ("POST", "/team/volunteers"): "VOLUNTEER_ADD",
+    ("DELETE", "/team/volunteers/{person_id}"): "VOLUNTEER_REMOVE",
+    ("POST", "/leave-requests"): "LEAVE_REQUEST_CREATE",
+    ("GET", "/leave-requests"): "LEAVE_REQUEST_LIST",
+    ("POST", "/leave-requests/{request_id}/decision"): "LEAVE_REQUEST_DECIDE",
     ("POST", "/tasks"): "TASK_CREATE",
     ("GET", "/tasks"): "TASK_LIST",
     ("GET", "/tasks/{task_id}"): "TASK_VIEW",
@@ -970,7 +1070,7 @@ def authorize_route(
         return
 
     person = connection.execute(
-        "SELECT role, active FROM person WHERE id = ?", (person_id,)
+        "SELECT role, active, phone FROM person WHERE id = ?", (person_id,)
     ).fetchone()
     if person is None or int(person["active"]) != 1:
         record_denial(
@@ -994,3 +1094,18 @@ def authorize_route(
             reason=row.denial_reason,
         )
         raise RouteAuthorizationError(row.denial_reason)
+
+    if (
+        role == "Volunteer"
+        and operation not in PHONE_ONBOARDING_EXEMPT_OPERATIONS
+        and (person["phone"] is None or str(person["phone"]).strip() == "")
+    ):
+        record_denial(
+            connection,
+            actor_person_id=person_id,
+            operation=row.name,
+            subject_type=row.subject_type,
+            subject_id=subject_id,
+            reason=REASON_PHONE_REQUIRED,
+        )
+        raise RouteAuthorizationError(REASON_PHONE_REQUIRED)

@@ -54,6 +54,36 @@
         "title": "AcceptBody",
         "type": "object"
       },
+      "AddVolunteerBody": {
+        "additionalProperties": false,
+        "description": "``POST /team/volunteers`` (FR-ROS-04): name and roll number only.",
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "roll_number": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Roll Number",
+            "type": "string"
+          },
+          "vertical_id": {
+            "minimum": 1.0,
+            "title": "Vertical Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vertical_id",
+          "name",
+          "roll_number"
+        ],
+        "title": "AddVolunteerBody",
+        "type": "object"
+      },
       "AgreementBody": {
         "additionalProperties": false,
         "description": "``POST /tasks/{id}/agreement`` (FR-TSK-03/05).",
@@ -393,6 +423,30 @@
         "title": "DeclineBody",
         "type": "object"
       },
+      "DevLoginBody": {
+        "additionalProperties": false,
+        "description": "``POST /auth/dev-login``; local-only dev bypass.",
+        "properties": {
+          "roll_number": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Roll Number",
+            "type": "string"
+          },
+          "secret": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "roll_number",
+          "secret"
+        ],
+        "title": "DevLoginBody",
+        "type": "object"
+      },
       "ErrorResponse": {
         "properties": {
           "error": {
@@ -610,6 +664,23 @@
         "title": "FestivalTaskStatusBody",
         "type": "object"
       },
+      "GoogleSignInBody": {
+        "additionalProperties": false,
+        "description": "``POST /auth/google``; Firebase Google ID token exchange.",
+        "properties": {
+          "id_token": {
+            "maxLength": 8192,
+            "minLength": 1,
+            "title": "Id Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id_token"
+        ],
+        "title": "GoogleSignInBody",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -621,6 +692,65 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LeaveRequestCreateBody": {
+        "additionalProperties": false,
+        "description": "``POST /leave-requests`` (FR-ROS-07).",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "vertical_id": {
+            "minimum": 1.0,
+            "title": "Vertical Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "vertical_id"
+        ],
+        "title": "LeaveRequestCreateBody",
+        "type": "object"
+      },
+      "LeaveRequestDecisionBody": {
+        "additionalProperties": false,
+        "description": "``POST /leave-requests/{request_id}/decision`` (FR-ROS-07).",
+        "properties": {
+          "decision": {
+            "enum": [
+              "APPROVED",
+              "DECLINED"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "LeaveRequestDecisionBody",
         "type": "object"
       },
       "NudgeBody": {
@@ -648,21 +778,21 @@
         "title": "NudgeBody",
         "type": "object"
       },
-      "OtpRequestBody": {
+      "PhoneUpdateBody": {
         "additionalProperties": false,
-        "description": "``POST /auth/otp``; unknown fields are rejected, not ignored.",
+        "description": "``POST /me/phone`` (FR-ROS-08): canonical E.164 phone, default +91.",
         "properties": {
-          "roll_number": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Roll Number",
+          "phone": {
+            "maxLength": 24,
+            "minLength": 7,
+            "title": "Phone",
             "type": "string"
           }
         },
         "required": [
-          "roll_number"
+          "phone"
         ],
-        "title": "OtpRequestBody",
+        "title": "PhoneUpdateBody",
         "type": "object"
       },
       "PrivacyNoticeResponse": {
@@ -1080,30 +1210,6 @@
           "type"
         ],
         "title": "ValidationError",
-        "type": "object"
-      },
-      "VerifyRequestBody": {
-        "additionalProperties": false,
-        "description": "``POST /auth/verify``; the code is bounded and never logged.",
-        "properties": {
-          "code": {
-            "maxLength": 12,
-            "minLength": 1,
-            "title": "Code",
-            "type": "string"
-          },
-          "roll_number": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Roll Number",
-            "type": "string"
-          }
-        },
-        "required": [
-          "roll_number",
-          "code"
-        ],
-        "title": "VerifyRequestBody",
         "type": "object"
       }
     }
@@ -1596,70 +1702,15 @@
         "summary": "Override Approval"
       }
     },
-    "/auth/logout": {
+    "/auth/dev-login": {
       "post": {
-        "description": "Revoke the presented session; a second logout is not an error.",
-        "operationId": "logout_auth_logout_post",
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Logout"
-      }
-    },
-    "/auth/otp": {
-      "post": {
-        "description": "Accept an OTP request. The same 202 is returned for every outcome.\n\nThe response cannot reveal whether the roll number exists, whether the\nperson is active, whether a challenge was created or whether a DM left the\nbuilding: those outcomes live only in the private ``auth_attempt`` ledger.\nOnly an unusable request value (empty after trimming) is a 422, and that\ndecision is the service's, not the handler's.",
-        "operationId": "request_otp_auth_otp_post",
+        "description": "Local-only dev login bypass; default off and refused in production.",
+        "operationId": "dev_login_auth_dev_login_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OtpRequestBody"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "title": "Response Request Otp Auth Otp Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Request Otp"
-      }
-    },
-    "/auth/verify": {
-      "post": {
-        "description": "Exchange a valid code for one session token (returned only here).",
-        "operationId": "verify_otp_auth_verify_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VerifyRequestBody"
+                "$ref": "#/components/schemas/DevLoginBody"
               }
             }
           },
@@ -1671,7 +1722,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Verify Otp Auth Verify Post",
+                  "title": "Response Dev Login Auth Dev Login Post",
                   "type": "object"
                 }
               }
@@ -1689,7 +1740,155 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Verify Otp"
+        "summary": "Dev Login"
+      }
+    },
+    "/auth/discord/callback": {
+      "get": {
+        "description": "Discord OAuth2 callback returning an explicit confirmation page.",
+        "operationId": "discord_oauth_callback_auth_discord_callback_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "State",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discord Oauth Callback"
+      }
+    },
+    "/auth/discord/confirm": {
+      "post": {
+        "description": "Finalize Discord linking after explicit confirmation.",
+        "operationId": "discord_oauth_confirm_auth_discord_confirm_post",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discord Oauth Confirm"
+      }
+    },
+    "/auth/discord/start": {
+      "get": {
+        "description": "Start optional Discord OAuth2 linking (single-use 10-min state).",
+        "operationId": "discord_oauth_start_auth_discord_start_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Discord Oauth Start Auth Discord Start Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discord Oauth Start"
+      }
+    },
+    "/auth/google": {
+      "post": {
+        "description": "Exchange a verified Firebase Google ID token for one session token.",
+        "operationId": "google_sign_in_auth_google_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleSignInBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Google Sign In Auth Google Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Google Sign In"
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "description": "Revoke the presented session; a second logout is not an error.",
+        "operationId": "logout_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout"
       }
     },
     "/coordination/escalations": {
@@ -2058,6 +2257,27 @@
         "summary": "Volunteer Dashboard"
       }
     },
+    "/discord/interactions": {
+      "post": {
+        "description": "OD-F-6 / EIR-06: verified Discord /task slash-command interactions endpoint.",
+        "operationId": "discord_interactions_endpoint_discord_interactions_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Discord Interactions Endpoint Discord Interactions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Discord Interactions Endpoint"
+      }
+    },
     "/festival-announcements": {
       "post": {
         "description": "FC/FCO publishes to one/multiple selected verticals or all snapshot IDs.",
@@ -2398,6 +2618,110 @@
         "summary": "Healthz"
       }
     },
+    "/leave-requests": {
+      "get": {
+        "description": "FR-ROS-07: volunteer sees own; AH sees pending requests to decide.",
+        "operationId": "list_leave_requests_leave_requests_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Leave Requests Leave Requests Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Leave Requests"
+      },
+      "post": {
+        "description": "FR-ROS-07: volunteer requests to leave one vertical.",
+        "operationId": "create_leave_request_leave_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveRequestCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Leave Request"
+      }
+    },
+    "/leave-requests/{request_id}/decision": {
+      "post": {
+        "description": "FR-ROS-07: AH approves or declines a volunteer's leave request.",
+        "operationId": "decide_leave_request_leave_requests__request_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeaveRequestDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Leave Request"
+      }
+    },
     "/me": {
       "get": {
         "description": "The caller's own identity, with their own contact details (NFR-SEC-03).",
@@ -2487,7 +2811,7 @@
     },
     "/me/manager": {
       "get": {
-        "description": "The caller's direct manager, or ``null`` while none is active.\n\nRole-agnostic by design: the reporting line, not the role, decides whether\nthere is a manager. Exception (d) of NFR-SEC-03 lets the payload carry the\nmanager's contact details; the row is emitted only while it is active.",
+        "description": "One direct-manager entry per vertical the caller belongs to (OD-F-1).\n\nException (d) of NFR-SEC-03 lets each entry carry that vertical manager's\ncontact details; deactivated managers are returned as ``null``.",
         "operationId": "me_manager_me_manager_get",
         "responses": {
           "200": {
@@ -2504,6 +2828,49 @@
           }
         },
         "summary": "Me Manager"
+      }
+    },
+    "/me/phone": {
+      "post": {
+        "description": "FR-ROS-08: save caller's phone (default +91), unique among active people.",
+        "operationId": "update_my_phone_me_phone_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Update My Phone Me Phone Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update My Phone"
       }
     },
     "/notifications": {
@@ -3373,6 +3740,91 @@
         "summary": "Team Overview"
       }
     },
+    "/team/volunteers": {
+      "post": {
+        "description": "FR-ROS-04: AH adds a volunteer (name and roll number only) to own vertical.",
+        "operationId": "add_team_volunteer_team_volunteers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddVolunteerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Team Volunteer"
+      }
+    },
+    "/team/volunteers/{person_id}": {
+      "delete": {
+        "description": "FR-ROS-05: AH removes their own volunteer from one vertical.",
+        "operationId": "remove_team_volunteer_team_volunteers__person_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "person_id",
+            "required": true,
+            "schema": {
+              "title": "Person Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Team Volunteer"
+      }
+    },
     "/team/{person_id}/members": {
       "get": {
         "description": "FR-UI-04: a Head's drill-down into one own-vertical AH.",
@@ -3637,6 +4089,10 @@
     "UNAUTHENTICATED": {
       "message": "Authentication is required.",
       "status": 401
+    },
+    "UNKNOWN_PERSON": {
+      "message": "Ask your AH to add you",
+      "status": 403
     }
   },
   "x-asec-idempotency-key": {

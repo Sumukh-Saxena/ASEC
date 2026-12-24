@@ -43,6 +43,7 @@ from backend.dashboards import (
 from backend.festival_announcements import FestivalAnnouncementView
 from backend.festival_escalations import EscalationSummary
 from backend.festival_tasks import FestivalTaskView
+from backend.masking import mask_pii
 from backend.notification_delivery import NotificationView
 from backend.review import (
     AcceptResult,
@@ -351,6 +352,17 @@ def push_endpoint_payload(endpoint_id: int, *, active: bool) -> dict[str, object
     return {"endpoint_id": endpoint_id, "active": active}
 
 
+def _mask_export_value(value: object) -> object:
+    """Recursively mask personal-data shapes in evaluation export values."""
+    if isinstance(value, str):
+        return mask_pii(value)
+    if isinstance(value, list):
+        return [_mask_export_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _mask_export_value(item) for key, item in value.items()}
+    return value
+
+
 def eval_proposal_payload(item: EvalProposal) -> dict[str, object]:
     """One labelled proposal for the Admin evaluation export (FR-REV-08)."""
     return {
@@ -360,7 +372,7 @@ def eval_proposal_payload(item: EvalProposal) -> dict[str, object]:
         "decision": item.decision,
         "decided_by": item.decided_by,
         "decided_at": item.decided_at,
-        "note": item.note,
+        "note": None if item.note is None else mask_pii(item.note),
         "revisions": [
             {
                 "revision_number": revision.revision_number,
@@ -373,8 +385,10 @@ def eval_proposal_payload(item: EvalProposal) -> dict[str, object]:
         "generated_final_delta": [
             {
                 "field": delta.field,
-                "generated": _provenance_value(delta.generated),
-                "final": _provenance_value(delta.final),
+                "generated": _mask_export_value(
+                    _provenance_value(delta.generated)
+                ),
+                "final": _mask_export_value(_provenance_value(delta.final)),
             }
             for delta in item.generated_final_delta
         ],
@@ -411,7 +425,9 @@ def self_person_payload(
     person: PersonRecord, fields: frozenset[str]
 ) -> dict[str, object]:
     """The caller's own identity for ``GET /me`` (self is always visible)."""
-    return visible_person_payload(person, fields)
+    payload = visible_person_payload(person, fields)
+    payload["discord_linked"] = person.discord_linked
+    return payload
 
 
 def _assignee_view_payload(view: AssigneeView) -> dict[str, object]:
@@ -749,13 +765,15 @@ def festival_task_list_payload(
 
 
 def team_payload(view: TeamView) -> dict[str, object]:
-    """FR-UI-03/04: the read-only hierarchy level. Name and role only."""
+    """FR-UI-03/04/11: the hierarchy level with Google display name and phone."""
     return {
         "members": [
             {
                 "person_id": member.person_id,
                 "name": member.name,
                 "role": member.role,
+                "google_display_name": member.google_display_name,
+                "phone": member.phone,
             }
             for member in view.members
         ]

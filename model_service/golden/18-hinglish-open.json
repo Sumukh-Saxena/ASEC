@@ -1,0 +1,21 @@
+{
+  "id": "18-hinglish-open",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "Operations",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "swagat desk ke liye do log chahiye, kaam karna hai"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1],
+    "irrelevant_ids": [],
+    "proposal_count": 1,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "OPEN", "assignee_contains": null}
+    ]
+  }
+}

@@ -188,6 +188,24 @@ def test_ah_dashboard_has_review_queue_created_tasks_people_and_approvals(
     assert [item["request_id"] for item in body["approvals"]] == [request]
 
 
+def test_an_edited_proposal_stays_in_the_reviewer_queue(
+    harness: ApiHarness,
+) -> None:
+    """FR-REV-01/03/04, FR-UI-03: editing does not remove a proposal from review."""
+    proposal = make_proposal(harness.database, sender_person_id=3)
+    _execute(
+        harness.database,
+        "UPDATE proposal SET review_state = 'EDITED' WHERE id = ?",
+        (proposal,),
+    )
+
+    body = harness.call(
+        "GET", "/dashboard/ah", headers=_headers(harness, AH_ROLL)
+    ).json()
+
+    assert [item["proposal_id"] for item in body["review_queue"]] == [proposal]
+
+
 # ---------------------------------------------------------------------------
 # Head (FR-UI-04)
 # ---------------------------------------------------------------------------

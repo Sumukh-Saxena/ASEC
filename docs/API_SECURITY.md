@@ -87,6 +87,9 @@ and `Referrer-Policy: no-referrer` to success and error responses. It does not
 emit HSTS: this API terminates plain HTTP and cannot safely infer external TLS
 from an untrusted forwarded-proto header. Configure HSTS at the eventual
 TLS-terminating reverse proxy alongside HTTPS, as required by NFR-SEC-06.
+`deploy/Caddyfile.example` sets `Strict-Transport-Security: max-age=31536000`
+on the HTTPS site; any other proxy deployment must set an equivalent header and
+verify it on a real HTTPS response.
 
 These per-address limits can affect many festival attendees behind one venue
 NAT or shared Wi-Fi egress address. The defaults are configurable; operators

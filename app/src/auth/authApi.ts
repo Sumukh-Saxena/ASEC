@@ -4,7 +4,6 @@ import {
   ENDPOINTS,
   HealthResponse,
   MeResponse,
-  OtpResponse,
   SessionResponse,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
@@ -39,33 +38,17 @@ function isMeResponse(value: unknown): value is MeResponse {
   );
 }
 
-function isOtpResponse(value: unknown): value is OtpResponse {
-  return isRecord(value) && value.status === 'accepted';
-}
-
 function isHealthResponse(value: unknown): value is HealthResponse {
   return isRecord(value) && typeof value.status === 'string';
 }
 
-/** The real HTTP implementation of the small session API used by the app. */
+/** The real HTTP implementation of the session API used by the app. */
 export class HttpAuthApi implements SessionApi {
   constructor(private readonly client: ApiClient) {}
 
-  async requestOtp(rollNumber: string): Promise<void> {
-    const response = await this.client.post<unknown>(ENDPOINTS.requestOtp, {
-      body: { roll_number: rollNumber },
-    });
-    if (!isOtpResponse(response)) {
-      throw new ApiError('unexpected_body');
-    }
-  }
-
-  async verifyOtp(
-    rollNumber: string,
-    code: string,
-  ): Promise<SessionResponse> {
-    const response = await this.client.post<unknown>(ENDPOINTS.verifyOtp, {
-      body: { roll_number: rollNumber, code },
+  async signInWithGoogle(idToken: string): Promise<SessionResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.googleSignIn, {
+      body: { id_token: idToken },
     });
     if (!isSessionResponse(response)) {
       throw new ApiError('unexpected_body');
@@ -91,5 +74,24 @@ export class HttpAuthApi implements SessionApi {
       throw new ApiError('unexpected_body');
     }
     return response;
+  }
+
+  async startDiscordLink(token: string): Promise<{ authorize_url: string }> {
+    const response = await this.client.get<unknown>(ENDPOINTS.discordOAuthStart, { token });
+    if (!isRecord(response) || typeof response.authorize_url !== 'string') {
+      throw new ApiError('unexpected_body');
+    }
+    return { authorize_url: response.authorize_url };
+  }
+
+  async saveMyPhone(token: string, phone: string): Promise<{ phone: string }> {
+    const response = await this.client.post<unknown>(ENDPOINTS.updateMyPhone, {
+      token,
+      body: { phone },
+    });
+    if (!isRecord(response) || typeof response.phone !== 'string') {
+      throw new ApiError('unexpected_body');
+    }
+    return { phone: response.phone };
   }
 }

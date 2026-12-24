@@ -16,6 +16,7 @@ be committed or rolled back as a unit.
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -29,6 +30,7 @@ _MEMORY = ":memory:"
 #: production passes the validated ``SQLITE_BUSY_TIMEOUT_MS`` value explicitly.
 _BUSY_TIMEOUT_MS = DEFAULT_SQLITE_BUSY_TIMEOUT_MS
 _BEGIN_RETRY_DELAYS = (0.05, 0.1, 0.2)
+_SAVEPOINT_IDS = itertools.count(1)
 
 
 class DatabaseError(Exception):
@@ -118,7 +120,27 @@ def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     statement failure after BEGIN is never retried. If ``COMMIT`` itself fails (for
     example a deferred foreign key violation), the transaction may still be open, so
     it is rolled back and the original error is re-raised unchanged.
+
+    A call made while a transaction is already open uses a ``SAVEPOINT`` so
+    inner service transactions can compose inside one outer atomic unit (for
+    example an idempotent mutation plus its stored response). An inner failure
+    rolls back only its own savepoint and re-raises; the outer transaction
+    decides whether to commit or roll back.
     """
+    if connection.in_transaction:
+        name = f"asec_sp_{next(_SAVEPOINT_IDS)}"
+        connection.execute(f"SAVEPOINT {name}")
+        try:
+            yield connection
+        except BaseException:
+            _rollback_to_savepoint(connection, name)
+            raise
+        try:
+            connection.execute(f"RELEASE SAVEPOINT {name}")
+        except BaseException:
+            _rollback_to_savepoint(connection, name)
+            raise
+        return
     _begin_immediate(connection)
     try:
         yield connection
@@ -130,6 +152,18 @@ def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     except BaseException:
         _rollback(connection)
         raise
+
+
+def _rollback_to_savepoint(connection: sqlite3.Connection, name: str) -> None:
+    """Undo and discard one savepoint, preserving the caller's exception."""
+    try:
+        connection.execute(f"ROLLBACK TO SAVEPOINT {name}")
+    except sqlite3.Error:
+        pass
+    try:
+        connection.execute(f"RELEASE SAVEPOINT {name}")
+    except sqlite3.Error:
+        pass
 
 
 def _begin_immediate(connection: sqlite3.Connection) -> None:

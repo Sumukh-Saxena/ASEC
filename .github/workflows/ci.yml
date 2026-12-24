@@ -17,7 +17,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -e ".[dev,api]"
       - run: ruff check .
-      - run: mypy backend
+      - run: mypy backend model_service
       - run: pytest
       - run: python -m backend openapi --check
 

@@ -142,6 +142,75 @@ def test_transaction_rolls_back_when_commit_fails(tmp_path: Path) -> None:
         conn.close()
 
 
+def test_nested_transaction_uses_savepoint_and_commits_with_outer(
+    tmp_path: Path,
+) -> None:
+    conn = connect(tmp_path / "test.db")
+    try:
+        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+        with transaction(conn):
+            conn.execute("INSERT INTO notes (id, body) VALUES (1, 'outer')")
+            with transaction(conn):
+                conn.execute("INSERT INTO notes (id, body) VALUES (2, 'inner')")
+            assert conn.in_transaction is True
+        rows = conn.execute("SELECT id, body FROM notes ORDER BY id").fetchall()
+        assert [(row[0], row[1]) for row in rows] == [(1, "outer"), (2, "inner")]
+    finally:
+        conn.close()
+
+
+def test_nested_transaction_rolls_back_only_the_inner_work(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "test.db")
+    try:
+        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+        with transaction(conn):
+            conn.execute("INSERT INTO notes (id, body) VALUES (1, 'outer')")
+            with pytest.raises(sqlite3.IntegrityError):
+                with transaction(conn):
+                    conn.execute("INSERT INTO notes (id, body) VALUES (2, 'inner')")
+                    conn.execute("INSERT INTO notes (id, body) VALUES (1, 'duplicate')")
+        rows = conn.execute("SELECT id, body FROM notes ORDER BY id").fetchall()
+        assert [(row[0], row[1]) for row in rows] == [(1, "outer")]
+    finally:
+        conn.close()
+
+
+def test_outer_rollback_discards_a_released_nested_transaction(
+    tmp_path: Path,
+) -> None:
+    conn = connect(tmp_path / "test.db")
+    try:
+        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+        with pytest.raises(RuntimeError):
+            with transaction(conn):
+                with transaction(conn):
+                    conn.execute("INSERT INTO notes (id, body) VALUES (1, 'inner')")
+                raise RuntimeError("outer failure")
+        assert conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 0
+        assert conn.in_transaction is False
+    finally:
+        conn.close()
+
+
+def test_outer_can_commit_after_catching_a_nested_failure(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "test.db")
+    try:
+        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+        with transaction(conn):
+            try:
+                with transaction(conn):
+                    conn.execute("INSERT INTO notes (id, body) VALUES (1, 'rolled-back')")
+                    raise ValueError("inner failure")
+            except ValueError:
+                pass
+            conn.execute("INSERT INTO notes (id, body) VALUES (2, 'kept')")
+        rows = conn.execute("SELECT id FROM notes ORDER BY id").fetchall()
+        assert [(row[0],) for row in rows] == [(2,)]
+        assert conn.in_transaction is False
+    finally:
+        conn.close()
+
+
 def test_connect_to_missing_directory_raises_cleanly(tmp_path: Path) -> None:
     with pytest.raises(sqlite3.OperationalError):
         connect(tmp_path / "does_not_exist" / "test.db")

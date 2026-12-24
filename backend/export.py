@@ -12,8 +12,12 @@ not records:
 
 * the auth stores — ``auth_attempt``, ``auth_session``, ``otp_challenge``,
   ``auth_source_attempt`` and ``idempotency_key``;
+* short-lived Discord OAuth state and interaction idempotency records;
 * push tokens — the ``push_endpoint`` table is excluded as a whole, and
   ``person.roll_number`` (the login credential) is not selected.
+
+The Google UID and display name are roster identity data, not credentials, so
+they remain in the person export.
 
 The source database is opened read-only (``mode=ro``), so the export never
 writes a row. SQLite may still create its shared-memory sidecars (``-wal`` /
@@ -32,7 +36,7 @@ from pathlib import Path
 from backend.masking import mask_pii
 
 #: Manifest format tag; bump it when the on-disk shape changes.
-MANIFEST_FORMAT = "asec-export/1"
+MANIFEST_FORMAT = "asec-export/4"
 MANIFEST_NAME = "manifest.json"
 
 #: The repository root (``backend/export.py`` -> ``backend`` -> repo root). An
@@ -50,6 +54,7 @@ class Dataset:
 
     name: str
     sql: str
+    json_columns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -66,18 +71,42 @@ class ExportResult:
 #: (``auth_attempt``, ``auth_session``, ``otp_challenge``,
 #: ``auth_source_attempt``, ``idempotency_key``, ``push_endpoint``) are
 #: deliberately absent; ``person`` lists its columns so
-#: ``roll_number`` is never selected.
+#: ``roll_number`` is never selected while Google identity data is retained.
 _DATASETS: tuple[Dataset, ...] = (
     Dataset("verticals", "SELECT id, name FROM vertical ORDER BY id"),
     Dataset(
         "persons",
-        "SELECT id, name, discord_user_id, phone, role, reports_to, active"
+        "SELECT id, name, discord_user_id, phone, role, active,"
+        " google_uid, google_display_name"
         " FROM person ORDER BY id",
     ),
     Dataset(
         "person_verticals",
-        "SELECT person_id, vertical_id FROM person_vertical"
-        " ORDER BY person_id, vertical_id",
+        "SELECT person_id, vertical_id, reports_to, created_at"
+        " FROM person_vertical ORDER BY person_id, vertical_id",
+    ),
+    Dataset(
+        "consent_records",
+        "SELECT person_id, festival_id, notice_version, accepted_at, text_sha256"
+        " FROM consent_record ORDER BY person_id, notice_version",
+    ),
+    Dataset(
+        "leave_requests",
+        "SELECT id, person_id, vertical_id, manager_id, status, reason,"
+        " requested_at, decided_by, decided_at, decision_note"
+        " FROM vertical_leave_request ORDER BY id",
+    ),
+    Dataset(
+        "person_corrections",
+        "SELECT id, person_id, old_discord_user_id_masked,"
+        " old_discord_user_id_hash, new_discord_user_id_masked,"
+        " new_discord_user_id_hash, reason, corrected_at, actor, override_flag"
+        " FROM person_correction ORDER BY id",
+    ),
+    Dataset(
+        "roster_override_audit",
+        "SELECT id, row_number, issue_code, override_flag, applied_at"
+        " FROM roster_override_audit ORDER BY id",
     ),
     Dataset(
         "source_groups",
@@ -100,6 +129,7 @@ _DATASETS: tuple[Dataset, ...] = (
         " reply_reference, raw_metadata, flag_late, flag_unmapped,"
         " flag_unknown_sender, flag_unclassified, time_basis"
         " FROM source_message ORDER BY id",
+        ("raw_metadata",),
     ),
     Dataset(
         "message_mentions",
@@ -116,6 +146,7 @@ _DATASETS: tuple[Dataset, ...] = (
         "SELECT id, group_id, predecessor_bucket_id, start_event_timestamp,"
         " end_event_timestamp, parameters_used, processing_state"
         " FROM bucket ORDER BY id",
+        ("parameters_used",),
     ),
     Dataset(
         "bucket_messages",
@@ -133,6 +164,7 @@ _DATASETS: tuple[Dataset, ...] = (
         "SELECT id, attempt_id, masking_ruleset_version, policy_version,"
         " masked_request, request_sha256, captured_at"
         " FROM relevance_attempt_input ORDER BY id",
+        ("masked_request",),
     ),
     Dataset(
         "relevance_decisions",
@@ -151,6 +183,7 @@ _DATASETS: tuple[Dataset, ...] = (
         " masked_request, request_sha256, raw_response, response_sha256,"
         " raw_response_truncated, rejected_items, captured_at"
         " FROM proposal_attempt_input ORDER BY id",
+        ("masked_request", "raw_response", "rejected_items"),
     ),
     Dataset(
         "proposals",
@@ -187,6 +220,7 @@ _DATASETS: tuple[Dataset, ...] = (
         " changed_at, description, assignment_mode, proposed_assignees_text,"
         " people_needed, people_needed_unlimited, task_type,"
         " suggested_responsible_vertical_id FROM proposal_revision ORDER BY id",
+        ("changed_fields",),
     ),
     Dataset(
         "revision_assignees",
@@ -218,7 +252,8 @@ _DATASETS: tuple[Dataset, ...] = (
     Dataset(
         "task_assignees",
         "SELECT id, task_id, person_id, agreement, agreed_at, work_status,"
-        " cancelled, added_at FROM task_assignee ORDER BY id",
+        " cancelled, added_at, assigned_by_person_id FROM task_assignee"
+        " ORDER BY id",
     ),
     Dataset(
         "task_attributes",
@@ -235,6 +270,30 @@ _DATASETS: tuple[Dataset, ...] = (
         "SELECT id, task_id, field_name, old_value, new_value, changed_at,"
         " actor_person_id, actor_model_id, actor_model_version, actor_role,"
         " actor_vertical_id, reason FROM task_history ORDER BY id",
+    ),
+    Dataset(
+        "festival_tasks",
+        "SELECT id, assigner_person_id, assignee_person_id, description, status,"
+        " cancellation_reason, cancelled_by_person_id, cancelled_at, created_at,"
+        " updated_at FROM festival_task ORDER BY id",
+    ),
+    Dataset(
+        "festival_task_history",
+        "SELECT id, festival_task_id, field_name, old_value, new_value, reason,"
+        " changed_at, actor_person_id, actor_role, actor_vertical_id"
+        " FROM festival_task_history ORDER BY id",
+    ),
+    Dataset(
+        "task_escalations",
+        "SELECT id, task_id, approval_request_id, reason, raised_by_person_id,"
+        " status, raised_at, updated_at, handler_person_id, title"
+        " FROM task_escalation ORDER BY id",
+    ),
+    Dataset(
+        "task_escalation_actions",
+        "SELECT id, escalation_id, action_type, old_status, new_status, details,"
+        " actor_person_id, actor_role, actor_vertical_id, acted_at"
+        " FROM task_escalation_action ORDER BY id",
     ),
     Dataset(
         "approval_requests",
@@ -254,14 +313,21 @@ _DATASETS: tuple[Dataset, ...] = (
     Dataset(
         "announcements",
         "SELECT id, proposal_id, accepted_by, accepted_at, audience_type,"
-        " audience_vertical_id, audience_ah_person_id FROM announcement"
+        " audience_vertical_id, audience_ah_person_id, content FROM announcement"
         " ORDER BY id",
+    ),
+    Dataset(
+        "announcement_audience_verticals",
+        "SELECT announcement_id, vertical_id FROM announcement_audience_vertical"
+        " ORDER BY announcement_id, vertical_id",
     ),
     Dataset(
         "notifications",
         "SELECT id, event_type, recipient_person_id, dedupe_key, proposal_id,"
-        " task_id, approval_request_id, announcement_id, delivery_state,"
-        " created_at FROM notification ORDER BY id",
+        " task_id, approval_request_id, announcement_id, festival_task_id,"
+        " festival_task_history_id, leave_request_id, subject_person_id,"
+        " delivery_state, claimed_at, created_at"
+        " FROM notification ORDER BY id",
     ),
     Dataset(
         "notification_attempts",
@@ -279,6 +345,11 @@ _DATASETS: tuple[Dataset, ...] = (
         " reason, attempted_at FROM authorization_denial ORDER BY id",
     ),
     Dataset(
+        "fco_ah_contact_lookups",
+        "SELECT id, actor_person_id, vertical_id, looked_up_at"
+        " FROM fco_ah_contact_lookup ORDER BY id",
+    ),
+    Dataset(
         "latency_measurements",
         "SELECT id, metric, value_seconds, recorded_at, source_message_id,"
         " bucket_id, processing_attempt_id, proposal_id"
@@ -288,17 +359,20 @@ _DATASETS: tuple[Dataset, ...] = (
         "replay_batches",
         "SELECT id, source, file_sha256, time_zone, started_at, finished_at,"
         " outcome, counts_json FROM replay_batch ORDER BY id",
+        ("counts_json",),
     ),
     Dataset(
         "evaluation_runs",
         "SELECT id, function, model_id, model_version, prompt_version,"
         " dataset_sha256, case_count, started_at, finished_at, metrics_json"
         " FROM evaluation_run ORDER BY id",
+        ("metrics_json",),
     ),
     Dataset(
         "evaluation_case_results",
         "SELECT id, run_id, case_id, expected_json, predicted_json, correct"
         " FROM evaluation_case_result ORDER BY id",
+        ("expected_json", "predicted_json"),
     ),
     Dataset(
         "system_controls",
@@ -354,6 +428,40 @@ def _record(row: sqlite3.Row) -> dict[str, object]:
     return {key: row[key] for key in row.keys()}
 
 
+def _mask_json_value(value: object) -> object:
+    """Recursively mask every string value while preserving JSON structure.
+
+    Non-string scalars (numbers, booleans, null) are returned unchanged.
+    Object keys are structural identifiers and are not rewritten.
+    """
+    if isinstance(value, str):
+        return mask_pii(value)
+    if isinstance(value, dict):
+        return {key: _mask_json_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_json_value(item) for item in value]
+    return value
+
+
+def _masked_record(dataset: Dataset, record: dict[str, object]) -> dict[str, object]:
+    masked: dict[str, object] = {}
+    for key, value in record.items():
+        if key in dataset.json_columns and isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except (TypeError, ValueError):
+                # Malformed stored JSON is not silently dropped: fall back to
+                # text masking so the row still exports with no raw PII.
+                masked[key] = mask_pii(value)
+            else:
+                masked[key] = _mask_json_value(parsed)
+        elif isinstance(value, str):
+            masked[key] = mask_pii(value)
+        else:
+            masked[key] = value
+    return masked
+
+
 def _export_dataset(
     connection: sqlite3.Connection,
     *,
@@ -369,10 +477,7 @@ def _export_dataset(
     for row in rows:
         record = _record(row)
         if masked:
-            record = {
-                key: mask_pii(value) if isinstance(value, str) else value
-                for key, value in record.items()
-            }
+            record = _masked_record(dataset, record)
         lines.append(
             json.dumps(record, ensure_ascii=False, sort_keys=True, default=str)
         )

@@ -315,7 +315,7 @@ operational work. Phase 0–6 entries are complete and committed.
 | FR-PM-06 | POST-MVP | notification batching |
 | FR-PM-07 | POST-MVP | multi-message proposals |
 | FR-PM-08 | POST-MVP | source edits/attachments/reprocessing |
-| FR-PM-09 | POST-MVP | FC role |
+| FR-PM-09 | 12 (MVP) | FC/FCO roles (promoted from Post-MVP by owner decision 2026-12-12; see `docs/DECISIONS.md` §E and `docs/fcfco/SPEC.md`) |
 | FR-PM-10 | POST-MVP | voice, incident/emergency |
 | DR-01 | 2 | enforced references |
 | DR-02 | 2 | no delete/detach |
@@ -503,11 +503,13 @@ slice instead.
 
 ## 10. Planning cross-check results
 
-- **Coverage (verified 2026-10-29).** `docs/SRS.md` contains exactly **192** distinct
+- **Coverage (verified 2026-10-29; FC/FCO reconciliation 2026-12-22).** `docs/SRS.md` contains exactly **192** distinct
   requirement IDs (regex over every `FR-/NFR-/DR-/EIR-/AI-/BR-/AC-` token). §6 lists
   exactly 192 rows, 192 distinct, **0 missing, 0 duplicates, 0 extras**. Distribution:
   phases 2–6 = 19/6/12/19/23, phase 7 = 29, phase 8 = 6, phase 9 = 18, phase 10 = 13,
-  phase 11 = 10, phase 12 = 19, POST-MVP = 12, OUT OF REPO = 6 (sums to 192).
+  phase 11 = 10, phase 12 = 20, POST-MVP = 11, OUT OF REPO = 6 (sums to 192).
+  FR-PM-09 moved from Post-MVP to phase 12 scope when FC/FCO were promoted to MVP by
+  owner decision 2026-12-12; the ID itself is unchanged.
 - **One deliberate correction to an earlier record.** `FR-REV-10` is credited to Phase 11
   (the "shown to its audience" half needs the fan-out), not Phase 6. The Phase 6 record
   still claims FR-REV-10 for the acceptance record and structured audience; nothing in

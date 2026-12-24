@@ -16,6 +16,10 @@ import { AdminDashboardScreen } from '../screens/AdminDashboardScreen';
 import { AhCreatedTasksScreen } from '../screens/AhCreatedTasksScreen';
 import { ApprovalDetailScreen } from '../screens/ApprovalDetailScreen';
 import { ApprovalsScreen } from '../screens/ApprovalsScreen';
+import { CreateFcoTaskScreen } from '../screens/CreateFcoTaskScreen';
+import { ConnectDiscordScreen } from '../screens/ConnectDiscordScreen';
+import { PhoneOnboardingScreen } from '../screens/PhoneOnboardingScreen';
+import { getGoogleIdToken } from '../auth/googleSignIn';
 import { CreateTaskScreen } from '../screens/CreateTaskScreen';
 import { HeadOverviewScreen } from '../screens/HeadOverviewScreen';
 import { LoadingScreen } from '../screens/LoadingScreen';
@@ -58,6 +62,8 @@ export type RootStackParamList = {
   TaskDetail: { taskId: number };
   CreatedTasks: undefined;
   CreateTask: undefined;
+  FcoCreateTask: undefined;
+  ConnectDiscord: undefined;
   CreatedTaskDetail: { taskId: number };
   Approvals: undefined;
   ApprovalDetail: { requestId: number };
@@ -117,6 +123,7 @@ export function RootNavigator({
   const [escalationCount, setEscalationCount] = useState(0);
   const [sentAnnouncementsVersion, setSentAnnouncementsVersion] = useState(0);
   const [verticals, setVerticals] = useState<VerticalSummary[]>([]);
+  const [discordSkipped, setDiscordSkipped] = useState(false);
   const navigationRef = useNavigationContainerRef<RootStackParamList>();
   const pendingIntentRef = useRef<PushRouteIntent | null>(null);
   const signedInRole = state.status === 'signedIn' ? state.me.role : null;
@@ -158,11 +165,24 @@ export function RootNavigator({
         if (
           screen === 'TaskDetail' &&
           signedInRole !== null &&
-          canNavigateLegacyWorkScreens(signedInRole) &&
+          (canNavigateLegacyWorkScreens(signedInRole) ||
+            signedInRole.trim().toLowerCase() === 'fco') &&
           tasksApi &&
           params?.taskId
         ) {
           navigationRef.navigate('TaskDetail', { taskId: params.taskId });
+        } else if (
+          screen === 'FestivalTaskDetail' &&
+          signedInRole !== null &&
+          ['fc', 'fco', 'head'].includes(signedInRole.trim().toLowerCase()) &&
+          festivalApi &&
+          params?.taskId &&
+          params.mode
+        ) {
+          navigationRef.navigate('FestivalTaskDetail', {
+            taskId: params.taskId,
+            mode: params.mode,
+          });
         } else if (
           screen === 'ApprovalDetail' &&
           signedInRole !== null &&
@@ -175,13 +195,22 @@ export function RootNavigator({
         } else if (
           screen === 'EscalationDetail' &&
           signedInRole !== null &&
-          signedInRole.trim().toLowerCase() === 'fco' &&
+          ['fco', 'head', 'ah'].includes(signedInRole.trim().toLowerCase()) &&
           coordinationApi &&
           params?.escalationId
         ) {
           navigationRef.navigate('EscalationDetail', {
             escalationId: params.escalationId,
           });
+        } else if (
+          screen === 'Team' &&
+          signedInRole !== null &&
+          ['head', 'ah'].includes(signedInRole.trim().toLowerCase()) &&
+          teamApi
+        ) {
+          navigationRef.navigate('Team');
+        } else if (screen === 'Settings' && dashboardApi) {
+          navigationRef.navigate('Settings');
         } else if (notificationsApi) {
           navigationRef.navigate('Notifications', {
             bannerMessage: params?.bannerMessage,
@@ -189,7 +218,17 @@ export function RootNavigator({
         }
       });
     },
-    [state.status, signedInRole, navigationRef, tasksApi, notificationsApi, dashboardApi, coordinationApi],
+    [
+      state.status,
+      signedInRole,
+      navigationRef,
+      tasksApi,
+      notificationsApi,
+      dashboardApi,
+      teamApi,
+      coordinationApi,
+      festivalApi,
+    ],
   );
 
   useEffect(() => {
@@ -324,7 +363,24 @@ export function RootNavigator({
       }}
     >
       <Stack.Navigator screenOptions={{ headerShown: false }}>
-        {state.status === 'signedIn' ? (
+        {state.status === 'signedIn' &&
+        !discordSkipped &&
+        state.me.discord_linked === false ? (
+          <Stack.Screen name="ConnectDiscord">
+            {() => (
+              <ConnectDiscordScreen
+                startDiscordLink={controller.startDiscordLink}
+                onSkip={() => setDiscordSkipped(true)}
+              />
+            )}
+          </Stack.Screen>
+        ) : state.status === 'signedIn' &&
+          state.me.role.trim().toLowerCase() === 'volunteer' &&
+          !state.me.phone ? (
+          <Stack.Screen name="Settings">
+            {() => <PhoneOnboardingScreen savePhone={controller.saveMyPhone} />}
+          </Stack.Screen>
+        ) : state.status === 'signedIn' ? (
           <>
             <Stack.Screen name="Home">
               {({ navigation }) => (
@@ -385,6 +441,12 @@ export function RootNavigator({
                       : undefined
                   }
                   onOpenSettings={() => navigation.navigate('Settings')}
+                  onOpenConnectDiscord={() => navigation.navigate('ConnectDiscord')}
+                  onOpenFcoCreateTask={
+                    tasksApi
+                      ? () => navigation.navigate('FcoCreateTask')
+                      : undefined
+                  }
                   onOpenAdminDashboard={
                     dashboardApi && isAdmin
                       ? () => navigation.navigate('AdminDashboard')
@@ -413,7 +475,34 @@ export function RootNavigator({
               <>
                 {teamApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? (
                   <Stack.Screen name="Team" options={{ headerShown: true, title: 'My team' }}>
-                    {() => <TeamScreen api={teamApi} getToken={controller.getToken} role={state.me.role} />}
+                    {() => (
+                      <TeamScreen
+                        api={teamApi}
+                        getToken={controller.getToken}
+                        role={state.me.role}
+                        verticalIds={state.me.vertical_ids}
+                      />
+                    )}
+                  </Stack.Screen>
+                ) : null}
+                <Stack.Screen name="ConnectDiscord">
+                  {({ navigation }) => (
+                    <ConnectDiscordScreen
+                      startDiscordLink={controller.startDiscordLink}
+                      onSkip={() => navigation.goBack()}
+                    />
+                  )}
+                </Stack.Screen>
+                {tasksApi ? (
+                  <Stack.Screen name="FcoCreateTask">
+                    {({ navigation }) => (
+                      <CreateFcoTaskScreen
+                        tasksApi={tasksApi}
+                        getToken={controller.getToken}
+                        verticals={verticals}
+                        onCreated={() => navigation.goBack()}
+                      />
+                    )}
                   </Stack.Screen>
                 ) : null}
                 <Stack.Screen
@@ -427,6 +516,15 @@ export function RootNavigator({
                       getToken={controller.getToken}
                       push={push}
                       onSignOut={controller.signOut}
+                      onRequestLeave={
+                        teamApi?.createLeaveRequest
+                          ? async (verticalId) => {
+                              const token = await controller.getToken();
+                              if (!token) throw new Error('Not signed in');
+                              await teamApi.createLeaveRequest!(token, verticalId);
+                            }
+                          : undefined
+                      }
                     />
                   )}
                 </Stack.Screen>
@@ -756,7 +854,9 @@ export function RootNavigator({
                 </Stack.Screen>
               </>
             ) : null}
-            {tasksApi && canNavigateLegacyWorkScreens(state.me.role) ? (
+            {tasksApi &&
+            (canNavigateLegacyWorkScreens(state.me.role) ||
+              state.me.role.trim().toLowerCase() === 'fco') ? (
               <Stack.Screen
                 name="TaskDetail"
                 options={{ headerShown: true, title: 'Task' }}
@@ -877,26 +977,39 @@ export function RootNavigator({
                     />
                   )}
                 </Stack.Screen>
-                <Stack.Screen
-                  name="EscalationDetail"
-                  options={{ headerShown: true, title: 'Escalation' }}
-                >
-                  {({ navigation, route }) => (
-                    <EscalationDetailScreen
-                      api={coordinationApi}
-                      escalationId={route.params.escalationId}
-                      getToken={controller.getToken}
-                      onBack={() => navigation.goBack()}
-                      onOpenTaskDetail={(taskId) =>
-                        navigation.navigate('CoordinationTaskDetail', { taskId })
-                      }
-                      onOpenHeadsContacts={(verticalIds) =>
-                        navigation.navigate('FestivalHeads', { verticalIds })
-                      }
-                    />
-                  )}
-                </Stack.Screen>
               </>
+            ) : null}
+            {coordinationApi &&
+            ['fco', 'head', 'ah'].includes(
+              state.me.role.trim().toLowerCase(),
+            ) ? (
+              <Stack.Screen
+                name="EscalationDetail"
+                options={{ headerShown: true, title: 'Escalation' }}
+              >
+                {({ navigation, route }) => (
+                  <EscalationDetailScreen
+                    api={coordinationApi}
+                    escalationId={route.params.escalationId}
+                    getToken={controller.getToken}
+                    onBack={() => navigation.goBack()}
+                    onOpenTaskDetail={
+                      state.me.role.trim().toLowerCase() === 'fco'
+                        ? (taskId) =>
+                            navigation.navigate('CoordinationTaskDetail', {
+                              taskId,
+                            })
+                        : undefined
+                    }
+                    onOpenHeadsContacts={
+                      state.me.role.trim().toLowerCase() === 'fco' && festivalApi
+                        ? (verticalIds) =>
+                            navigation.navigate('FestivalHeads', { verticalIds })
+                        : undefined
+                    }
+                  />
+                )}
+              </Stack.Screen>
             ) : null}
           </>
         ) : state.status === 'consentRequired' ? (
@@ -932,8 +1045,8 @@ export function RootNavigator({
           <Stack.Screen name="SignIn">
             {() => (
               <SignInFlow
-                requestCode={controller.requestCode}
-                verifyCode={controller.verifyCode}
+                signInWithGoogle={controller.signInWithGoogle}
+                getGoogleIdToken={() => getGoogleIdToken()}
               />
             )}
           </Stack.Screen>

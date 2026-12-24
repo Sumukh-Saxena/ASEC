@@ -52,6 +52,7 @@ from backend.notification_events import (
 from backend.notification_events import (
     stage_notification as _insert_notification,
 )
+from backend.privacy import ConsentPolicy, is_person_consented
 
 DEFAULT_ADMIN_ROLE_TOKENS = ("Admin",)
 ADMIN_ROLES_CONFIG_KEY = "ADMIN_ROLES"
@@ -70,7 +71,7 @@ REASON_NOT_VERTICAL = "NOT_VERTICAL"
 REASON_INACTIVE = "INACTIVE"
 
 #: Review roles that may create a task directly (owner decision 2026-12-04).
-MANUAL_TASK_ROLES = frozenset({"ah", "head"})
+MANUAL_TASK_ROLES = frozenset({"ah", "head", "fco"})
 
 REVIEW_STATES = ("PENDING", "EDITED", "ACCEPTED", "REJECTED")
 TERMINAL_REVIEW_STATES = ("ACCEPTED", "REJECTED")
@@ -805,8 +806,13 @@ def _prepare_assignees(
     return _collapse_assignees(tuple(prepared))
 
 
-def _sender_role(connection: sqlite3.Connection, sender_person_id: int | None) -> str:
-    """A13 fail-closed sender classification: exactly AH or Head."""
+def _sender_role(
+    connection: sqlite3.Connection,
+    sender_person_id: int | None,
+    *,
+    allow_fco: bool = False,
+) -> str:
+    """Classify proposal senders; FCO is accepted only for manual task creation."""
     if sender_person_id is None:
         raise AcceptanceBlockedError("SENDER_ROLE_UNSUPPORTED", ("sender is missing",))
     person = _person_row(connection, sender_person_id)
@@ -817,6 +823,8 @@ def _sender_role(connection: sqlite3.Connection, sender_person_id: int | None) -
         return "AH"
     if token == "head":
         return "Head"
+    if token == "fco" and allow_fco:
+        return "FCO"
     raise AcceptanceBlockedError(
         "SENDER_ROLE_UNSUPPORTED", (f"sender role {person['role']!r}",)
     )
@@ -1932,7 +1940,9 @@ def _authorize_task_creation(
             reason=REASON_NOT_ROLE,
         )
         raise ManualTaskAuthorizationError(REASON_NOT_ROLE)
-    if not _person_is_in_vertical(connection, actor_person_id, source_vertical_id):
+    if _normalized(actor["role"]) != "fco" and not _person_is_in_vertical(
+        connection, actor_person_id, source_vertical_id
+    ):
         _record_denial(
             connection,
             actor_person_id=actor_person_id,
@@ -1978,15 +1988,16 @@ def create_task(
 ) -> CreateTaskResult:
     """Create a task directly, with the accepted-proposal writer and parity.
 
-    Owner decision 2026-12-04: an AH or Head may create a task in their own
-    vertical without a source message. The task has no proposal, carries
-    ``origin = 'MANUAL'``, and is materialized by the same
+    An AH or Head may create a task in their own vertical without a source
+    message. An FCO may create INTERNAL tasks in any selected vertical (OD-F4,
+    OD-F6). The task has no proposal, carries ``origin = 'MANUAL'``, and is
+    materialized by the same
     :func:`_materialize_task` used by acceptance, so its validation, approval
     request, history rows and staged notifications cannot drift from the
     accepted path.
     """
     _authorize_task_creation(connection, actor_person_id, source_vertical_id)
-    sender_role = _sender_role(connection, actor_person_id)
+    sender_role = _sender_role(connection, actor_person_id, allow_fco=True)
     if len(set(assignee_person_ids)) != len(assignee_person_ids):
         raise InvalidEditError("an assignee may appear only once")
     attribute_keys = [key for key, _value in attributes]
@@ -1996,6 +2007,29 @@ def create_task(
     with transaction(connection):
         if responsible_vertical_id is not None:
             _validate_vertical_exists(connection, responsible_vertical_id)
+        if _normalized(sender_role) == "fco":
+            if task_type != "INTERNAL":
+                raise InvalidEditError("FCO tasks must be INTERNAL")
+            if (
+                responsible_vertical_id is not None
+                and responsible_vertical_id != source_vertical_id
+            ):
+                raise InvalidEditError("FCO tasks must target the selected vertical")
+            for pid in assignee_person_ids:
+                row = connection.execute(
+                    "SELECT p.role, p.active FROM person AS p"
+                    " JOIN person_vertical AS pv ON pv.person_id = p.id"
+                    " WHERE p.id = ? AND pv.vertical_id = ?",
+                    (pid, source_vertical_id),
+                ).fetchone()
+                if (
+                    row is None
+                    or int(row["active"]) != 1
+                    or _normalized(row["role"]) not in ("ah", "volunteer")
+                ):
+                    raise InvalidEditError(
+                        "FCO EXPLICIT assignees must be active AHs or volunteers of that vertical"
+                    )
         draft = EffectiveDraft(
             description=description.strip(),
             assignment_mode=assignment_mode,
@@ -2039,6 +2073,30 @@ def create_task(
             request_message=request_message,
             creation_reason="MANUAL_CREATED",
         )
+        if _normalized(sender_role) == "fco":
+            head_rows = connection.execute(
+                "SELECT DISTINCT p.id FROM person AS p"
+                " JOIN person_vertical AS pv ON pv.person_id = p.id"
+                " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
+                " AND pv.vertical_id = ?",
+                (source_vertical_id,),
+            ).fetchall()
+            notify_now = _utc_now()
+            for head_row in head_rows:
+                head_id = int(head_row["id"])
+                connection.execute(
+                    "INSERT OR IGNORE INTO notification"
+                    " (event_type, recipient_person_id, dedupe_key, task_id,"
+                    "  delivery_state, created_at)"
+                    " VALUES ('FCO_VERTICAL_TASK_CREATED', ?, ?, ?, 'PENDING', ?)",
+                    (
+                        head_id,
+                        f"fco-task:{task_id}:{head_id}",
+                        task_id,
+                        notify_now,
+                    ),
+                )
+                staged += 1
     return CreateTaskResult(
         task_id=task_id,
         approval_state=approval_state,
@@ -2098,12 +2156,101 @@ def reject_proposal(
 # ---------------------------------------------------------------------------
 
 
+def _eval_concerned_people(
+    connection: sqlite3.Connection,
+    *,
+    proposal_id: int,
+    primary_message_id: int,
+) -> tuple[bool, frozenset[int]]:
+    """Collect everyone whose consent FR-REV-08 requires before export.
+
+    Returns ``(complete, person_ids)``. ``complete`` is False when any
+    concerned sender or assignee has no roster person: consent cannot be
+    verified for an unknown person, so the caller fails closed.
+    """
+    complete = True
+    people: set[int] = set()
+
+    message_rows = connection.execute(
+        "SELECT m.sender_person_id FROM source_message AS m"
+        " WHERE m.id = ?"
+        " UNION "
+        "SELECT m.sender_person_id FROM proposal_context_message AS pcm"
+        " JOIN source_message AS m ON m.id = pcm.message_id"
+        " WHERE pcm.proposal_id = ?",
+        (primary_message_id, proposal_id),
+    ).fetchall()
+    for row in message_rows:
+        sender = row["sender_person_id"]
+        if sender is None:
+            complete = False
+        else:
+            people.add(int(sender))
+
+    revision_rows = connection.execute(
+        "SELECT person_id FROM proposal_revision WHERE proposal_id = ?",
+        (proposal_id,),
+    ).fetchall()
+    for row in revision_rows:
+        if row["person_id"] is not None:
+            people.add(int(row["person_id"]))
+
+    assignee_rows = connection.execute(
+        "SELECT person_id FROM proposal_assignee WHERE proposal_id = ?"
+        " UNION ALL "
+        "SELECT ra.person_id FROM revision_assignee AS ra"
+        " JOIN proposal_revision AS pr ON pr.id = ra.revision_id"
+        " WHERE pr.proposal_id = ?",
+        (proposal_id, proposal_id),
+    ).fetchall()
+    for row in assignee_rows:
+        person_id = row["person_id"]
+        if person_id is None:
+            # An unresolved/flagged assignee has no person whose consent can
+            # be checked; fail closed rather than guess.
+            complete = False
+        else:
+            people.add(int(person_id))
+
+    decision = connection.execute(
+        "SELECT decided_by FROM proposal_decision WHERE proposal_id = ?",
+        (proposal_id,),
+    ).fetchone()
+    if decision is not None and decision["decided_by"] is not None:
+        people.add(int(decision["decided_by"]))
+    return complete, frozenset(people)
+
+
+def _proposal_consented(
+    connection: sqlite3.Connection,
+    *,
+    proposal_id: int,
+    primary_message_id: int,
+    consent_policy: ConsentPolicy | None,
+) -> bool:
+    """FR-REV-08 fail-closed consent check for one evaluation proposal."""
+    if consent_policy is None:
+        return False
+    complete, people = _eval_concerned_people(
+        connection,
+        proposal_id=proposal_id,
+        primary_message_id=primary_message_id,
+    )
+    if not complete:
+        return False
+    return all(
+        is_person_consented(connection, person_id=person_id, policy=consent_policy)
+        for person_id in people
+    )
+
+
 def list_reviewed_proposals_for_eval(
     connection: sqlite3.Connection,
     *,
     actor_person_id: int,
     policy: ReviewPolicy | None = None,
     config: _ConfigLike | None = None,
+    consent_policy: ConsentPolicy | None = None,
 ) -> tuple[EvalProposal, ...]:
     """Return labelled proposals with their full revision history (FR-REV-08).
 
@@ -2115,6 +2262,12 @@ def list_reviewed_proposals_for_eval(
     revision, whatever the final state) or rejected (the rejection is the
     label, even without an edit). An untouched accepted or pending proposal
     carries no reviewer label and is not exported.
+
+    FR-REV-08 consent gate: a labelled proposal is exported only when every
+    person concerned (source/context senders, revision authors, the decider
+    and resolved assignees) currently holds consent for the active notice.
+    A missing policy, an unknown sender or an unresolved assignee fails closed
+    and withholds the proposal.
     """
     policy = policy or load_review_policy(config)
     _authorize_admin(
@@ -2137,6 +2290,13 @@ def list_reviewed_proposals_for_eval(
         proposal = _proposal_row(connection, proposal_id)
         if proposal is None:  # pragma: no cover - FK guarantees the row
             raise ReviewError(f"proposal {proposal_id} not found")
+        if not _proposal_consented(
+            connection,
+            proposal_id=proposal_id,
+            primary_message_id=int(proposal["primary_message_id"]),
+            consent_policy=consent_policy,
+        ):
+            continue
         decision = connection.execute(
             "SELECT decision, decided_by, decided_at, note"
             " FROM proposal_decision WHERE proposal_id = ?",

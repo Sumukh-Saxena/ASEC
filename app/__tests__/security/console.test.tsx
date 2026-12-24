@@ -12,7 +12,7 @@ import {
 import { MeResponse, SessionResponse } from '../../src/api/contract';
 import { MemorySecureStorage } from '../../src/session/memorySecureStorage';
 import { SessionStore } from '../../src/session/sessionStore';
-import { SignInFlow, NEUTRAL_CODE_MESSAGE } from '../../src/screens/SignInFlow';
+import { SignInFlow } from '../../src/screens/SignInFlow';
 import { HomeScreen } from '../../src/screens/HomeScreen';
 import { RestoreErrorScreen } from '../../src/screens/RestoreErrorScreen';
 import {
@@ -22,7 +22,7 @@ import {
 } from '../../src/push/pushController';
 
 const TOKEN = 'tok_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-const CODE = '123456';
+const ID_TOKEN = 'firebase-id-token-secret';
 
 const ME: MeResponse = {
   person: {
@@ -35,8 +35,7 @@ const ME: MeResponse = {
 
 function makeApi(): SessionApi {
   return {
-    requestOtp: jest.fn(async () => undefined),
-    verifyOtp: jest.fn(
+    signInWithGoogle: jest.fn(
       async (): Promise<SessionResponse> => ({
         token: TOKEN,
         expires_at: '2026-12-03T00:00:00Z',
@@ -68,14 +67,14 @@ function Harness({ controller }: { controller: SessionController }) {
   }
   return (
     <SignInFlow
-      requestCode={controller.requestCode}
-      verifyCode={controller.verifyCode}
+      signInWithGoogle={controller.signInWithGoogle}
+      getGoogleIdToken={async () => ID_TOKEN}
     />
   );
 }
 
 describe('console and rendered-text secrecy', () => {
-  it('never exposes the token or code during a full sign-in and sign-out cycle', async () => {
+  it('never exposes the token or Google ID token during a full sign-in and sign-out cycle', async () => {
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(
       (method) => jest.spyOn(console, method).mockImplementation(() => {}),
     );
@@ -85,28 +84,23 @@ describe('console and rendered-text secrecy', () => {
 
     await render(<Harness controller={controller} />);
 
-    await fireEvent.changeText(screen.getByLabelText('Roll number'), 'R1');
-    await fireEvent.press(screen.getByText('Send code'));
-    await screen.findByText(NEUTRAL_CODE_MESSAGE);
-
-    await fireEvent.changeText(screen.getByLabelText('Six-digit code'), CODE);
-    await fireEvent.press(screen.getByText('Verify code'));
+    await fireEvent.press(screen.getByText('Sign in with Google'));
 
     await waitFor(() => expect(screen.getByText('AH')).toBeTruthy());
     expect(await store.load()).toBe(TOKEN);
 
     const rendered = JSON.stringify(screen.toJSON());
     expect(rendered).not.toContain(TOKEN);
-    expect(rendered).not.toContain(CODE);
+    expect(rendered).not.toContain(ID_TOKEN);
 
     const consoleText = spies
       .flatMap((spy) => spy.mock.calls.flat())
       .map((value) => (typeof value === 'string' ? value : JSON.stringify(value)))
       .join(' ');
     expect(consoleText).not.toContain(TOKEN);
-    expect(consoleText).not.toContain(CODE);
+    expect(consoleText).not.toContain(ID_TOKEN);
 
-    expect(storage.writes.join(' ')).not.toContain(CODE);
+    expect(storage.writes.join(' ')).not.toContain(ID_TOKEN);
 
     await fireEvent.press(screen.getByText('Sign out'));
     await waitFor(() => expect(controller.getState()).toEqual({

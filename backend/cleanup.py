@@ -31,6 +31,7 @@ FESTIVAL_TABLES: tuple[str, ...] = (
     "notification_read",
     "notification_attempt",
     "notification",
+    "vertical_leave_request",
     "task_escalation_action",
     "task_escalation",
     "fco_ah_contact_lookup",
@@ -72,10 +73,12 @@ FESTIVAL_TABLES: tuple[str, ...] = (
     "source_group_progress",
     "source_group_clock",
     "replay_batch",
+    "discord_interaction",
     "idempotency_key",
     "auth_source_attempt",
     "auth_attempt",
     "auth_session",
+    "discord_oauth_state",
     "otp_challenge",
     "push_endpoint",
     "authorization_denial",
@@ -121,8 +124,8 @@ def _purge_database(connection: sqlite3.Connection) -> tuple[int, bool]:
     targets = [table for table in FESTIVAL_TABLES if table in existing]
     deleted_rows = 0
     with transaction(connection):
-        if "person" in targets:
-            connection.execute("UPDATE person SET reports_to = NULL")
+        if "person_vertical" in targets:
+            connection.execute("UPDATE person_vertical SET reports_to = NULL")
         for table in targets:
             cursor = connection.execute(f'DELETE FROM "{table}"')
             deleted_rows += max(0, int(cursor.rowcount))

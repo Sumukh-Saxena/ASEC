@@ -16,6 +16,7 @@ import sqlite3
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
+from backend.auth import GoogleTokenVerifier
 from backend.config import Config
 from backend.notification_delivery import OtpSender
 
@@ -36,6 +37,7 @@ def create_app(
     now: Callable[[], str],
     config: Config,
     otp_sender: OtpSender | None = None,
+    google_token_verifier: GoogleTokenVerifier | None = None,
 ) -> FastAPI:
     """Build one API app; see :func:`backend.api.server.create_app`."""
     from backend.api.server import create_app as _create_app
@@ -45,4 +47,5 @@ def create_app(
         now=now,
         config=config,
         otp_sender=otp_sender,
+        google_token_verifier=google_token_verifier,
     )

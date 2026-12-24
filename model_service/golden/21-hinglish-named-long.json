@@ -1,0 +1,21 @@
+{
+  "id": "21-hinglish-named-long",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "PR",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Coordinator",
+      "content": "Zoya kal shaam tak rangoli material ki list bana kar bhej dena aur volunteer desk par rakho"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [1],
+    "irrelevant_ids": [],
+    "proposal_count": 1,
+    "proposals": [
+      {"primary_message_id": 1, "ptype": "TASK", "assignment_mode": "EXPLICIT", "assignee_contains": "Zoya"}
+    ]
+  }
+}

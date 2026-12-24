@@ -1106,7 +1106,9 @@ def test_role_eligibility_vocabulary(
     _group(conn, 1, vertical_id=1)
     _person(conn, 5, "Arjun", "5001", role=role)
     # FR-PRP-02 (Phase 7 S2): eligibility requires source-vertical membership.
-    _membership_vertical(conn, 5, 1)
+    # OD-F-1 forbids organisation-wide FC/FCO roles from holding a vertical.
+    if role not in ("FC", "FCO"):
+        _membership_vertical(conn, 5, 1)
     bucket_id = _bucket(conn, 1)
     mid = _message(conn, 1, 1, sender_person_id=5, sender_discord_user_id="5001")
     _membership(conn, bucket_id, mid, 1)

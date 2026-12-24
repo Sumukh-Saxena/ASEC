@@ -122,15 +122,21 @@ def test_a_volunteer_sees_the_reporting_ah_with_contact_details(
         "GET", "/me/manager", headers=_headers(harness, VOLUNTEER_ROLL)
     ).json()
     assert body == {
-        "manager": {
-            "id": 3,
-            "name": "AH One",
-            "role": "AH",
-            "vertical_ids": [1],
-            "phone": "ph-3",
-        }
+        "managers": [
+            {
+                "vertical_id": 1,
+                "vertical_name": "Logistics",
+                "manager": {
+                    "id": 3,
+                    "name": "AH One",
+                    "role": "AH",
+                    "vertical_ids": [1],
+                    "phone": "ph-3",
+                },
+            }
+        ]
     }
-    assert set(body["manager"]) == ALL_FIELDS
+    assert set(body["managers"][0]["manager"]) == ALL_FIELDS
 
 
 def test_an_ah_sees_the_head_above_with_contact_details(
@@ -140,13 +146,19 @@ def test_an_ah_sees_the_head_above_with_contact_details(
     body = harness.call(
         "GET", "/me/manager", headers=_headers(harness, AH_ROLL)
     ).json()
-    assert body["manager"] == {
-        "id": 2,
-        "name": "Head One",
-        "role": "Head",
-        "vertical_ids": [1],
-        "phone": "ph-2",
-    }
+    assert body["managers"] == [
+        {
+            "vertical_id": 1,
+            "vertical_name": "Logistics",
+            "manager": {
+                "id": 2,
+                "name": "Head One",
+                "role": "Head",
+                "vertical_ids": [1],
+                "phone": "ph-2",
+            },
+        }
+    ]
 
 
 def test_a_second_verticals_volunteer_sees_their_own_ah(
@@ -155,9 +167,11 @@ def test_a_second_verticals_volunteer_sees_their_own_ah(
     body = harness.call(
         "GET", "/me/manager", headers=_headers(harness, VOL4_ROLL)
     ).json()
-    assert body["manager"]["id"] == 9
-    assert body["manager"]["name"] == "AH Two"
-    assert body["manager"]["phone"] == "ph-9"
+    assert len(body["managers"]) == 1
+    manager = body["managers"][0]["manager"]
+    assert manager["id"] == 9
+    assert manager["name"] == "AH Two"
+    assert manager["phone"] == "ph-9"
 
 
 @pytest.mark.parametrize("roll", [ADMIN_ROLL, HEAD2_ROLL])
@@ -166,7 +180,11 @@ def test_a_person_without_a_manager_gets_null(
 ) -> None:
     response = harness.call("GET", "/me/manager", headers=_headers(harness, roll))
     assert response.status == 200
-    assert response.json() == {"manager": None}
+    assert response.json() == {
+        "managers": [
+            {"vertical_id": 2, "vertical_name": "Decor", "manager": None}
+        ]
+    }
 
 
 def test_an_inactive_manager_is_not_exposed(harness: ApiHarness) -> None:
@@ -181,7 +199,11 @@ def test_an_inactive_manager_is_not_exposed(harness: ApiHarness) -> None:
         "GET", "/me/manager", headers=_headers(harness, VOLUNTEER_ROLL)
     )
     assert response.status == 200
-    assert response.json() == {"manager": None}
+    assert response.json() == {
+        "managers": [
+            {"vertical_id": 1, "vertical_name": "Logistics", "manager": None}
+        ]
+    }
 
 
 def test_the_manager_payload_carries_no_task_or_message_content(
@@ -190,7 +212,7 @@ def test_the_manager_payload_carries_no_task_or_message_content(
     body = harness.call(
         "GET", "/me/manager", headers=_headers(harness, VOLUNTEER_ROLL)
     ).json()
-    assert set(body["manager"]) == ALL_FIELDS
+    assert set(body["managers"][0]["manager"]) == ALL_FIELDS
     assert "content" not in body
     assert "primary_message" not in body
 

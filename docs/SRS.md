@@ -34,6 +34,7 @@ Governing rule: AI interprets and proposes. The backend validates and stores aut
 - Tasks: explicit assignment, open assignment with a headcount, claiming, per-volunteer agreement and completion, history.
 - Cross-vertical requests with approval.
 - Notifications, role-based authorization, and dashboards for each role.
+- Festival Chief (FC) and Festival Coordinator (FCO) organisation-wide roles, promoted from FR-PM-09 by owner decision 2026-12-12 (overview, Heads directory, announcements, FC festival-task assignment, and FCO cross-vertical coordination, approval and escalation; see §3.9 and `docs/fcfco/SPEC.md`).
 
 **Post-MVP (kept in mind, not built now)**
 
@@ -42,7 +43,7 @@ Governing rule: AI interprets and proposes. The backend validates and stores aut
 - Context from before the current bucket, and context processing: episodes, duplicates, dependencies, corrections (FR-PM-03, FR-PM-04).
 - Browsing and promoting irrelevant messages (FR-PM-05), notification batching, proposals backed by several messages.
 - Source edits and deletes, attachments, full reprocessing tooling.
-- FC role, voice input, incident and emergency management.
+- Voice input, incident and emergency management.
 
 ### 1.4 Definitions
 
@@ -58,6 +59,8 @@ Governing rule: AI interprets and proposes. The backend validates and stores aut
 | Relevance decision | RELEVANT or IRRELEVANT, attached to one message. |
 | Proposal | A machine-generated candidate task or announcement. It has no authority until a human accepts it. |
 | Reviewer | The sender of a proposal’s source message. Not a separate role. |
+| Festival Chief (FC) | Organisation-wide role with a high-level overview of all verticals, the Heads directory, announcements to selected verticals, and festival-level task assignment to Heads and FCOs only. No vertical ownership or reporting line. |
+| Festival Coordinator (FCO) | Organisation-wide coordination role with cross-vertical tracking, nudges, approval authority for pending cross-vertical requests (including an audited override of a denied request), escalations, announcements, and receipt of FC festival tasks. No vertical ownership or reporting line. |
 | Task | An accepted, actionable work item with identity, creator, assignee records, state, source reference and history. |
 | Assignee record | One person’s part in a task: their agreement and their work status. |
 | Source vertical | The vertical of the group a message came from. |
@@ -113,8 +116,10 @@ The roster stores each person’s reports-to line (volunteer → AH → Head). M
 | Head | Responsible for a vertical. Can assign tasks to the whole vertical (an open task with no headcount limit), to AHs, or to individual volunteers. Issues cross-vertical tasks directly. Pushes announcements. Approves cross-vertical requests aimed at their vertical. |
 | AH | The main field role, with responsibility within their own vertical only. Assigns tasks to volunteers of that vertical, publishes open tasks, may request a cross-vertical task (needs approval), and may approve requests aimed at their vertical. Receives tasks from Heads. |
 | Volunteer | Assignee, source of communication, discussion participant. Never holds decision authority. Accepts or denies tasks, claims open tasks, updates their own work status and marks their work completed. |
+| FC | Festival Chief. Organisation-wide role added by owner decision 2026-12-12 (FR-PM-09 promoted to MVP). High-level view of all verticals, organisation-wide Heads directory with contact numbers, announcements to one or more selected verticals, and festival-level task assignment to Heads and FCOs only. No vertical ownership, no reporting line, and no authority over internal vertical tasks, cross-vertical approvals, or escalation handling. |
+| FCO | Festival Coordinator. Organisation-wide role added by owner decision 2026-12-12 (FR-PM-09 promoted to MVP). Cross-vertical tracking and nudges, announcements to selected verticals, receipt of FC festival tasks, eligibility to decide pending cross-vertical requests (including an audited override of a denied request), and handling of cross-vertical escalations. No vertical ownership or reporting line, and no authority over internal vertical task management. |
 
-The Reviewer is not a role. The reviewer of a proposal is the AH or Head who sent its source message. The FC role is removed from the MVP (FR-PM-09).
+The Reviewer is not a role. The reviewer of a proposal is the AH or Head who sent its source message. FC and FCO are organisation-wide roles with no manager and no vertical ownership; they are additive to the four roles above and do not change the FR-AUT-04 matrix. Their routes and visibility are an explicit default-deny allowlist documented in `docs/fcfco/SPEC.md` and `docs/CHANGE_REQUESTS.md`.
 
 ### 2.4 Operating context and assumptions
 
@@ -278,7 +283,8 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-TSK-13** The system shall enforce the work-status transitions in FR-TSK-06 and the agreement transitions AWAITING → ACCEPTED or DENIED.
 - **FR-TSK-14** An AI component shall never create, assign, reassign, change the status of, complete, correct or merge a task.
 - **FR-TSK-15** Tasks shall never be merged because of similar wording, a shared bucket or a shared episode.
-- **FR-TSK-16** The creator, a Head of the responsible vertical, and Admin may edit or reassign a task. Assignees are notified of changes.
+- **FR-TSK-16** The creator, a Head of the responsible vertical, and Admin may edit or reassign a task. Assignees are notified of changes. Owner-approved CR1–CR4 (`docs/CHANGE_REQUESTS.md`) refine cross-vertical creation to active AHs of the responsible vertical, allow Heads to create internal tasks for their AHs, and add the read-only team current-tasks route; the FR-AUT-04 matrix cells are unchanged.
+- **FR-TSK-17** (owner decision 2026-12-24, `docs/DECISIONS.md` §F) An FCO may create an `INTERNAL` task in any vertical, either EXPLICIT (assigned to active AHs and/or volunteers of that vertical) or OPEN (claimable by volunteers of that vertical only). Heads of that vertical are notified when the task is created, but cannot edit, reassign, or cancel an FCO-created task.
 
 **[Figure 7 image: Task and assignee record state model]**
 
@@ -292,6 +298,8 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-XV-04** Any one of those people may approve or deny the request, with an optional message. The first decision wins. Later attempts see the decision and change nothing.
 - **FR-XV-05** On approval the task goes live to the responsible vertical’s volunteers according to its assignment mode, and the requester is notified. On denial the task never goes live, the requester is notified with the message, and the task and decision are kept.
 - **FR-XV-06** Requests, decisions and messages shall be recorded in the task history with the actor’s role and vertical.
+
+Owner-approved FC/FCO extension (`docs/fcfco/SPEC.md` and `docs/CHANGE_REQUESTS.md`): any active FCO may also decide a pending cross-vertical request and may, as an audited exception, reopen and override a denied request. Involved Heads and AHs may escalate eligible pending or live cross-vertical work to the FCO escalation inbox. The target-vertical recipients and first-decision-wins rule above are unchanged.
 
 Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV-03 to FR-XV-05).
 
@@ -316,6 +324,8 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 | Head’s cross-vertical task created | A Head of the responsible vertical |
 | Announcement | Its audience |
 
+The FC/FCO extension adds notifications for FC festival-task assignment and status changes, FCO coordination nudges, and FCO escalation receipt and status changes, as specified in `docs/fcfco/SPEC.md`.
+
 - **FR-NOT-02** In the MVP there is one notification per proposal, with no batching. [Batching is Post-MVP, FR-PM-06.]
 - **FR-NOT-03** Notification wording shall match the real state. “Assigned to X, awaiting acceptance” is different from “X accepted”.
 - **FR-NOT-04** A notification failure shall not roll back or block the change that caused it. The failure shall be recorded and retried.
@@ -325,9 +335,14 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 
 ### 3.9 Roster, identity and authorization
 
-- **FR-ROS-01** The roster (name as used in chat, institute roll number, Discord ID, phone number, role, vertical(s), reports-to line) shall be loaded before the festival.
-- **FR-ROS-02** The roster is fixed during the festival. The MVP has no import, sync or edit flows, and only Admin can change roster data.
-- **FR-ROS-03** Every sign-in to the app shall resolve to exactly one roster person. The person signs in with their institute roll number, and a one-time password (OTP) is sent as a direct message from the ASEC bot to the Discord ID the roster holds for that roll number, never to an account or number typed at sign-in. A roster person with no Discord ID cannot sign in until the Admin supplies one before the festival (FR-ROS-02). MVP assumption: all roster persons are members of the single festival Discord server and accept DMs from server members.
+- **FR-ROS-01** The roster (name as used in chat, institute roll number, optional Discord ID, phone number, role, vertical(s), per-vertical reports-to line) shall be loaded before the festival. Leaders are loaded by CSV; volunteers are optional in CSV (owner decision 2026-12-24, `docs/DECISIONS.md` §F).
+- **FR-ROS-02** Only Admin can load or correct leader roster data (including setting or clearing a Discord ID via `roster-correct`). Admin removal/correction of other people's roster data is backend/CLI only; there is no Admin roster-management UI. Runtime volunteer additions and per-vertical removals are performed by AHs only, per **FR-ROS-04** and **FR-ROS-05** (owner decision 2026-12-24).
+- **FR-ROS-03** Every sign-in to the app shall resolve to exactly one roster person. Sign-in uses Google Sign-In via Firebase Auth (owner decision 2026-12-24, superseding Discord OTP). The backend verifies the Firebase ID token using `google-auth`, requiring `sign_in_provider = "google.com"`, `email_verified = true`, email domain matching configured `ALLOWED_EMAIL_DOMAIN`, and `email == lower(roll_number) + "@" + ALLOWED_EMAIL_DOMAIN`. The Google UID and Google account display name are recorded at first sign-in (UID mismatch rejected). An unknown person receives `"Ask your AH to add you"`. A Discord ID is not required to sign in.
+- **FR-ROS-04** An AH may add volunteers into their own vertical using **name and roll number only** (no phone on the add form; phone is nullable and collected from the volunteer later per FR-ROS-08), with the adding AH as that vertical's manager (`person_vertical.reports_to`). Phone uniqueness applies to active people only. An existing volunteer matched by roll number is attached to the vertical keeping saved details, showing the AH the saved name, and notifying the earliest-attached AH. An existing non-volunteer or a phone held by another active person is rejected. Reactivating a deactivated volunteer whose phone collides with an active person asks for a new phone.
+- **FR-ROS-05** An AH may remove only volunteers who report to them in that vertical (Admin may remove/fix others through the backend/CLI only; no Admin UI). Removal unassigns the volunteer's unfinished tasks in that vertical and notifies each task's creator; a task left with no assignees stays ACTIVE and never counts as completed. If membership in a vertical is removed by any route, any pending leave request for that vertical is closed. If no vertical remains, the person is deactivated (`active = 0`) and their sessions are immediately revoked. People are never hard-deleted; re-adding reactivates them.
+- **FR-ROS-06** One role applies per person across all verticals; only AHs and Volunteers may belong to multiple verticals. Each `person_vertical` row stores `reports_to` and `created_at`. A manager must hold the required role (`Volunteer -> AH`, `AH -> Head`) and belong to that same vertical. Announcements and My Team are scoped to the vertical.
+- **FR-ROS-07** (owner decision 2026-12-24) A volunteer may request to leave one of their verticals. The relevant AH (the volunteer's manager in that vertical) is notified and is the sole approver/decider of the request. The request is blocked while the volunteer has unfinished work in that vertical, and an approval is also blocked while unfinished work remains. A decline leaves membership unchanged. If membership is removed by any other route, any pending leave request for that vertical is closed automatically.
+- **FR-ROS-08** (owner decision 2026-12-24) A volunteer supplies their phone number during onboarding immediately after the optional Connect Discord step; a valid phone is required before continuing into the app. The phone defaults to country code `+91` (configurable default) and is stored canonically in E.164 form. A phone number must be unique among active people only. Until a number is saved, the app shows `"No number yet"`. Phone numbers are shown per FR-UI-11.
 - **FR-AUT-01** The backend shall authorize every protected operation using server-side identity, role and scope. Hiding a button is not authorization. A direct API call shall get the same result as the app.
 - **FR-AUT-02** Protected operations include: proposal review, task creation and edit, assignment, reassignment, cancellation, status change, cross-vertical approval, announcements, viewing system internals, and roster changes.
 - **FR-AUT-03** A volunteer shall not assign tasks to others, review proposals or create tasks.
@@ -352,16 +367,24 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 | View processing records, model results, configuration | Yes | — | — | — |
 | Change roster data | Yes | — | — | — |
 
+The matrix remains the four-role baseline and is not widened by the FC/FCO extension. FC and FCO operations are non-matrix routes with explicit role allowlists (`NON_MATRIX_ROUTE_OPERATIONS`), and FCO approval authority adds an additional decider for pending cross-vertical requests without changing the target-vertical recipients or first-decision-wins rule.
+
+- **FR-PM-09** (promoted from Post-MVP to MVP by owner decision 2026-12-12) FC and FCO roles: organisation-wide overview and Heads directory; announcements to selected verticals; FC festival-level task assignment to Heads and FCOs only; FCO cross-vertical tracking, nudges, approval authority, escalation handling, and receipt of FC tasks. See `docs/fcfco/SPEC.md`.
+
 ### 3.10 App and dashboards
 
 - **FR-UI-01** Volunteer functions (view, claim, accept or deny, update status) shall work on Android or iOS
 - **FR-UI-02** Volunteer dashboard: own tasks, open tasks to claim in their vertical, notifications.
-- **FR-UI-03** AH dashboard: review queue, tasks they created with each volunteer’s status, volunteers under them, cross-vertical requests awaiting their decision.
+- **FR-UI-03** AH dashboard: review queue, tasks they created with each volunteer’s status, volunteers under them, volunteer additions/removals, leave requests awaiting their decision, and cross-vertical requests awaiting their decision.
 - **FR-UI-04** Head dashboard: the same across the vertical, plus cross-vertical tasks that affect it.
 - **FR-UI-05** Admin view: pipeline backlog (count and age of the oldest bucket), processing attempts, model results, configuration.
 - **FR-UI-06** The review screen shall show AI-inferred and unverified values as unconfirmed, and placeholders clearly.
 - **FR-UI-07** The app contains no authority logic. All decisions are made by the backend.
 - **FR-UI-08** [Optional] A web dashboard shall provide the AH, Head and Admin dashboards (FR-UI-03, FR-UI-04, FR-UI-05) in a browser, using the same backend API as the mobile app.
+- **FR-UI-09** (owner decision 2026-12-24) The app shall provide an FCO task-creation screen supporting `INTERNAL` EXPLICIT tasks (to active AHs and/or volunteers of the selected vertical) and OPEN tasks, and shall show Heads that FCO-created tasks cannot be edited, reassigned or cancelled by them.
+- **FR-UI-10** (owner decision 2026-12-24) The app shall offer an optional Connect Discord step before the phone step, with a permanent warning that Discord linking is optional and can be skipped; nothing in the app depends on linking. No self-service disconnect or overwrite is offered.
+- **FR-UI-11** (owner decision 2026-12-24) The app shall show a volunteer phone-entry step after the Connect Discord step that must be completed before continuing, display `"No number yet"` until a number is saved, show phone numbers to authorized viewers in My Team and in FC/FCO vertical views, and offer a `"Call"` action when a member is tapped that opens the device dialer without requiring the `CALL_PHONE` permission.
+- FC and FCO have organisation-wide app screens and API read models for their overview, directory, announcement, festival-task, coordination and escalation functions; see `docs/fcfco/SPEC.md`.
 
 ### 3.11 Post-MVP requirements
 
@@ -373,7 +396,6 @@ Figure 8 shows how an AH’s cross-vertical request is approved or denied (FR-XV
 - **FR-PM-06** Notification batching for rapid-fire messages.
 - **FR-PM-07** Proposals backed by several primary source messages.
 - **FR-PM-08** Source edit and delete versions, attachments, and full reprocessing and recovery tooling.
-- **FR-PM-09** An FC role for communication between Heads and FCs.
 - **FR-PM-10** Voice input through the same ingestion path, and incident and emergency management.
 
 ## 4. Data Requirements
@@ -425,8 +447,11 @@ Figure 9 shows the main records and how they relate.
   - Outputs are schema-checked before use. A malformed or incomplete output is an execution failure, never a valid empty result.
   - Every response carries the model and version and the prompt or configuration version.
   - The AI layer never writes to the database.
-- **EIR-04** Notification delivery. Push notifications to phones through Firebase Cloud Messaging. Sign-in OTPs are delivered as direct messages from the ASEC bot through the Discord interface (EIR-01, FR-ROS-03).
+- **EIR-04** Notification delivery. Push notifications to phones through Firebase Cloud Messaging. Notifications shall not fail for roster persons who have no linked Discord ID. The app shows a member's saved phone number (FR-ROS-08, FR-UI-11) in My Team and FC/FCO vertical views.
 - **EIR-05** Authorization. Every interface enforces the same rules.
+- **EIR-06** Optional Discord linking and `/task` slash command (owner decision 2026-12-24, `docs/DECISIONS.md` §F).
+  - *Connect Discord*: optional and skippable; the app shows a permanent warning that linking is optional and nothing depends on it. OAuth2 `identify` scope with single-use expiring state (10 min TTL) and backend-only client secret. The callback page displays the ASEC name and roll number and requires explicit user confirmation before linking. Guild membership in `DISCORD_GUILD_ID` is required; one Discord account per person; no self-service disconnect or overwrite. Admin `roster-correct` may set or clear a Discord ID from the backend/CLI only.
+  - *`/task` slash command*: HTTPS interactions endpoint with Ed25519 signature verification against `DISCORD_PUBLIC_KEY`, reply within Discord's 3 s limit, ephemeral/private replies, idempotent on interaction ID, replies kept within Discord's message length limit, reusing the existing task service and approval rules. Only AH, Head and FCO may use it. Options, in order: `description` (required), `assignees` (one optional comma-separated string of Discord user mentions; no app-level count limit; accepts only `<@id>` or `<@!id>` syntax; resolved strictly by linked Discord ID; duplicates ignored), `people` (optional integer; blank means unlimited; rejected when `assignees` is given), and `vertical` (registered as guild command choices; required when the caller belongs to multiple verticals, and always required for FCO). Blank `assignees` means an OPEN task. Plain text, a role mention, an unlinked person or an ineligible person in `assignees` creates nothing, names each invalid input, echoes the description, and explains that unlinked people can be assigned in the app. Cross-vertical creation follows existing approval rules and is rejected with a clear reason when named assignees are not allowed there.
 
 Figure 10 shows one AI call, from masking to retry or permanent failure.
 
@@ -479,11 +504,13 @@ Figure 10 shows one AI call, from masking to retry or permanent failure.
 - **NFR-SEC-02** Source evidence, processing records and audit history shall be protected from unauthorized access or change.
 - **NFR-SEC-03** Phone numbers and message content are visible to a person only for people below them in the roster hierarchy. Admin sees everyone, a Head sees everyone in their vertical, and an AH sees the volunteers who report to them. A volunteer sees only their own messages and tasks. Exceptions:
   - (a) a task’s creator sees the contact details of its assignees,
-  - (b) the review screen shows the reviewer the other messages in the proposal’s bucket, and
-  - (c) an approval request (FR-XV-03) shows the approver the task description and the requester’s note, not the source chat.
+  - (b) the review screen shows the reviewer the other messages in the proposal’s bucket,
+  - (c) an approval request (FR-XV-03) shows the approver the task description and the requester’s note, not the source chat,
+  - (d) a person sees the contact details of their own direct manager (`person_vertical.reports_to` for the relevant vertical), and
+  - (e) per the FC/FCO extension (`docs/fcfco/SPEC.md`), FC and FCO see active Heads’ contact details in the organisation-wide Heads directory, and an FCO sees active AH contact details in one selected vertical through the audited lookup route.
 - **NFR-SEC-04** Messages contain personal data such as names, phone numbers and ID details. Before any AI call, phone numbers, email addresses and government-ID-like numbers shall be masked. The originals stay in the backend only.
 - **NFR-SEC-05** The AI models are self-hosted, on Google Colab or a local machine for the small MVP run. Colab is Google-operated infrastructure, so text sent there is masked (NFR-SEC-04) exactly as for any hosted service.
-- **NFR-SEC-06** All communication between the app and the backend shall use HTTPS. An OTP shall expire after 5 minutes and allow at most 5 attempts. OTP requests and sign-in attempts shall be rate limited per person and per source address. A signed-in session shall expire 7 days after sign-in. Deactivating a person (FR-AUT-07) shall revoke their sessions immediately. OTP codes shall never be written to logs.
+- **NFR-SEC-06** All communication between the app and the backend shall use HTTPS. A signed-in session shall expire 7 days after sign-in. Deactivating a person (FR-AUT-07, FR-ROS-05) shall revoke their sessions immediately. Sign-in uses verified Firebase Auth Google ID tokens (FR-ROS-03); Discord OTP endpoints are removed (owner decision 2026-12-24). A dev-only login bypass, if present, shall default to disabled, require a configured secret, accept loopback clients only, reject requests carrying any forwarding headers, and refuse to start when `ASEC_PRODUCTION=true`.
 
 ### 6.6 Maintainability
 

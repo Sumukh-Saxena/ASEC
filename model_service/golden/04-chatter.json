@@ -1,0 +1,24 @@
+{
+  "id": "04-chatter",
+  "synthetic": true,
+  "note": "Hand-written synthetic case; fictional names and events only.",
+  "vertical_name": "PR",
+  "messages": [
+    {
+      "message_id": 1,
+      "sender_name": "Synthetic Sender A",
+      "content": "Hey everyone, good morning"
+    },
+    {
+      "message_id": 2,
+      "sender_name": "Synthetic Sender B",
+      "content": "Nice weather today"
+    }
+  ],
+  "expected": {
+    "relevant_ids": [],
+    "irrelevant_ids": [1, 2],
+    "proposal_count": 0,
+    "proposals": []
+  }
+}

@@ -735,6 +735,22 @@ def test_state_contradiction_is_not_silently_resolved(
     assert _decision_rows(conn) == []
 
 
+def test_a_cancelled_task_cannot_be_decided(conn: sqlite3.Connection) -> None:
+    """S2: a pending request on a cancelled task is a state contradiction."""
+    request_id, task_id = _accept_request(conn)
+    conn.execute(
+        "UPDATE task SET cancellation = 'CANCELLED' WHERE id = ?", (task_id,)
+    )
+    with pytest.raises(approvals.ApprovalError) as excinfo:
+        approvals.decide_request(
+            conn, request_id, actor_person_id=AH_V2, decision="APPROVED"
+        )
+    assert str(excinfo.value) == "STATE_CONTRADICTION"
+    assert _decision_rows(conn) == []
+    task = conn.execute("SELECT * FROM task WHERE id = ?", (task_id,)).fetchone()
+    assert str(task["approval_state"]) == "PENDING"
+
+
 def test_two_threads_produce_exactly_one_decision(tmp_path: Path) -> None:
     """NFR-CON-02 / AC-15: BEGIN IMMEDIATE + UNIQUE(request_id) has one winner."""
     database = tmp_path / "approval-concurrency.db"

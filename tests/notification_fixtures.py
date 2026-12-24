@@ -36,22 +36,22 @@ def add_person(
     vertical_id: int | None = None,
 ) -> int:
     connection.execute(
-        "INSERT INTO person (id, name, phone, role, reports_to, active, roll_number)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO person (id, name, phone, role, active, roll_number)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
         (
             person_id,
             name,
             f"ph-{person_id}",
             role,
-            reports_to,
             active,
             f"roll-{person_id}",
         ),
     )
     if vertical_id is not None:
         connection.execute(
-            "INSERT INTO person_vertical (person_id, vertical_id) VALUES (?, ?)",
-            (person_id, vertical_id),
+            "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+            " VALUES (?, ?, ?)",
+            (person_id, vertical_id, reports_to),
         )
     return person_id
 

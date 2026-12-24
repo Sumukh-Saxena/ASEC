@@ -205,10 +205,10 @@ def test_an_invalid_boolean_flag_is_refused(
     assert "API_ALLOW_NON_LOOPBACK" in err
 
 
-def test_without_a_bot_token_sign_in_still_answers_and_records_the_gap(
+def test_without_a_bot_token_legacy_otp_route_is_not_registered(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """No sender is configured, so the DM cannot be sent - but nothing leaks."""
+    """The removed Discord OTP endpoint is unavailable without any token."""
     database = _database(tmp_path)
     recorder = _Recorder()
     code, _out, err = _run(capsys, ["serve-api"], _config(database), recorder)
@@ -217,8 +217,8 @@ def test_without_a_bot_token_sign_in_still_answers_and_records_the_gap(
     assert "no OTP sender configured" in err
     app = recorder.calls[0][0]
     response = call(app, "POST", "/auth/otp", json_body={"roll_number": VOLUNTEER_ROLL})
-    assert response.status == 202
-    assert response.json() == {"status": "accepted"}
+    assert response.status == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
 
     connection = sqlite3.connect(database)
     try:
@@ -230,7 +230,7 @@ def test_without_a_bot_token_sign_in_still_answers_and_records_the_gap(
         ]
     finally:
         connection.close()
-    assert reasons == ["SENDER_UNCONFIGURED"]
+    assert reasons == []
 
 
 def test_production_serve_api_refuses_the_legal_review_notice_placeholder(
@@ -284,14 +284,10 @@ def test_production_serve_api_accepts_a_notice_without_the_placeholder(
     assert "LEGAL REVIEW REQUIRED" not in err
 
 
-def test_dev_otp_serves_a_fake_roster_and_prints_the_code(
+def test_dev_otp_flag_cannot_restore_the_removed_otp_route(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``--dev-otp`` composes the console sender for local sign-in.
-
-    The sender is only wired when the flag is given, and it prints the code to
-    the server console rather than returning it in the response.
-    """
+    """The legacy flag does not make the removed OTP endpoint available."""
     database = tmp_path / "dev.db"
     assert main(["seed-fake", "--db", str(database)], config=Config({})) == 0
     seeded = capsys.readouterr().out
@@ -313,9 +309,9 @@ def test_dev_otp_serves_a_fake_roster_and_prints_the_code(
     assert len(recorder.calls) == 1
     app = recorder.calls[0][0]
     response = call(app, "POST", "/auth/otp", json_body={"roll_number": fc_roll})
-    assert response.status == 202
-    assert response.json() == {"status": "accepted"}
-    assert f"{fc_roll} -> " in capsys.readouterr().out
+    assert response.status == 404
+    assert response.json()["error"]["code"] == "NOT_FOUND"
+    assert f"{fc_roll} -> " not in capsys.readouterr().out
 
 
 def test_version_still_prints_the_version(capsys: pytest.CaptureFixture[str]) -> None:

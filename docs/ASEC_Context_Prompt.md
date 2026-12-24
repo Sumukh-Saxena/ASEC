@@ -1,6 +1,6 @@
 # ASEC — Context Prompt
 
-Source of truth: `ASEC-SRS-001` v2.0 (13 Oct 2026) plus the owner's decisions and the review notes at the end (state as of 29 Oct 2026).
+Source of truth: `ASEC-SRS-001` v2.0 (13 Oct 2026) plus the owner's decisions and the review notes at the end (original state as of 29 Oct 2026; FC/FCO scope and build status updated 22 Dec 2026).
 
 ---
 
@@ -57,10 +57,12 @@ Festival-wide: **Admin**, then **Heads**. Within a vertical: **Head → AHs → 
 | **Head** | Responsible for a vertical. Assigns to the whole vertical (open task, no headcount limit), to AHs or to individuals. Issues cross-vertical tasks directly. Pushes announcements to the vertical. Approves cross-vertical requests aimed at their vertical. |
 | **AH** | Main field role, **within their own vertical only**. Assigns to volunteers of that vertical, publishes open tasks, may request a cross-vertical task (needs approval), may approve requests aimed at their vertical, pushes information to volunteers under them. Receives tasks from Heads. |
 | **Volunteer** | Assignee and source of chat. Never holds decision authority. Accepts/denies tasks, claims open tasks, updates own work status, marks work completed. |
+| **FC** | Festival Chief. Organisation-wide role (owner decision 2026-12-12; FR-PM-09 promoted to MVP). High-level view of all verticals, organisation-wide Heads directory with contact numbers, announcements to selected verticals, and festival-level task assignment to Heads and FCOs only. No vertical ownership or reporting line. |
+| **FCO** | Festival Coordinator. Organisation-wide role (owner decision 2026-12-12; FR-PM-09 promoted to MVP). Cross-vertical tracking and nudges, announcements to selected verticals, receipt of FC festival tasks, authority to decide pending cross-vertical requests (including an audited override of a denied one), and handling of cross-vertical escalations. No vertical ownership or reporting line. |
 
-**Reviewer** is not a role: it is the AH/Head who sent the proposal's source message. The **FC role is removed from the MVP** (FR-PM-09).
+**Reviewer** is not a role: it is the AH/Head who sent the proposal's source message. FC and FCO are additive organisation-wide roles with no manager and no vertical ownership; the four-role FR-AUT-04 matrix is unchanged and FC/FCO operations use explicit default-deny allowlists (`docs/fcfco/SPEC.md`).
 
-Roster (loaded before the festival, **never changes during it**): name as used in chat (nicknames), institute roll number, Discord ID, phone, role, vertical(s), reports-to. Sign-in to the app = **institute roll number + OTP sent to the roster's phone number** (never a number typed at sign-in). Every sign-in resolves to exactly one roster person.
+Roster (loaded before the festival, **never changes during it**): name as used in chat (nicknames), institute roll number, Discord ID, phone, role, vertical(s), reports-to. Sign-in to the app = **institute roll number + OTP sent as a Discord DM from the ASEC bot to the Discord ID the roster holds for that roll number** (never to a phone number or account typed at sign-in; FR-ROS-03). Every sign-in resolves to exactly one roster person.
 
 Visibility (NFR-SEC-03): phone numbers and message content are visible only to people **below** you in the hierarchy. Admin sees everyone; a Head sees everyone in their vertical; an AH sees the volunteers who report to them; a volunteer sees only their own messages and tasks. Exceptions: a task's creator sees assignees' contact details; the review screen shows the reviewer the other messages in the proposal's bucket; an approval request shows the approver the task description and requester's note, not the source chat.
 
@@ -156,6 +158,8 @@ Condensed baseline matrix (to be approved by the owner and covered by one automa
 
 Unauthorized attempts are rejected **and recorded**. A message's content never grants authority. People referenced by any record are never hard-deleted (deactivate instead).
 
+FC and FCO operations are outside the four-column matrix and are an explicit allowlist: organisation-wide overview and Heads directory, FCO AH-contact lookup in one selected vertical, FCO cross-vertical tracking and nudges, FC festival-task assignment to Heads/FCOs, FC/FCO announcements, and FCO escalation handling. FCO is also an additional decider for pending cross-vertical requests and can override a denied request as an audited exception.
+
 ### 4.10 App (FR-UI)
 Volunteer dashboard (own tasks, open tasks to claim, notifications); AH dashboard (review queue, created tasks with per-volunteer status, volunteers under them, cross-vertical requests); Head dashboard (same across the vertical plus cross-vertical tasks affecting it); Admin view (backlog count and age of oldest bucket, processing attempts, model results, configuration). The app contains no authority logic.
 
@@ -194,45 +198,41 @@ A message is evidence, not an authorized decision. Author, source group, source 
 
 ## 9. Scope
 
-**MVP:** Discord ingestion; bucketing; relevance; proposals from AH/Head messages; sender review; explicit and open tasks with claiming, per-volunteer agreement and completion, history; cross-vertical requests with approval; notifications; role-based authorization; dashboards.
+**MVP:** Discord ingestion; bucketing; relevance; proposals from AH/Head messages; sender review; explicit and open tasks with claiming, per-volunteer agreement and completion, history; cross-vertical requests with approval; notifications; role-based authorization; dashboards; FC and FCO organisation-wide roles (FR-PM-09 promoted to MVP by owner decision 2026-12-12).
 
-**Post-MVP (keep in mind, do not build):** reactions counting as acceptance (the message creates the open task and reacting volunteers are marked accepted); routing volunteer messages to their AH; context from before the current bucket and asynchronous context processing (episodes, duplicates, dependencies, corrections — proposals only, never merging tasks); browsing/promoting irrelevant messages; notification batching; multi-message proposals; source edits/deletes, attachments, reprocessing tooling; FC role; voice; incident/emergency management.
+**Post-MVP (keep in mind, do not build):** reactions counting as acceptance (the message creates the open task and reacting volunteers are marked accepted); routing volunteer messages to their AH; context from before the current bucket and asynchronous context processing (episodes, duplicates, dependencies, corrections — proposals only, never merging tasks); browsing/promoting irrelevant messages; notification batching; multi-message proposals; source edits/deletes, attachments, reprocessing tooling; voice; incident/emergency management.
 
 ---
 
 ## 10. Decisions the owner has already made
 
-Discord is the only MVP source and probably the only staging ground · volunteers' messages do nothing for now (the AH/Head just sees them) · reviewer = sender, always an AH or Head, an AH acts only inside their own vertical · open tasks are for volunteers of the verticals only and the reviewer picks same- vs cross-vertical · an open task stops taking claims once the headcount has accepted · completion is final when the volunteer marks it, verification happens outside the system · one notification per proposal · cross-vertical requests go to AHs/Head of the target vertical, with optional message · FC role out · task status set and stale-edit rejection accepted · roster names are nicknames; name resolution looks in the same vertical first · roster never changes during the fest · hierarchy-based visibility of phones and messages · phone OTP with roll number, FCM for push · models self-hosted and light · load assumption: at least 12 groups like the sample group (equal people and messages each) plus some smaller Heads-and-AHs-only groups · retention: keep everything, then transfer it for training · evaluation set labelled by owner and assistant together · AI targets left to the assistant's judgment, with model suggestions including whether to self-host.
+Discord is the only MVP source and probably the only staging ground · volunteers' messages do nothing for now (the AH/Head just sees them) · reviewer = sender, always an AH or Head, an AH acts only inside their own vertical · open tasks are for volunteers of the verticals only and the reviewer picks same- vs cross-vertical · an open task stops taking claims once the headcount has accepted · completion is final when the volunteer marks it, verification happens outside the system · one notification per proposal · cross-vertical requests go to AHs/Head of the target vertical, with optional message · FC and FCO roles are in scope (owner decision 2026-12-12; FR-PM-09 promoted to MVP; see `docs/fcfco/SPEC.md`) · task status set and stale-edit rejection accepted · roster names are nicknames; name resolution looks in the same vertical first · roster never changes during the fest · hierarchy-based visibility of phones and messages, with the documented manager, task-creator, reviewer-bucket, approver and FC/FCO directory exceptions · roll-number sign-in with OTP by Discord DM from the ASEC bot, FCM for push · models self-hosted and light · load assumption: at least 12 groups like the sample group (equal people and messages each) plus some smaller Heads-and-AHs-only groups · retention per DR-07 (through the festival plus 3 months after the Admin marks it ended, then a manual Admin-run retention procedure) · evaluation set labelled by owner and assistant together · AI targets left to the assistant's judgment, with model suggestions including whether to self-host.
 
 ---
 
-## 11. Build status (as of 5 Nov 2026)
+## 11. Build status (updated 22 Dec 2026)
 
-Status: Phase 9 in progress. C5 (Discord adapter) is done; W8, W9 and W7 are next. Retention is per DR-07; sessions are 7 days.
+Status: Phases 0–12 and the owner-approved FC/FCO extension are implemented in the working tree. The backend covers Discord REST ingestion, bucketing with the per-group clock, relevance and proposal services over the model-service boundary, review, tasks and cross-vertical approvals, notifications/delivery, OTP sign-in and sessions, the API and authorization matrix, dashboards, evaluation export, backups and operational commands. The Android app covers the volunteer, AH, Head, Admin, FC and FCO flows. Linux systemd units (API, worker, delivery, backup timer and the stateless `asec-model.service`, with `deploy/asec.env.example`), a Caddy example and the runbook are in `deploy/` and `docs/RUNBOOK.md`; see `docs/MODEL_SERVICE.md` for model-service deployment.
 
-Repo "ASEC Build Lab": Python 3.12, **no runtime dependencies**, SQLite (WAL, foreign keys on), versioned SQL migrations **0001-0015** with checksums, pytest/ruff/mypy, GitHub CI. **1016 tests pass**, ruff and mypy clean. Coding agents work under `AGENTS.md` and `docs/RULES.md`: read the SRS first; tests first with RED evidence; mutation checks on critical rules; no commits, pushes or staging by agents; never read `.env` or session logs. The owner commits at each green checkpoint.
+Repo "ASEC Build Lab": Python 3.12 backend with SQLite (WAL, foreign keys on), versioned SQL migrations **0001-0040** with checksums, pytest/ruff/mypy, OpenAPI contract checks; Android app under `app/` with Jest, TypeScript, ESLint and Gradle. Coding agents work under `AGENTS.md` and `docs/RULES.md`: read the SRS first; tests first with RED evidence; no commits, pushes or staging by agents; never read `.env` or session logs. The owner commits at each green checkpoint.
 
-**Done and committed (Phases 0-6):** foundation and masking; database and migration runner; data layer and normalized ingestion with replay; bucket formation, lifecycle and orchestration; relevance service; proposal generation and validation (opaque mention handles, markup rewriting, backend assignee resolution, raw response retention); proposal review service (edits as immutable revisions, gated accept creating exactly one task or announcement, hidden pending cross-vertical tasks with approval request and recipients, authorization denial recording, notification rows staged, Admin-only evaluation export).
+**FC/FCO extension (owner-approved 2026-12-12, CR1–CR4 2026-12-13):** backend and app slices S1a–S5c and CR1 are complete per `docs/fcfco/PROGRESS.md`; `docs/DECISIONS.md` §E and `docs/CHANGE_REQUESTS.md` record the approvals. `docs/SRS.md` now reflects the FC/FCO scope as promoted FR-PM-09 and the related visibility and notification additions.
 
-**Phases 7-8 are done; Phase 9 is in progress (C5 done, W8/W9/W7 next). Phases 10-12 are planned, not built (docs in `docs/PHASE7_PLAN.md` ... `PHASE12_PLAN.md`, roadmap in `docs/ROADMAP.md`, execute prompts in `docs/prompts/`):**
-- 7: relevance retrofit (opaque handles), eligibility default ON, one schema window (task table rebuild, roster integrity, structured announcement audience), task lifecycle (claims, agreement, work status, cancellation, edits, history, roll-ups) with one filter that hides pending tasks.
-- 8: cross-vertical approval decisions. 9: per-group clock and scheduler (arrival-order fix), timestamp fallback, replay importer with sender mapping, operational foundations (logging, startup checks, health, alerts), Discord adapter (REST polling), oversized bucket parts.
-- 10: model adapter over HTTP, evaluation harness against SRS section 7 targets, model comparison. 11: notification delivery (FCM HTTP v1 via optional extra, OTP sender interface), announcement fan-out. 12: roster loader, OTP sign-in with 7-day sessions, API (framework in an optional extra), authorization matrix tests, dashboards backend.
-- A deployment and operations phase (13) is recommended in `docs/ASEC_Deployment_Readiness.md` and not yet planned.
-
-**Owner decisions** are recorded in `docs/DECISIONS.md` (Phase 6 and PB items) and `docs/OWNER_ANSWERS.md` (Phases 7-12). Items marked OWNER SUPPLIES need the owner: Discord token (environment only) and test server, labelled evaluation set (at least 300 masked messages), app deep-link scheme and hosting or TLS arrangement. Sign-in codes need no provider: the OTP is a Discord DM from the ASEC bot to the roster Discord ID (amended FR-ROS-03, O11-1 (d)), so the bot must be able to open a DM channel and send one message.
+**Open production-readiness items** are tracked in `docs/KNOWN_GAPS.md`, including the remaining real-service verification (Discord, FCM, Ollama), deployment-host validation, Android device verification, performance/load evidence and the owner/legal decision on the FR-REV-08 privacy notice.
 
 ---
 
-## 12. Known problems and open items (29 Oct 2026)
+## 12. Known problems and open items (updated 22 Dec 2026)
 
-- **Not live:** no Discord adapter, no clock that closes buckets (nothing calls `mark_stream_progress` outside tests), no real model call, no logging, no backups, no process supervision.
-- **Arrival-order defect (PB-1):** with W=15, G=5, M=30, C=2, arrival order 0,12,16 gives one bucket but 0,16,12 gives three (FR-BKT-06). Fixed in Phase 9 by the clock-driven settle-then-assign design.
-- **Relevance stage** still sends real Discord IDs; the Phase 7 retrofit fixes it. Do not send real festival chat to any model before that.
-- **Schema defects:** explicit tasks forced to `people_needed = 1`; a unique rule blocks re-adding a person after a denial; free-text roles and `reports_to`; announcement audience tokens are provisional (all in the Phase 7 schema window).
-- **Security housekeeping:** a Discord bot token exists in `.env` and an older one in git history; reset it and keep the repository private.
-- **Privacy:** consent and notice for volunteers, retention per DR-07 (festival plus 3 months, then the DR-07 retention procedure; no training without consent), and Discord's developer policy must be checked before go-live.
-- **SRS wording to fix (owner edits the SRS):** nonexistent "section 12" reference; assignee-record "cancelled" value; who may cancel (FR-TSK-08 vs FR-TSK-16); Admin status rights; the 30 s target (bucket wait alone is 17-32 s); invalid-proposal handling (FR-PRP-05 vs EIR-03); task type vs responsible vertical; names matched only in the source vertical; the clock for "closed when e + C has passed"; sender role missing from the AI input; availability vs Colab best effort; candidate models too large for one Colab-class GPU; "archived" vs "transfer for training"; FR-TSK-01 creator wording; announcement audience. Resolved 3 Nov 2026 by owner amendment: the roll number is the sign-in identifier (FR-ROS-03) and the sign-in OTP is a Discord DM from the ASEC bot, not SMS (FR-ROS-03, EIR-04).
+The authoritative list is `docs/KNOWN_GAPS.md`. Open items that need the owner or deployment environment:
+
+- **Real-service verification:** Discord DM/ingestion, FCM retry/exhaustion and notification tap behaviour, and Ollama production instructions/model quality remain unverified against the real services in this environment. Tests use fake transports.
+- **Deployment:** Linux systemd units (API, worker, delivery, backup timer and optional model service) and the Caddy example (including HSTS) are provided but have not been validated on the actual IITJ server; systemd/Caddy binaries are unavailable on the Windows development host. The local backup timer does not replicate off-host. An owner-run failure drill on the real host is still required.
+- **Android:** Jest, lint and typecheck have run on the app; device/emulator verification and a full Gradle release build require a machine with the Android SDK/device.
+- **FR-REV-08 privacy notice:** technical consent enforcement is implemented, but the shipped notice is a placeholder marked `LEGAL REVIEW REQUIRED`; the owner/legal reviewer must confirm its scope (inactive people, unresolved/unknown assignees, retention/export wording). Consent withdrawal is not implemented.
+- **DR-07 retention:** retention/deletion remains a manual Admin responsibility. `python -m backend cleanup` is fail-closed (`off_host_cleanup_unimplemented`) and deletes nothing; keep `asec-cleanup.timer` disabled. Its purge list includes `consent_record` for when off-host deletion is implemented and validated.
+- **SRS wording still for owner review:** the items in `docs/DECISIONS.md` §D that were not settled by the FC/FCO reconciliation (for example the ≤ 30 s target vs bucket wait, the clock definition for bucket close, and Admin status rights). Agents must not silently change these.
+- **Other accepted limits:** clock-skew startup check not implemented; `DISCORD_POLL_INTERVAL_SECONDS` validated but unused; notification recovery is at-least-once with a `claimed_at` lease (`NOTIFICATION_CLAIM_LEASE_SECONDS`); keyed API idempotency is atomic with nested savepoints (mapped denials preserved, non-ApiError rolls operation and response back together); local model-service evaluation instructions differ from production; no masking-ruleset version in cache identity. See `docs/KNOWN_GAPS.md` for details.
 
 ---
 

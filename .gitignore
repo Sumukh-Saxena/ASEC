@@ -1,5 +1,6 @@
 .venv/
 .env
+.opencode/
 __pycache__/
 .pytest_cache/
 .ruff_cache/
@@ -18,6 +19,12 @@ __pycache__/
 .tmp_*.xml
 .tmp_pytest_*.txt
 session-*.md
+
+# Local model-service scratch files (never commit real chat buckets)
+local_scratch/
+*.scratch.json
+*.compare-state.json
+*.realcheck-state.json
 
 # Android app (app/) - Node, build output and local configuration
 app/node_modules/

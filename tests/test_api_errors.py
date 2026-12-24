@@ -9,6 +9,7 @@ path - may reach a response or a log line.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -40,10 +41,11 @@ def _error(response: ApiResponse) -> dict[str, object]:
 
 
 def test_the_error_table_is_exactly_the_agreed_statuses() -> None:
-    """One code per status; no 200, no 302, no invented code."""
+    """Error codes preserve their agreed statuses; no 200 or redirect codes."""
     assert {code: status for code, (status, _message) in ERROR_MESSAGES.items()} == {
         "UNAUTHENTICATED": 401,
         "FORBIDDEN": 403,
+        "UNKNOWN_PERSON": 403,
         "NOT_FOUND": 404,
         "CONFLICT": 409,
         "INVALID_REQUEST": 422,
@@ -95,8 +97,8 @@ def test_an_unknown_field_is_a_422_and_is_not_echoed(
     """The framework's validation detail can echo input; it is never sent."""
     response = harness.call(
         "POST",
-        "/auth/otp",
-        json_body={"roll_number": "R-VOL", "unexpected_field": SECRET_LOOKING},
+        "/auth/google",
+        json_body={"id_token": "synthetic-token", "unexpected_field": SECRET_LOOKING},
     )
     assert response.status == 422
     body = response.body.decode("utf-8")
@@ -105,14 +107,14 @@ def test_an_unknown_field_is_a_422_and_is_not_echoed(
     assert _error(response)["code"] == "INVALID_REQUEST"
 
 
-def test_a_rejected_code_is_not_echoed_in_the_validation_body(
+def test_a_rejected_token_is_not_echoed_in_the_validation_body(
     harness: ApiHarness,
 ) -> None:
-    """A body-level rejection must not repeat the code the client sent."""
+    """A body-level rejection must not repeat the token the client sent."""
     response = harness.call(
         "POST",
-        "/auth/verify",
-        json_body={"roll_number": "R-VOL", "code": 123456},
+        "/auth/google",
+        json_body={"id_token": 123456},
     )
     assert response.status == 422
     assert b"123456" not in response.body
@@ -120,7 +122,7 @@ def test_a_rejected_code_is_not_echoed_in_the_validation_body(
 
 
 def test_malformed_json_is_a_422(harness: ApiHarness) -> None:
-    response = harness.call("POST", "/auth/otp", body=b'{"roll_number": ')
+    response = harness.call("POST", "/auth/google", body=b'{"id_token": ')
     assert response.status == 422
     assert _error(response)["code"] == "INVALID_REQUEST"
 
@@ -131,13 +133,17 @@ def test_an_oversized_declared_body_is_refused_before_parsing(
     """A declared body over the cap is a 422 and no route logic runs."""
     response = harness.call(
         "POST",
-        "/auth/otp",
-        json_body={"roll_number": "R-VOL"},
+        "/auth/google",
+        json_body={"id_token": "synthetic-token"},
         content_length=MAX_BODY_BYTES + 1,
     )
     assert response.status == 422
     assert _error(response)["code"] == "INVALID_REQUEST"
-    assert harness.sender.sent == ()
+    connection = sqlite3.connect(harness.database)
+    try:
+        assert connection.execute("SELECT COUNT(*) FROM auth_attempt").fetchone()[0] == 0
+    finally:
+        connection.close()
 
 
 def test_an_unexpected_error_is_a_generic_500(
@@ -151,10 +157,12 @@ def test_an_unexpected_error_is_a_generic_500(
     def explode(*args: object, **kwargs: object) -> None:
         raise RuntimeError(f"boom {SECRET_LOOKING}")
 
-    monkeypatch.setattr(handlers.auth, "request_otp", explode)
+    monkeypatch.setattr(handlers.auth, "sign_in_with_google", explode)
     with caplog.at_level(logging.ERROR, logger="asec.api"):
         response = harness.call(
-            "POST", "/auth/otp", json_body={"roll_number": "R-VOL"}
+            "POST",
+            "/auth/google",
+            json_body={"id_token": "synthetic-google:R-VOL"},
         )
 
     assert response.status == 500

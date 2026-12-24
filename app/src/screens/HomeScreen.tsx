@@ -42,6 +42,8 @@ export interface HomeScreenProps {
   onOpenCoordination?: () => void;
   onOpenEscalations?: () => void;
   onOpenAdminDashboard?: () => void;
+  onOpenConnectDiscord?: () => void;
+  onOpenFcoCreateTask?: () => void;
 }
 
 /**
@@ -73,6 +75,8 @@ export function HomeScreen({
   onOpenCoordination,
   onOpenEscalations,
   onOpenAdminDashboard,
+  onOpenConnectDiscord,
+  onOpenFcoCreateTask,
 }: HomeScreenProps) {
   const pushState = usePushState(push);
   const [busy, setBusy] = useState(false);
@@ -180,6 +184,29 @@ export function HomeScreen({
 
           <Text style={styles.label}>Verticals</Text>
           <Text style={styles.value}>{verticals}</Text>
+
+          {me.discord_linked === false ? (
+            <View testID="discord-unlinked-warning" style={styles.discordWarning}>
+              <Text style={styles.discordWarningText}>
+                You may miss task updates until you connect Discord. Linking is optional.
+              </Text>
+              {onOpenConnectDiscord ? (
+                <Button
+                  label="Connect Discord"
+                  variant="secondary"
+                  onPress={onOpenConnectDiscord}
+                />
+              ) : null}
+            </View>
+          ) : null}
+
+          {me.role.trim().toLowerCase() === 'fco' && onOpenFcoCreateTask ? (
+            <Button
+              label="Assign vertical task"
+              onPress={onOpenFcoCreateTask}
+              style={styles.fcoTaskButton}
+            />
+          ) : null}
 
           {roleConfig.unsupportedNote ? (
             <Text style={styles.note}>{roleConfig.unsupportedNote}</Text>
@@ -297,6 +324,20 @@ const styles = StyleSheet.create({
   },
   signOutButton: {
     marginTop: spacing['5xl'],
+  },
+  discordWarning: {
+    backgroundColor: '#fef3c7',
+    borderRadius: 8,
+    padding: 12,
+    marginVertical: 12,
+  },
+  discordWarningText: {
+    color: '#92400e',
+    fontSize: 13,
+    marginBottom: 8,
+  },
+  fcoTaskButton: {
+    marginBottom: 12,
   },
   pushLine: {
     marginTop: 16,

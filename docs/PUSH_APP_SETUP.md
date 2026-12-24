@@ -154,3 +154,14 @@ verified.
 - **Build fails with `Filename longer than 260 characters`**
   - Build from a short-path clone (for example `C:\asec`). Do not change code to
     work around Windows path limits.
+
+## Google Sign-In Web client ID
+
+Native Google Sign-In needs the Firebase project's OAuth 2.0 Web client ID to
+obtain an ID token that Firebase Auth can verify. It is set as
+`GOOGLE_WEB_CLIENT_ID` in `app/src/config.ts` and passed as the default
+`webClientId` argument to `GoogleSignin.configure({ webClientId })` in
+`app/src/auth/googleSignIn.ts`.
+
+This ID is public client configuration (not a secret); `google-services.json`
+remains untracked.

@@ -61,7 +61,7 @@ flowchart LR
     N --> FCM[Firebase] --> P
 ```
 
-The server runs three processes: `serve-api`, `run-live` (worker) and `deliver`. See [`deploy/`](deploy/) for service templates.
+The server runs three processes: `serve-api`, `run-live` (worker) and `deliver`. See [`deploy/`](deploy/) for service templates. When AI is enabled, the worker calls the optional local model service (`python -m model_service`, fake or Ollama mode) — see [`docs/MODEL_SERVICE.md`](docs/MODEL_SERVICE.md).
 
 ## ✨ Features
 
@@ -145,6 +145,7 @@ Signed with an owner-held key kept outside the repository. See [`docs/RELEASE.md
 - [Backup and restore](docs/BACKUP_RESTORE.md)
 - [Known gaps](docs/KNOWN_GAPS.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Model service](docs/MODEL_SERVICE.md) (local AI endpoint, prompt tuning, deterministic `try`/`compare`/`realcheck`, v2 resumable state and privacy boundary)
 
 ## 🔒 Never commit
 

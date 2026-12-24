@@ -15,8 +15,7 @@ const ME: MeResponse = {
 
 function makeApi(): SessionApi {
   return {
-    requestOtp: jest.fn(async () => undefined),
-    verifyOtp: jest.fn(
+    signInWithGoogle: jest.fn(
       async (): Promise<SessionResponse> => ({
         token: TOKEN,
         expires_at: '2026-12-03T00:00:00Z',
@@ -42,7 +41,7 @@ async function signedIn(
 ): Promise<{ controller: SessionController; store: SessionStore }> {
   const store = new SessionStore(new MemorySecureStorage());
   const controller = new SessionController({ api, store, push });
-  await controller.verifyCode('R1', '123456');
+  await controller.signInWithGoogle('firebase-id-token');
   return { controller, store };
 }
 
@@ -57,7 +56,7 @@ describe('session lifecycle with push', () => {
     expect(push.startAfterRestore).not.toHaveBeenCalled();
     expect(push.startAfterSignIn).not.toHaveBeenCalled();
 
-    await controller.verifyCode('R1', '123456');
+    await controller.signInWithGoogle('firebase-id-token');
     expect(push.startAfterSignIn).toHaveBeenCalledWith(TOKEN);
   });
 
@@ -121,14 +120,14 @@ describe('session lifecycle with push', () => {
   it('keeps the APP-2 rule: a wrong sign-in code never discards a session', async () => {
     const api = makeApi();
     const push = makePush();
-    (api.verifyOtp as jest.Mock).mockRejectedValueOnce(
+    (api.signInWithGoogle as jest.Mock).mockRejectedValueOnce(
       new ApiError('unauthorized', 401),
     );
     const store = new SessionStore(new MemorySecureStorage());
     await store.save(TOKEN);
     const controller = new SessionController({ api, store, push });
 
-    await expect(controller.verifyCode('R1', '000000')).rejects.toBeInstanceOf(
+    await expect(controller.signInWithGoogle('bad-token')).rejects.toBeInstanceOf(
       ApiError,
     );
 
@@ -143,7 +142,69 @@ describe('session lifecycle with push', () => {
     const store = new SessionStore(new MemorySecureStorage());
     const controller = new SessionController({ api, store, push });
 
-    await expect(controller.verifyCode('R1', '123456')).resolves.toBeUndefined();
+    await expect(controller.signInWithGoogle('firebase-id-token')).resolves.toBeUndefined();
     expect(controller.getState().status).toBe('signedIn');
+  });
+
+  it('deactivates push before clearing on the central 401 hook', async () => {
+    const api = makeApi();
+    const push = makePush();
+    const { controller, store } = await signedIn(api, push);
+    push.signOut.mockImplementationOnce(async () => {
+      expect(await store.load()).toBe(TOKEN);
+    });
+
+    await controller.handleUnauthorized();
+
+    expect(push.signOut).toHaveBeenCalledWith(TOKEN);
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
+  });
+
+  it('deactivates push when restore hits a 401', async () => {
+    const api = makeApi();
+    (api.me as jest.Mock).mockRejectedValueOnce(
+      new ApiError('unauthorized', 401),
+    );
+    const push = makePush();
+    const store = new SessionStore(new MemorySecureStorage());
+    await store.save(TOKEN);
+    const controller = new SessionController({ api, store, push });
+
+    await controller.restore();
+
+    expect(push.signOut).toHaveBeenCalledWith(TOKEN);
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
+  });
+
+  it('deactivates push when the post-sign-in GET /me hits a 401', async () => {
+    const api = makeApi();
+    (api.me as jest.Mock).mockRejectedValueOnce(
+      new ApiError('unauthorized', 401),
+    );
+    const push = makePush();
+    const store = new SessionStore(new MemorySecureStorage());
+    const controller = new SessionController({ api, store, push });
+
+    await expect(controller.signInWithGoogle('firebase-id-token')).rejects.toBeInstanceOf(
+      ApiError,
+    );
+
+    expect(push.signOut).toHaveBeenCalledWith(TOKEN);
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
+  });
+
+  it('still clears the session when push sign-out fails on a 401', async () => {
+    const api = makeApi();
+    const push = makePush();
+    push.signOut.mockRejectedValueOnce(new Error('network'));
+    const { controller, store } = await signedIn(api, push);
+
+    await controller.handleUnauthorized();
+
+    expect(await store.load()).toBeNull();
+    expect(controller.getState()).toEqual({ status: 'signedOut' });
   });
 });

@@ -9,8 +9,7 @@ const ME: MeResponse = { person: { id: 7, name: 'Test Person', role: 'VOLUNTEER'
 const NOTICE = { version: 'v2', text: 'Exact notice text\nSecond line.' };
 function makeApi(): SessionApi {
   return {
-    requestOtp: jest.fn(async () => undefined),
-    verifyOtp: jest.fn(async (): Promise<SessionResponse> => ({ token: TOKEN, expires_at: '2026-12-03T00:00:00Z', person: { id: 7, role: 'VOLUNTEER', vertical_ids: [2] } })),
+    signInWithGoogle: jest.fn(async (): Promise<SessionResponse> => ({ token: TOKEN, expires_at: '2026-12-03T00:00:00Z', person: { id: 7, role: 'VOLUNTEER', vertical_ids: [2] } })),
     me: jest.fn(async () => ME), logout: jest.fn(async () => undefined),
   };
 }
@@ -27,7 +26,7 @@ describe('S7 session consent gate', () => {
   it('requires and displays the current server notice after fresh sign-in, then accepts it', async () => {
     const api = makeApi(); const consent = makeConsent();
     const controller = new SessionController({ api, consent, store: new SessionStore(new MemorySecureStorage()) });
-    await controller.verifyCode('R1', '123456');
+    await controller.signInWithGoogle('id-tok-1');
     expect(controller.getState()).toMatchObject({ status: 'consentRequired', notice: NOTICE });
     expect(consent.notice).toHaveBeenCalledTimes(1);
     await controller.acceptConsent();
@@ -49,10 +48,10 @@ describe('S7 session consent gate', () => {
 
   it('allows entry when consent is unconfigured or already current', async () => {
     const noConfig = new SessionController({ api: makeApi(), consent: makeConsent({ status: jest.fn(async () => ({ required_version: null, accepted_version: null, accepted_at: null })) }), store: new SessionStore(new MemorySecureStorage()) });
-    await noConfig.verifyCode('R1', '123456');
+    await noConfig.signInWithGoogle('id-tok-1');
     expect(noConfig.getState().status).toBe('signedIn');
     const current = new SessionController({ api: makeApi(), consent: makeConsent({ status: jest.fn(async () => ({ required_version: 'v2', accepted_version: 'v2', accepted_at: '2026-01-01T00:00:00Z' })) }), store: new SessionStore(new MemorySecureStorage()) });
-    await current.verifyCode('R1', '123456');
+    await current.signInWithGoogle('id-tok-1');
     expect(current.getState().status).toBe('signedIn');
   });
 
@@ -60,7 +59,7 @@ describe('S7 session consent gate', () => {
     const consent = makeConsent({ status: jest.fn().mockRejectedValueOnce(new ApiError('network')).mockResolvedValue({ required_version: 'v2', accepted_version: null, accepted_at: null }) });
     const api = makeApi(); const store = new SessionStore(new MemorySecureStorage());
     const controller = new SessionController({ api, consent, store });
-    await controller.verifyCode('R1', '123456');
+    await controller.signInWithGoogle('id-tok-1');
     expect(controller.getState()).toEqual({ status: 'consentError' });
     await controller.retryConsent();
     expect(controller.getState()).toMatchObject({ status: 'consentRequired', notice: NOTICE });
@@ -72,14 +71,14 @@ describe('S7 session consent gate', () => {
   it('fails closed when a notice version is stale or acceptance fails', async () => {
     const consent = makeConsent({ notice: jest.fn(async () => ({ version: 'stale', text: NOTICE.text })) });
     const controller = new SessionController({ api: makeApi(), consent, store: new SessionStore(new MemorySecureStorage()) });
-    await controller.verifyCode('R1', '123456');
+    await controller.signInWithGoogle('id-tok-1');
     expect(controller.getState()).toEqual({ status: 'consentError' });
   });
 
   it('blocks app entry when the acceptance write fails', async () => {
     const consent = makeConsent({ accept: jest.fn(async () => { throw new ApiError('conflict', 409); }) });
     const controller = new SessionController({ api: makeApi(), consent, store: new SessionStore(new MemorySecureStorage()) });
-    await controller.verifyCode('R1', '123456');
+    await controller.signInWithGoogle('id-tok-1');
     expect(controller.getState().status).toBe('consentRequired');
     await controller.acceptConsent();
     expect(controller.getState()).toEqual({ status: 'consentError' });
