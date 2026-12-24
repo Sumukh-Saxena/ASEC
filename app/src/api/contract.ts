@@ -1067,6 +1067,12 @@ export const ENDPOINTS = {
     operation: 'me_manager_me_manager_get',
     sessionBearing: true,
   },
+  updateMyPhone: {
+    method: 'POST',
+    path: '/me/phone',
+    operation: 'update_my_phone_me_phone_post',
+    sessionBearing: true,
+  },
   meConsent: {
     method: 'GET',
     path: '/me/consent',

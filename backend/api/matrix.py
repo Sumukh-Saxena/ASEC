@@ -430,6 +430,7 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "PRIVACY_NOTICE",
         "ME",
         "ME_MANAGER",
+        "ME_PHONE_UPDATE",
         "ME_CONSENT_READ",
         "ME_CONSENT_ACCEPT",
         "VERTICAL_LIST",
@@ -511,6 +512,12 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         "ME_MANAGER",
         "any signed-in person reads their own direct manager (only while active)",
         SUBJECT_PERSON, SIGNED_IN_ROLES,
+    ),
+    _role_operation(
+        "ME_PHONE_UPDATE",
+        "a volunteer saves their own phone number during onboarding (FR-ROS-08)",
+        SUBJECT_PERSON,
+        SIGNED_IN_ROLES,
     ),
     _role_operation(
         "ME_CONSENT_READ", "a signed-in person reads their own consent",
@@ -905,6 +912,7 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/privacy-notice"): "PRIVACY_NOTICE",
     ("GET", "/me"): "ME",
     ("GET", "/me/manager"): "ME_MANAGER",
+    ("POST", "/me/phone"): "ME_PHONE_UPDATE",
     ("GET", "/me/consent"): "ME_CONSENT_READ",
     ("POST", "/me/consent"): "ME_CONSENT_ACCEPT",
     ("GET", "/verticals"): "VERTICAL_LIST",

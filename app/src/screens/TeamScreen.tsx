@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { TeamMember } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { Button } from '../components/Button';
@@ -52,7 +52,23 @@ export function TeamScreen({ api, getToken, role }: { api: TeamApi; getToken: ()
             >
               <Text style={styles.name}>{item.name}</Text>
               <Text style={styles.role}>{item.role}</Text>
+              {item.google_display_name ? (
+                <Text style={styles.meta}>Google: {item.google_display_name}</Text>
+              ) : null}
+              <Text style={styles.meta}>{item.phone ? item.phone : 'No number yet'}</Text>
             </Pressable>
+            {item.phone ? (
+              <View style={styles.rowAction}>
+                <Button
+                  variant="secondary"
+                  label="Call"
+                  testID={`call-member-${item.person_id}`}
+                  onPress={() => {
+                    Linking.openURL(`tel:${item.phone}`).catch(() => undefined);
+                  }}
+                />
+              </View>
+            ) : null}
             {canDrill ? (
               <View style={styles.rowAction}>
                 <Button
@@ -70,4 +86,4 @@ export function TeamScreen({ api, getToken, role }: { api: TeamApi; getToken: ()
       }} />}
   </View>;
 }
-const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: '#fff', padding: 16 }, heading: { fontSize: 20, fontWeight: '700', marginBottom: 12, color: '#111827' }, back: { color: '#1d4ed8', marginBottom: 12, fontSize: 16 }, row: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' }, rowAction: { marginTop: 8 }, name: { fontSize: 16, color: '#111827' }, role: { color: '#6b7280', marginTop: 3 } });
+const styles = StyleSheet.create({ container: { flex: 1, backgroundColor: '#fff', padding: 16 }, heading: { fontSize: 20, fontWeight: '700', marginBottom: 12, color: '#111827' }, back: { color: '#1d4ed8', marginBottom: 12, fontSize: 16 }, row: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' }, rowAction: { marginTop: 8 }, name: { fontSize: 16, color: '#111827' }, role: { color: '#6b7280', marginTop: 3 }, meta: { color: '#4b5563', fontSize: 13, marginTop: 2 } });

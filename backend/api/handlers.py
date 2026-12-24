@@ -132,6 +132,14 @@ class DevLoginBody(BaseModel):
     secret: str = Field(min_length=1, max_length=256)
 
 
+class PhoneUpdateBody(BaseModel):
+    """``POST /me/phone`` (FR-ROS-08): canonical E.164 phone, default +91."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phone: str = Field(min_length=7, max_length=24)
+
+
 class ConsentRequestBody(BaseModel):
     """The caller may accept only a version, never choose a person."""
 
@@ -1096,6 +1104,41 @@ def me(
     if record is None:  # pragma: no cover - authenticate read the same row
         raise ApiError("UNAUTHENTICATED")
     return {"person": self_person_payload(record, fields)}
+
+
+@router.post("/me/phone")
+def update_my_phone(
+    body: PhoneUpdateBody,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, str]:
+    """FR-ROS-08: save caller's phone (default +91), unique among active people."""
+    raw = body.phone.strip().replace(" ", "").replace("-", "")
+    if not raw.startswith("+"):
+        if raw.startswith("0") and len(raw) == 11:
+            raw = "+91" + raw[1:]
+        elif len(raw) == 10 and raw.isdigit():
+            raw = "+91" + raw
+        else:
+            raw = "+" + raw
+    digits = raw[1:]
+    if not digits.isdigit() or not (7 <= len(digits) <= 15):
+        raise ApiError("INVALID_REQUEST")
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "ME_PHONE_UPDATE")
+        with transaction(state.connection):
+            collision = state.connection.execute(
+                "SELECT id FROM person"
+                " WHERE active = 1 AND phone = ? AND id != ?",
+                (raw, person.person_id),
+            ).fetchone()
+            if collision is not None:
+                raise ApiError("CONFLICT")
+            state.connection.execute(
+                "UPDATE person SET phone = ? WHERE id = ?",
+                (raw, person.person_id),
+            )
+    return {"phone": raw}
 
 
 @router.get("/me/manager")
