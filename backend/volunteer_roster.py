@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from backend import auth
 from backend.authorization import record_denial
 from backend.db.connection import transaction
+from backend.roster import is_valid_roll_number
 
 REASON_NOT_AH = "NOT_AH"
 REASON_NOT_IN_VERTICAL = "NOT_IN_VERTICAL"
@@ -154,6 +155,10 @@ def add_volunteer(
     if clean_name == "" or clean_roll == "":
         raise VolunteerRosterValidationError(
             REASON_INVALID_INPUT, "Name and roll number are required."
+        )
+    if not is_valid_roll_number(clean_roll):
+        raise VolunteerRosterValidationError(
+            REASON_INVALID_INPUT, "Roll number must not contain spaces or '@'."
         )
 
     with transaction(connection):

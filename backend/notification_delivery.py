@@ -32,7 +32,12 @@ from backend.coordination import (
     NUDGE_REASON_PREFIX,
 )
 from backend.db.connection import transaction
-from backend.discord_adapter import DEFAULT_BASE_URL, HttpResponse, PostTransport
+from backend.discord_adapter import (
+    DEFAULT_BASE_URL,
+    DISCORD_USER_AGENT,
+    HttpResponse,
+    PostTransport,
+)
 from backend.notification_events import (
     EVENT_ANNOUNCEMENT,
     EVENT_ASSIGNEE_ACCEPTED,
@@ -331,7 +336,7 @@ class DiscordDmOtpSender:
         headers = {
             "Authorization": f"Bot {self._token}",
             "Content-Type": "application/json",
-            "User-Agent": "ASEC/0.1 (OTP DM)",
+            "User-Agent": DISCORD_USER_AGENT,
         }
         channel_response, failure = self._post(
             url=f"{self._base_url}/users/@me/channels",

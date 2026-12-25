@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('serve-api', 'run-live', 'deliver')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('serve-api', 'deliver')][string]$Command,
     [string]$EnvironmentFile = "$env:ProgramData\ASEC\asec.env",
     [string]$InstallDirectory = "$env:ProgramFiles\ASEC"
 )

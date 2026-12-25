@@ -15,13 +15,13 @@ if (-not (Test-Path -LiteralPath $Runner -PathType Leaf)) {
     throw "ASEC process runner is missing: $Runner"
 }
 
-$existing = @('ASEC-serve-api', 'ASEC-run-live', 'ASEC-deliver') | Where-Object {
+$existing = @('ASEC-serve-api', 'ASEC-deliver') | Where-Object {
     Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue
 }
 if ($existing) {
     throw "An ASEC task already exists ($($existing -join ', ')); review existing tasks before registration."
 }
-if ($PSCmdlet.ShouldProcess('ASEC API, worker, and delivery', 'Register three startup tasks')) {
+if ($PSCmdlet.ShouldProcess('ASEC API and delivery', 'Register two startup tasks')) {
     if (-not $Credential) {
         $Credential = Get-Credential -UserName $ServiceAccount -Message 'Enter the dedicated ASEC service-account credential.'
     }
@@ -34,7 +34,7 @@ if ($PSCmdlet.ShouldProcess('ASEC API, worker, and delivery', 'Register three st
     $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($Credential.Password)
     try {
         $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
-        foreach ($command in @('serve-api', 'run-live', 'deliver')) {
+        foreach ($command in @('serve-api', 'deliver')) {
             $name = "ASEC-$command"
             $arguments = "-NoProfile -NonInteractive -File `"$Runner`" -Command $command -InstallDirectory `"$InstallDirectory`" -EnvironmentFile `"$EnvironmentFile`""
             $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arguments

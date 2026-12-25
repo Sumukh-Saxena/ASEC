@@ -1,6 +1,13 @@
-import React, { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { VerticalSummary } from '../api/contract';
+import React, { useEffect, useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { VerticalMember, VerticalSummary } from '../api/contract';
 import { newIdempotencyKey } from '../api/client';
 import { Button } from '../components/Button';
 import { TasksApi } from '../tasks/tasksApi';
@@ -19,7 +26,7 @@ export interface CreateFcoTaskScreenProps {
 
 /**
  * FCO vertical task creation screen (FR-TSK-17, FR-UI-09).
- * Supports INTERNAL tasks (EXPLICIT by person IDs or OPEN with optional headcount).
+ * Supports INTERNAL tasks (EXPLICIT via searchable AH/volunteer picker or OPEN).
  */
 export function CreateFcoTaskScreen({
   tasksApi,
@@ -33,9 +40,68 @@ export function CreateFcoTaskScreen({
   const [mode, setMode] = useState<'OPEN' | 'EXPLICIT'>('OPEN');
   const [description, setDescription] = useState('');
   const [peopleNeeded, setPeopleNeeded] = useState('');
-  const [assigneeIdsText, setAssigneeIdsText] = useState('');
+  const [members, setMembers] = useState<VerticalMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSelectedIds([]);
+    setSearchQuery('');
+    if (mode !== 'EXPLICIT' || !selectedVerticalId || !tasksApi.verticalMembers) {
+      setMembers([]);
+      setMembersError(null);
+      setMembersLoading(false);
+      return undefined;
+    }
+    let live = true;
+    setMembersLoading(true);
+    setMembersError(null);
+    getToken()
+      .then(async (token) => {
+        if (!token) {
+          throw new Error('Please sign in again.');
+        }
+        const response = await tasksApi.verticalMembers!(token, selectedVerticalId);
+        if (live) {
+          setMembers(response.members);
+        }
+      })
+      .catch((caught) => {
+        if (live) {
+          setMembers([]);
+          setMembersError(messageForApiError(caught));
+        }
+      })
+      .finally(() => {
+        if (live) {
+          setMembersLoading(false);
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [mode, selectedVerticalId, tasksApi, getToken]);
+
+  const query = searchQuery.trim().toLowerCase();
+  const filteredMembers = query
+    ? members.filter(
+        (m) =>
+          m.name.toLowerCase().includes(query) ||
+          m.roll_number.toLowerCase().includes(query),
+      )
+    : members;
+
+  const toggleMember = (personId: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(personId)
+        ? prev.filter((id) => id !== personId)
+        : [...prev, personId],
+    );
+  };
 
   const submit = async () => {
     const trimmed = description.trim();
@@ -52,16 +118,11 @@ export function CreateFcoTaskScreen({
     let count: number | null = null;
     let unlimited = false;
     if (mode === 'EXPLICIT') {
-      const parts = assigneeIdsText
-        .split(',')
-        .map((p) => p.trim())
-        .filter(Boolean);
-      const parsed = parts.map((p) => Number(p));
-      if (parsed.length === 0 || parsed.some((n) => !Number.isInteger(n) || n < 1)) {
-        setError('Enter one or more valid assignee person IDs.');
+      if (selectedIds.length === 0) {
+        setError('Select at least one assignee.');
         return;
       }
-      assigneeIds = Array.from(new Set(parsed));
+      assigneeIds = Array.from(new Set(selectedIds));
     } else if (peopleNeeded.trim() === '') {
       unlimited = true;
     } else {
@@ -166,14 +227,52 @@ export function CreateFcoTaskScreen({
         </>
       ) : (
         <>
-          <Text style={styles.label}>Assignee person IDs (comma-separated)</Text>
+          <Text style={styles.label}>
+            Assignees ({selectedIds.length} selected)
+          </Text>
           <TextInput
-            accessibilityLabel="Assignee IDs"
-            onChangeText={setAssigneeIdsText}
-            placeholder="e.g. 12, 15"
+            accessibilityLabel="Search assignees"
+            testID="fco-assignee-search"
+            autoCapitalize="none"
+            onChangeText={setSearchQuery}
+            placeholder="Search by name or roll number"
             style={styles.input}
-            value={assigneeIdsText}
+            value={searchQuery}
           />
+          {membersLoading ? (
+            <Text style={styles.note}>Loading members...</Text>
+          ) : membersError ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {membersError}
+            </Text>
+          ) : filteredMembers.length === 0 ? (
+            <Text style={styles.note}>No matching AHs or volunteers.</Text>
+          ) : (
+            <View style={styles.pickerList}>
+              {filteredMembers.map((member) => {
+                const selected = selectedIds.includes(member.person_id);
+                return (
+                  <Pressable
+                    key={member.person_id}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: selected }}
+                    testID={`fco-assignee-${member.person_id}`}
+                    onPress={() => toggleMember(member.person_id)}
+                    style={[
+                      styles.pickerRow,
+                      selected ? styles.pickerRowSelected : null,
+                    ]}
+                  >
+                    <Text style={styles.pickerName}>
+                      {selected ? '✓ ' : ''}
+                      {member.name} ({member.role})
+                    </Text>
+                    <Text style={styles.pickerRoll}>{member.roll_number}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
         </>
       )}
 
@@ -206,5 +305,22 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   multiline: { minHeight: 88, textAlignVertical: 'top' },
+  pickerList: {
+    borderWidth: 1,
+    borderColor: '#e5e7eb',
+    borderRadius: 8,
+    marginBottom: 12,
+  },
+  pickerRow: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f3f4f6',
+  },
+  pickerRowSelected: {
+    backgroundColor: '#eff6ff',
+  },
+  pickerName: { fontSize: 15, fontWeight: '600', color: '#111827' },
+  pickerRoll: { fontSize: 13, color: '#4b5563', marginTop: 2 },
   error: { color: '#b91c1c', fontSize: 14, marginBottom: 12 },
 });

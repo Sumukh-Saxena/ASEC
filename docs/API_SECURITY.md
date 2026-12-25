@@ -1,6 +1,11 @@
 # API source-address security
 
-S8 adds per-source-address controls for the public OTP endpoints. The backend
+> **Superseded authentication note (OD-F-2):** Google sign-in (Firebase Auth)
+> supersedes Discord OTP login and the OTP endpoints have been removed. The
+> proxy trust, rate-limit, and header guidance below remains relevant for the
+> API.
+
+S8 originally added per-source-address controls for the public OTP endpoints. The backend
 continues to apply its existing per-person limits as well. Source-address
 limits are 100 OTP requests and 300 verification attempts in a 15-minute
 window by default. A source-limited OTP request keeps the neutral

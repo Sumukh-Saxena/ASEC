@@ -8,7 +8,6 @@ Type=simple
 User=asec
 Group=asec
 EnvironmentFile=/etc/asec/asec.env
-Environment=READYZ_EXPECT_WORKER=true
 Environment=READYZ_EXPECT_DELIVERY=true
 ExecStart=/opt/asec/.venv/bin/python -m backend serve-api
 Restart=on-failure

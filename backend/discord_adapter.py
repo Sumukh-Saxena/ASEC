@@ -40,6 +40,7 @@ from backend.ingest import MentionEvent, MessageEvent, ReactionEvent
 
 SOURCE_NAME = "discord"
 DEFAULT_BASE_URL = "https://discord.com/api/v10"
+DISCORD_USER_AGENT = "DiscordBot (https://github.com/asec-project/asec, 0.0.1)"
 
 
 class DiscordAdapterError(Exception):
@@ -479,7 +480,7 @@ class DiscordRestSource:
         """
         headers = {
             "Authorization": f"Bot {self._token}",
-            "User-Agent": "ASEC/0.1 (Discord REST polling)",
+            "User-Agent": DISCORD_USER_AGENT,
         }
         delay = self._settings.backoff_base_seconds
         for attempt in range(self._settings.max_attempts):
@@ -615,7 +616,7 @@ def open_dm_channel(
     headers = {
         "Authorization": f"Bot {token}",
         "Content-Type": "application/json",
-        "User-Agent": "ASEC/0.1 (DM probe)",
+        "User-Agent": DISCORD_USER_AGENT,
     }
     try:
         response = transport.post(

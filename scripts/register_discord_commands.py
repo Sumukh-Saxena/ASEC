@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 
 DISCORD_API_BASE = "https://discord.com/api/v10"
+DISCORD_USER_AGENT = "DiscordBot (https://github.com/asec-project/asec, 0.0.1)"
 
 
 def _load_vertical_choices(db_path: str) -> list[dict[str, str]]:
@@ -90,6 +91,7 @@ def main() -> int:
         headers={
             "Authorization": f"Bot {token}",
             "Content-Type": "application/json",
+            "User-Agent": DISCORD_USER_AGENT,
         },
         method="POST",
     )

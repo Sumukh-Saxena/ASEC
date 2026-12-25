@@ -14,9 +14,11 @@ import {
   FestivalAnnouncementPublishRequest,
   FestivalAnnouncementPublishResponse,
   FestivalAnnouncementsResponse,
+  VerticalVolunteersResponse,
   festivalTaskCancelPath,
   festivalTaskStatusPath,
   verticalAhContactsPath,
+  verticalVolunteersPath,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
 import {
@@ -28,12 +30,17 @@ import {
   isFestivalTaskResponse,
   isFestivalAnnouncementPublishResponse,
   isFestivalAnnouncementsResponse,
+  isVerticalVolunteersResponse,
 } from '../api/validators';
 
 export interface FestivalApi {
   overview(token: string): Promise<FestivalOverviewResponse>;
   heads(token: string): Promise<FestivalHeadsResponse>;
   ahContacts(token: string, verticalId: number): Promise<AhContactsResponse>;
+  verticalVolunteers?(
+    token: string,
+    verticalId: number,
+  ): Promise<VerticalVolunteersResponse>;
   taskAssignees(token: string): Promise<FestivalTaskAssigneesResponse>;
   assignedTasksByMe(token: string): Promise<FestivalTasksResponse>;
   assignedTasksToMe(token: string): Promise<FestivalTasksResponse>;
@@ -78,6 +85,21 @@ export class HttpFestivalApi implements FestivalApi {
     } as Endpoint;
     const response = await this.client.get<unknown>(endpoint, { token });
     if (!isAhContactsResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
+  async verticalVolunteers(
+    token: string,
+    verticalId: number,
+  ): Promise<VerticalVolunteersResponse> {
+    const endpoint = {
+      ...ENDPOINTS.verticalVolunteers,
+      path: verticalVolunteersPath(verticalId),
+    } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isVerticalVolunteersResponse(response)) {
       throw new ApiError('unexpected_body');
     }
     return response;

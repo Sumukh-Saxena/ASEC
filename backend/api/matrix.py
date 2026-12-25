@@ -480,6 +480,8 @@ NON_MATRIX_ROUTE_OPERATIONS: frozenset[str] = frozenset(
         "LEAVE_REQUEST_DECIDE",
         "VERTICAL_AH_LIST",
         "VERTICAL_HEAD_LIST",
+        "VERTICAL_MEMBER_LIST",
+        "VERTICAL_VOLUNTEER_LIST",
         "NOTIFICATION_LIST",
         "NOTIFICATION_READ",
         "PUSH_ENDPOINT_REGISTER",
@@ -742,6 +744,18 @@ _OPERATION_LIST: tuple[Operation, ...] = (
         frozenset({"Head"}),
     ),
     _role_operation(
+        "VERTICAL_MEMBER_LIST",
+        "an FCO reads active AH and Volunteer names/roll numbers of one vertical for assignment",
+        SUBJECT_NONE,
+        frozenset({"FCO"}),
+    ),
+    _role_operation(
+        "VERTICAL_VOLUNTEER_LIST",
+        "FC/FCO read active volunteers and phone numbers of one vertical",
+        SUBJECT_NONE,
+        FC_FCO_ROLES,
+    ),
+    _role_operation(
         "TASK_CREATE",
         "an AH or Head creates a task in their own vertical, or an FCO creates"
         " an INTERNAL task in any vertical (FR-TSK-17)",
@@ -948,6 +962,8 @@ ROUTE_OPERATIONS: Mapping[tuple[str, str], str] = {
     ("GET", "/verticals"): "VERTICAL_LIST",
     ("GET", "/verticals/{vertical_id}/ahs"): "VERTICAL_AH_LIST",
     ("GET", "/verticals/{vertical_id}/heads"): "VERTICAL_HEAD_LIST",
+    ("GET", "/verticals/{vertical_id}/members"): "VERTICAL_MEMBER_LIST",
+    ("GET", "/verticals/{vertical_id}/volunteers"): "VERTICAL_VOLUNTEER_LIST",
     ("GET", "/festival/overview"): "FESTIVAL_OVERVIEW",
     ("GET", "/festival/heads"): "FESTIVAL_HEADS_DIRECTORY",
     ("GET", "/verticals/{vertical_id}/ah-contacts"): "AH_CONTACT_LOOKUP",

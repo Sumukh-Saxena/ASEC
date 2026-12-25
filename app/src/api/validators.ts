@@ -19,6 +19,8 @@ import {
   FestivalAnnouncementPublishResponse,
   NudgeResponse,
   Person,
+  VerticalMembersResponse,
+  VerticalVolunteersResponse,
 } from './contract';
 
 /**
@@ -105,6 +107,41 @@ export function isFestivalOverviewResponse(
           ['total', 'completed', 'in_progress', 'not_started'],
           isNumber,
         ),
+    )
+  );
+}
+
+export function isVerticalMembersResponse(
+  value: unknown,
+): value is VerticalMembersResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.vertical_id) &&
+    Array.isArray(value.members) &&
+    value.members.every(
+      (member) =>
+        isRecord(member) &&
+        isNumber(member.person_id) &&
+        isString(member.name) &&
+        isString(member.role) &&
+        isString(member.roll_number),
+    )
+  );
+}
+
+export function isVerticalVolunteersResponse(
+  value: unknown,
+): value is VerticalVolunteersResponse {
+  return (
+    isRecord(value) &&
+    isNumber(value.vertical_id) &&
+    Array.isArray(value.volunteers) &&
+    value.volunteers.every(
+      (volunteer) =>
+        isRecord(volunteer) &&
+        isNumber(volunteer.person_id) &&
+        isString(volunteer.name) &&
+        isNullableString(volunteer.phone),
     )
   );
 }

@@ -63,6 +63,7 @@ export type RootStackParamList = {
   CreatedTasks: undefined;
   CreateTask: undefined;
   FcoCreateTask: undefined;
+  ConnectDiscordOnboarding: undefined;
   ConnectDiscord: undefined;
   CreatedTaskDetail: { taskId: number };
   Approvals: undefined;
@@ -366,7 +367,7 @@ export function RootNavigator({
         {state.status === 'signedIn' &&
         !discordSkipped &&
         state.me.discord_linked === false ? (
-          <Stack.Screen name="ConnectDiscord">
+          <Stack.Screen name="ConnectDiscordOnboarding">
             {() => (
               <ConnectDiscordScreen
                 startDiscordLink={controller.startDiscordLink}
@@ -481,6 +482,7 @@ export function RootNavigator({
                         getToken={controller.getToken}
                         role={state.me.role}
                         verticalIds={state.me.vertical_ids}
+                        verticals={verticals}
                       />
                     )}
                   </Stack.Screen>
@@ -516,6 +518,7 @@ export function RootNavigator({
                       getToken={controller.getToken}
                       push={push}
                       onSignOut={controller.signOut}
+                      savePhone={controller.saveMyPhone}
                       onRequestLeave={
                         teamApi?.createLeaveRequest
                           ? async (verticalId) => {

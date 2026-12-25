@@ -103,9 +103,11 @@ from backend.roster import (
     PersonCorrectionError,
     RosterError,
     RosterReport,
+    add_or_replace_leader,
     apply_roster,
     clear_person_discord_id,
     correct_person_discord_id,
+    correct_person_identity,
     format_preview,
     open_read_only,
     read_vertical_ids,
@@ -165,7 +167,7 @@ _ROSTER_CHECK_USAGE = (
 
 _ROSTER_LOAD_USAGE = (
     "usage: python -m backend roster-load <csv> --db <database path>"
-    " [--commit] [--allow-rounded-discord-id <row[,row...]>]"
+    " [--commit] [--create-db] [--allow-rounded-discord-id <row[,row...]>]"
 )
 
 _ROSTER_CORRECT_USAGE = (
@@ -174,9 +176,29 @@ _ROSTER_CORRECT_USAGE = (
     " --reason <text> [--commit] [--allow-rounded-discord-id]"
 )
 
+_ROSTER_CORRECT_IDENTITY_USAGE = (
+    "usage: python -m backend roster-correct-identity --db <database path>"
+    " --roll-number <roll> --field <name|roll_number|phone> --value <new value>"
+    " --reason <text> [--commit]"
+)
+
+_ROSTER_ADD_LEADER_USAGE = (
+    "usage: python -m backend roster-add-leader --db <database path>"
+    " --role <Admin|FC|FCO|Head|AH> --name <name> --roll-number <roll>"
+    " [--phone <phone>] [--verticals <id;id>] [--reports-to <roll>]"
+    " --reason <text> [--commit]"
+)
+
+_ROSTER_REPLACE_LEADER_USAGE = (
+    "usage: python -m backend roster-replace-leader --db <database path>"
+    " --replace-roll-number <old roll> --role <Admin|FC|FCO|Head|AH>"
+    " --name <name> --roll-number <new roll> [--phone <phone>]"
+    " [--verticals <id;id>] [--reports-to <roll>] --reason <text> [--commit]"
+)
+
 _VERTICAL_LOAD_USAGE = (
     "usage: python -m backend vertical-load <csv> --db <database path>"
-    " [--commit]"
+    " [--commit] [--create-db]"
 )
 
 _SEED_FAKE_USAGE = (
@@ -1595,10 +1617,11 @@ def _run_roster_check(args: Sequence[str]) -> int:
 
 def _parse_roster_load_args(
     args: Sequence[str],
-) -> tuple[str, str, bool, frozenset[int]] | None:
+) -> tuple[str, str, bool, bool, frozenset[int]] | None:
     csv_path: str | None = None
     database: str | None = None
     commit = False
+    create_db = False
     override_rows: set[int] = set()
     index = 0
     while index < len(args):
@@ -1616,6 +1639,10 @@ def _parse_roster_load_args(
             commit = True
             index += 1
             continue
+        if option == "--create-db":
+            create_db = True
+            index += 1
+            continue
         if option == ALLOW_ROUNDED_DISCORD_ID_FLAG:
             if index + 1 >= len(args):
                 return None
@@ -1631,7 +1658,7 @@ def _parse_roster_load_args(
         index += 1
     if csv_path is None or database is None:
         return None
-    return csv_path, database, commit, frozenset(override_rows)
+    return csv_path, database, commit, create_db, frozenset(override_rows)
 
 
 def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
@@ -1639,7 +1666,7 @@ def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
     if parsed is None:
         print(_ROSTER_LOAD_USAGE, file=sys.stderr)
         return 2
-    csv_arg, database_arg, commit, override_rows = parsed
+    csv_arg, database_arg, commit, create_db, override_rows = parsed
     try:
         csv_path = require_outside_repository(csv_arg, what="roster file")
         database = require_outside_repository(database_arg, what="database")
@@ -1648,9 +1675,17 @@ def _run_roster_load(args: Sequence[str], *, config: Config) -> int:
         print(f"roster-load failed: {error}", file=sys.stderr)
         return 2
 
+    print(f"database={database}")
     connection: sqlite3.Connection | None = None
     try:
         if commit:
+            if not database.exists() and not create_db:
+                print(
+                    "roster-load failed: the database does not exist;"
+                    " pass --create-db to create a new database",
+                    file=sys.stderr,
+                )
+                return 2
             connection = connect(
                 database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
             )
@@ -1835,12 +1870,186 @@ def _run_roster_correct(
     return 0
 
 
+def _run_roster_correct_identity(
+    args: Sequence[str], *, config: Config, now: str
+) -> int:
+    """Correct one person's name, roll number, or phone with audit."""
+    parsed = _parse_cli_options(
+        args,
+        values=frozenset({"--db", "--roll-number", "--field", "--value", "--reason"}),
+        flags=frozenset({"--commit"}),
+    )
+    if parsed is None:
+        print(_ROSTER_CORRECT_IDENTITY_USAGE, file=sys.stderr)
+        return 2
+    values, flags = parsed
+    if not {"--db", "--roll-number", "--field", "--value", "--reason"}.issubset(values):
+        print(_ROSTER_CORRECT_IDENTITY_USAGE, file=sys.stderr)
+        return 2
+    commit = "--commit" in flags
+    try:
+        database = require_outside_repository(values["--db"], what="database")
+        sqlite_settings = load_sqlite_settings(config)
+    except (RosterError, ConfigError) as error:
+        print(f"roster-correct-identity failed: {error}", file=sys.stderr)
+        return 2
+
+    print(f"database={database}")
+    connection: sqlite3.Connection | None = None
+    try:
+        connection = (
+            connect(database, busy_timeout_ms=sqlite_settings.busy_timeout_ms)
+            if commit
+            else open_read_only(database)
+        )
+        if commit:
+            pending = pending_migrations(connection)
+            if pending:
+                print(
+                    "roster-correct-identity failed: the database has pending"
+                    " migrations; nothing was written",
+                    file=sys.stderr,
+                )
+                return 2
+        result = correct_person_identity(
+            connection,
+            roll_number=values["--roll-number"],
+            field=values["--field"],
+            new_value=values["--value"],
+            reason=values["--reason"],
+            now=now,
+            commit=commit,
+        )
+    except (PersonCorrectionError, RosterError, MigrationError, ConfigError) as error:
+        print(f"roster-correct-identity failed: {error}", file=sys.stderr)
+        return 2
+    except sqlite3.Error:
+        print(
+            "roster-correct-identity failed: the database could not complete"
+            " the correction; nothing was written",
+            file=sys.stderr,
+        )
+        return 2
+    finally:
+        if connection is not None:
+            connection.close()
+
+    mode = "committed" if result.committed else "dry-run"
+    print(
+        f"mode={mode} action={result.action} updated={result.updated}"
+        f" sessions_revoked={result.sessions_revoked}"
+        f" challenges_consumed={result.challenges_consumed}"
+    )
+    return 0
+
+
+def _run_roster_leader(
+    args: Sequence[str], *, replace: bool, config: Config, now: str
+) -> int:
+    """Add or replace a leader (Admin/FC/FCO/Head/AH) with audit."""
+    cmd = "roster-replace-leader" if replace else "roster-add-leader"
+    usage = _ROSTER_REPLACE_LEADER_USAGE if replace else _ROSTER_ADD_LEADER_USAGE
+    required = {"--db", "--role", "--name", "--roll-number", "--reason"}
+    if replace:
+        required.add("--replace-roll-number")
+    allowed = required | {"--phone", "--verticals", "--reports-to"}
+    parsed = _parse_cli_options(
+        args,
+        values=frozenset(allowed),
+        flags=frozenset({"--commit"}),
+    )
+    if parsed is None:
+        print(usage, file=sys.stderr)
+        return 2
+    values, flags = parsed
+    if not required.issubset(values):
+        print(usage, file=sys.stderr)
+        return 2
+    commit = "--commit" in flags
+    raw_verticals = values.get("--verticals", "")
+    vertical_ids: list[int] = []
+    for token in raw_verticals.split(";"):
+        item = token.strip()
+        if not item:
+            continue
+        try:
+            vid = int(item)
+        except ValueError:
+            print(f"{cmd} failed: BAD_VERTICAL", file=sys.stderr)
+            return 2
+        if vid < 1:
+            print(f"{cmd} failed: BAD_VERTICAL", file=sys.stderr)
+            return 2
+        if vid not in vertical_ids:
+            vertical_ids.append(vid)
+    try:
+        database = require_outside_repository(values["--db"], what="database")
+        sqlite_settings = load_sqlite_settings(config)
+    except (RosterError, ConfigError) as error:
+        print(f"{cmd} failed: {error}", file=sys.stderr)
+        return 2
+
+    print(f"database={database}")
+    connection: sqlite3.Connection | None = None
+    try:
+        connection = (
+            connect(database, busy_timeout_ms=sqlite_settings.busy_timeout_ms)
+            if commit
+            else open_read_only(database)
+        )
+        if commit:
+            pending = pending_migrations(connection)
+            if pending:
+                print(
+                    f"{cmd} failed: the database has pending migrations;"
+                    " nothing was written",
+                    file=sys.stderr,
+                )
+                return 2
+        result = add_or_replace_leader(
+            connection,
+            role=values["--role"],
+            name=values["--name"],
+            roll_number=values["--roll-number"],
+            phone=values.get("--phone"),
+            vertical_ids=tuple(vertical_ids),
+            reports_to_roll_number=values.get("--reports-to"),
+            replace_roll_number=values.get("--replace-roll-number") if replace else None,
+            reason=values["--reason"],
+            now=now,
+            commit=commit,
+        )
+    except (PersonCorrectionError, RosterError, MigrationError, ConfigError) as error:
+        print(f"{cmd} failed: {error}", file=sys.stderr)
+        return 2
+    except sqlite3.Error:
+        print(
+            f"{cmd} failed: the database could not complete the operation;"
+            " nothing was written",
+            file=sys.stderr,
+        )
+        return 2
+    finally:
+        if connection is not None:
+            connection.close()
+
+    mode = "committed" if result.committed else "dry-run"
+    print(
+        f"mode={mode} action={result.action} updated={result.updated}"
+        f" sessions_revoked={result.sessions_revoked}"
+        f" challenges_consumed={result.challenges_consumed}"
+        f" reports_repointed={result.reports_repointed}"
+    )
+    return 0
+
+
 def _parse_vertical_load_args(
     args: Sequence[str],
-) -> tuple[str, str, bool] | None:
+) -> tuple[str, str, bool, bool] | None:
     csv_path: str | None = None
     database: str | None = None
     commit = False
+    create_db = False
     index = 0
     while index < len(args):
         option = args[index]
@@ -1857,13 +2066,17 @@ def _parse_vertical_load_args(
             commit = True
             index += 1
             continue
+        if option == "--create-db":
+            create_db = True
+            index += 1
+            continue
         if option.startswith("-") or csv_path is not None:
             return None
         csv_path = option
         index += 1
     if csv_path is None or database is None:
         return None
-    return csv_path, database, commit
+    return csv_path, database, commit, create_db
 
 
 def _run_vertical_load(args: Sequence[str], *, config: Config) -> int:
@@ -1872,7 +2085,7 @@ def _run_vertical_load(args: Sequence[str], *, config: Config) -> int:
     if parsed is None:
         print(_VERTICAL_LOAD_USAGE, file=sys.stderr)
         return 2
-    csv_arg, database_arg, commit = parsed
+    csv_arg, database_arg, commit, create_db = parsed
     try:
         csv_path = require_outside_repository(csv_arg, what="vertical file")
         database = require_outside_repository(database_arg, what="database")
@@ -1881,9 +2094,17 @@ def _run_vertical_load(args: Sequence[str], *, config: Config) -> int:
         print(f"vertical-load failed: {error}", file=sys.stderr)
         return 2
 
+    print(f"database={database}")
     connection: sqlite3.Connection | None = None
     try:
         if commit:
+            if not database.exists() and not create_db:
+                print(
+                    "vertical-load failed: the database does not exist;"
+                    " pass --create-db to create a new database",
+                    file=sys.stderr,
+                )
+                return 2
             connection = connect(
                 database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
             )
@@ -2061,6 +2282,26 @@ def main(
     if args and args[0] == "roster-correct":
         return _run_roster_correct(
             args[1:],
+            config=load_config() if config is None else config,
+            now=(_utc_now if now is None else now)(),
+        )
+    if args and args[0] == "roster-correct-identity":
+        return _run_roster_correct_identity(
+            args[1:],
+            config=load_config() if config is None else config,
+            now=(_utc_now if now is None else now)(),
+        )
+    if args and args[0] == "roster-add-leader":
+        return _run_roster_leader(
+            args[1:],
+            replace=False,
+            config=load_config() if config is None else config,
+            now=(_utc_now if now is None else now)(),
+        )
+    if args and args[0] == "roster-replace-leader":
+        return _run_roster_leader(
+            args[1:],
+            replace=True,
             config=load_config() if config is None else config,
             now=(_utc_now if now is None else now)(),
         )

@@ -1,8 +1,12 @@
 # Discord setup and live operation
 
-This is the operator runbook for the Discord path: the bot polls mapped
-channels, the backend ingests and processes the messages, and the same bot
-delivers sign-in OTP codes by DM. The frontend never talks to Discord.
+> **Superseded authentication note (OD-F-2, OD-F-0):** Sign-in now uses **Google
+> sign-in (Firebase Auth)**, not Discord OTP DMs. The OTP endpoints have been
+> removed. Discord linking is optional (via OAuth2 `/auth/discord/start`) and
+> the `run-live` polling worker is dormant in the default deployment.
+
+This is the operator runbook for the historical Discord polling and OTP DM path.
+The frontend never talks to Discord.
 
 Everything here is owner-run. The test suite makes no real Discord call; it
 uses stdlib loopback servers (`tests/discord_fake.py`). See

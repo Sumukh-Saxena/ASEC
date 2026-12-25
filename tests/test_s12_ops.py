@@ -15,7 +15,6 @@ def _read(relative: str) -> str:
 def test_linux_units_restart_harden_and_keep_sqlite_paths_writable() -> None:
     expected = {
         "api": "python -m backend serve-api",
-        "worker": "python -m backend run-live",
         "deliver": "python -m backend deliver",
     }
     for name, command in expected.items():
@@ -30,15 +29,15 @@ def test_linux_units_restart_harden_and_keep_sqlite_paths_writable() -> None:
         assert "PrivateTmp=true" in unit
         assert "ReadWritePaths=/var/lib/asec" in unit
         assert command in unit
+    assert not (ROOT / "deploy/linux/asec-worker.service").exists()
 
 
 def test_linux_units_enable_expected_readiness_processes() -> None:
     api = _read("deploy/linux/asec-api.service")
-    worker = _read("deploy/linux/asec-worker.service")
     delivery = _read("deploy/linux/asec-deliver.service")
-    assert "READYZ_EXPECT_WORKER=true" in api
+    assert "READYZ_EXPECT_WORKER" not in api
     assert "READYZ_EXPECT_DELIVERY=true" in api
-    assert "READYZ_EXPECT_WORKER=true" in worker
+    assert "READYZ_EXPECT_WORKER" not in delivery
     assert "READYZ_EXPECT_DELIVERY=true" in delivery
 
 
@@ -65,7 +64,6 @@ def test_environment_example_contains_keys_only() -> None:
         "API_PORT",
         "API_RATE_LIMIT_HMAC_KEY",
         "API_TRUSTED_PROXY_CIDRS",
-        "READYZ_EXPECT_WORKER",
         "READYZ_EXPECT_DELIVERY",
         "PRIVACY_NOTICE_VERSION",
         "PRIVACY_NOTICE_FILE",
@@ -118,8 +116,9 @@ def test_model_service_unit_is_stateless_hardened_and_not_public() -> None:
 
 def test_windows_tasks_cover_all_processes_with_restart_and_safe_preview() -> None:
     script = _read("deploy/windows/Register-AsecTasks.ps1")
-    for command in ("serve-api", "run-live", "deliver"):
+    for command in ("serve-api", "deliver"):
         assert command in script
+    assert "run-live" not in script
     assert "RestartCount" in script
     assert "RestartInterval" in script
     assert "SupportsShouldProcess" in script

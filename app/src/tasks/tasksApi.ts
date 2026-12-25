@@ -19,6 +19,7 @@ import {
   TaskResponse,
   TaskStatusResponse,
   TasksResponse,
+  VerticalMembersResponse,
   taskAgreementPath,
   taskCancelPath,
   taskClaimsPath,
@@ -27,6 +28,7 @@ import {
   taskReassignPath,
   taskStatusPath,
   tasksPath,
+  verticalMembersPath,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
 import {
@@ -36,6 +38,7 @@ import {
   isNumber,
   isRecord,
   isString,
+  isVerticalMembersResponse,
 } from '../api/validators';
 
 export function isMyAssignment(value: unknown): value is MyAssignment {
@@ -285,10 +288,29 @@ export interface TasksApi {
     body: ReassignTaskRequest,
     idempotencyKey: string,
   ): Promise<ReassignTaskResponse>;
+  verticalMembers?(
+    token: string,
+    verticalId: number,
+  ): Promise<VerticalMembersResponse>;
 }
 
 export class HttpTasksApi implements TasksApi {
   constructor(private readonly client: ApiClient) {}
+
+  async verticalMembers(
+    token: string,
+    verticalId: number,
+  ): Promise<VerticalMembersResponse> {
+    const endpoint = {
+      ...ENDPOINTS.verticalMembers,
+      path: verticalMembersPath(verticalId),
+    } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isVerticalMembersResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
 
   async list(
     token: string,

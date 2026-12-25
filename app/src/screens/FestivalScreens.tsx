@@ -16,6 +16,7 @@ import {
   FestivalOverviewVertical,
   FestivalTask,
   FestivalTaskAssignee,
+  VerticalVolunteer,
 } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { Button } from '../components/Button';
@@ -77,6 +78,37 @@ export function FestivalOverviewScreen({
     return response.verticals;
   }, [api, getToken]);
   const { value: verticals, loading, error, reload } = useLoad(load);
+  const [expandedVerticalId, setExpandedVerticalId] = useState<number | null>(
+    null,
+  );
+  const [volunteers, setVolunteers] = useState<VerticalVolunteer[]>([]);
+  const [volLoading, setVolLoading] = useState(false);
+  const [volError, setVolError] = useState<unknown>(null);
+
+  const toggleVolunteers = useCallback(
+    async (verticalId: number) => {
+      if (expandedVerticalId === verticalId) {
+        setExpandedVerticalId(null);
+        setVolunteers([]);
+        return;
+      }
+      if (!api.verticalVolunteers) return;
+      setExpandedVerticalId(verticalId);
+      setVolunteers([]);
+      setVolLoading(true);
+      setVolError(null);
+      try {
+        const token = await requireToken(getToken);
+        const res = await api.verticalVolunteers(token, verticalId);
+        setVolunteers(res.volunteers);
+      } catch (caught) {
+        setVolError(caught);
+      } finally {
+        setVolLoading(false);
+      }
+    },
+    [api, getToken, expandedVerticalId],
+  );
 
   return (
     <ScrollView
@@ -111,6 +143,50 @@ export function FestivalOverviewScreen({
                 ? 'unassigned'
                 : vertical.heads.map((head) => head.name).join(', ')}
             </Text>
+            {api.verticalVolunteers ? (
+              <Button
+                variant="secondary"
+                label={
+                  expandedVerticalId === vertical.vertical_id
+                    ? 'Hide volunteers'
+                    : 'View volunteers'
+                }
+                testID={`overview-volunteers-${vertical.vertical_id}`}
+                onPress={() => {
+                  toggleVolunteers(vertical.vertical_id).catch(() => undefined);
+                }}
+              />
+            ) : null}
+            {expandedVerticalId === vertical.vertical_id ? (
+              volLoading ? (
+                <Text style={styles.meta}>Loading volunteers...</Text>
+              ) : volError ? (
+                <Text style={styles.meta}>Could not load volunteers.</Text>
+              ) : volunteers.length === 0 ? (
+                <Text style={styles.meta}>No active volunteers.</Text>
+              ) : (
+                volunteers.map((v) => (
+                  <View key={v.person_id} style={styles.row}>
+                    <Text style={styles.title}>{v.name}</Text>
+                    <Text style={styles.meta}>
+                      {v.phone ? v.phone : 'No number yet'}
+                    </Text>
+                    {v.phone ? (
+                      <Button
+                        variant="secondary"
+                        label="Call"
+                        testID={`call-volunteer-${v.person_id}`}
+                        onPress={() => {
+                          Linking.openURL(`tel:${v.phone}`).catch(
+                            () => undefined,
+                          );
+                        }}
+                      />
+                    ) : null}
+                  </View>
+                ))
+              )
+            ) : null}
           </View>
         ))
       )}
@@ -229,6 +305,7 @@ export function AhContactLookupScreen({
 }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [contacts, setContacts] = useState<AhContact[]>([]);
+  const [volunteers, setVolunteers] = useState<VerticalVolunteer[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -236,12 +313,17 @@ export function AhContactLookupScreen({
     async (verticalId: number) => {
       setSelected(verticalId);
       setContacts([]);
+      setVolunteers([]);
       setLoading(true);
       setError(null);
       try {
         const token = await requireToken(getToken);
         const response = await api.ahContacts(token, verticalId);
         setContacts(response.ah_contacts);
+        if (api.verticalVolunteers) {
+          const volRes = await api.verticalVolunteers(token, verticalId);
+          setVolunteers(volRes.volunteers);
+        }
       } catch (caught) {
         setError(caught);
       } finally {
@@ -298,6 +380,31 @@ export function AhContactLookupScreen({
           ) : null}
         </View>
       ))}
+      {selected !== null && !loading && !error && volunteers.length > 0 ? (
+        <>
+          <Text style={styles.heading}>Volunteers</Text>
+          {volunteers.map((volunteer) => (
+            <View key={volunteer.person_id} style={styles.row}>
+              <Text style={styles.title}>{volunteer.name}</Text>
+              <Text style={styles.meta}>
+                {volunteer.phone ? volunteer.phone : 'No number yet'}
+              </Text>
+              {volunteer.phone ? (
+                <Button
+                  variant="secondary"
+                  label="Call"
+                  testID={`call-volunteer-${volunteer.person_id}`}
+                  onPress={() => {
+                    Linking.openURL(`tel:${volunteer.phone}`).catch(
+                      () => undefined,
+                    );
+                  }}
+                />
+              ) : null}
+            </View>
+          ))}
+        </>
+      ) : null}
     </ScrollView>
   );
 }

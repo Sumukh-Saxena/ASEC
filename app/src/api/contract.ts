@@ -713,6 +713,37 @@ export function verticalAhContactsPath(verticalId: number): string {
   return `/verticals/${verticalId}/ah-contacts`;
 }
 
+export interface VerticalMember {
+  person_id: number;
+  name: string;
+  role: string;
+  roll_number: string;
+}
+
+export interface VerticalMembersResponse {
+  vertical_id: number;
+  members: VerticalMember[];
+}
+
+export function verticalMembersPath(verticalId: number): string {
+  return `/verticals/${verticalId}/members`;
+}
+
+export interface VerticalVolunteer {
+  person_id: number;
+  name: string;
+  phone: string | null;
+}
+
+export interface VerticalVolunteersResponse {
+  vertical_id: number;
+  volunteers: VerticalVolunteer[];
+}
+
+export function verticalVolunteersPath(verticalId: number): string {
+  return `/verticals/${verticalId}/volunteers`;
+}
+
 export function festivalTaskStatusPath(taskId: number): string {
   return `/festival-tasks/${taskId}/status`;
 }
@@ -1214,6 +1245,18 @@ export const ENDPOINTS = {
     method: 'GET',
     path: '/verticals/{vertical_id}/ah-contacts',
     operation: 'fco_ah_contacts_verticals__vertical_id__ah_contacts_get',
+    sessionBearing: true,
+  },
+  verticalMembers: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/members',
+    operation: 'vertical_member_list_verticals__vertical_id__members_get',
+    sessionBearing: true,
+  },
+  verticalVolunteers: {
+    method: 'GET',
+    path: '/verticals/{vertical_id}/volunteers',
+    operation: 'vertical_volunteer_list_verticals__vertical_id__volunteers_get',
     sessionBearing: true,
   },
   healthz: {

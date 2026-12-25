@@ -28,6 +28,7 @@ from typing import Protocol
 from backend.bucketing import parse_event_time
 from backend.config import DiscordIntegrationSettings
 from backend.db.connection import transaction
+from backend.discord_adapter import DISCORD_USER_AGENT
 
 DISCORD_API_BASE = "https://discord.com/api/v10"
 DISCORD_AUTHORIZE_URL = "https://discord.com/oauth2/authorize"
@@ -81,7 +82,10 @@ class UrllibDiscordOAuthClient:
         req = urllib.request.Request(
             f"{DISCORD_API_BASE}/oauth2/token",
             data=data,
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            headers={
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": DISCORD_USER_AGENT,
+            },
             method="POST",
         )
         try:
@@ -97,7 +101,10 @@ class UrllibDiscordOAuthClient:
     def get_user_id(self, *, access_token: str) -> str:
         req = urllib.request.Request(
             f"{DISCORD_API_BASE}/users/@me",
-            headers={"Authorization": f"Bearer {access_token}"},
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "User-Agent": DISCORD_USER_AGENT,
+            },
             method="GET",
         )
         try:
@@ -116,7 +123,10 @@ class UrllibDiscordOAuthClient:
         req = urllib.request.Request(
             f"{DISCORD_API_BASE}/guilds/{urllib.parse.quote(guild_id, safe='')}"
             f"/members/{urllib.parse.quote(discord_user_id, safe='')}",
-            headers={"Authorization": f"Bot {bot_token}"},
+            headers={
+                "Authorization": f"Bot {bot_token}",
+                "User-Agent": DISCORD_USER_AGENT,
+            },
             method="GET",
         )
         try:

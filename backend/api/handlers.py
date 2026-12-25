@@ -1164,14 +1164,9 @@ def update_my_phone(
     person: PersonDep,
 ) -> dict[str, str]:
     """FR-ROS-08: save caller's phone (default +91), unique among active people."""
-    raw = body.phone.strip().replace(" ", "").replace("-", "")
-    if not raw.startswith("+"):
-        if raw.startswith("0") and len(raw) == 11:
-            raw = "+91" + raw[1:]
-        elif len(raw) == 10 and raw.isdigit():
-            raw = "+91" + raw
-        else:
-            raw = "+" + raw
+    from backend.roster import normalize_phone_e164
+
+    raw = normalize_phone_e164(body.phone)
     digits = raw[1:]
     if not digits.isdigit() or not (7 <= len(digits) <= 15):
         raise ApiError("INVALID_REQUEST")
@@ -1366,6 +1361,77 @@ def vertical_head_list(
         "heads": [
             {"person_id": int(row["id"]), "name": str(row["name"])} for row in rows
         ]
+    }
+
+
+@router.get("/verticals/{vertical_id}/members")
+def vertical_member_list(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FCO picker: active AHs and volunteers (name, role, roll number) in one vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VERTICAL_MEMBER_LIST", vertical_id)
+        exists = state.connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vertical_id,)
+        ).fetchone()
+        if exists is None:
+            raise ApiError("NOT_FOUND")
+        rows = state.connection.execute(
+            "SELECT DISTINCT p.id, p.name, p.role, p.roll_number FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE pv.vertical_id = ? AND p.active = 1"
+            " AND lower(trim(p.role)) IN ('ah', 'volunteer')"
+            " ORDER BY p.role, p.name, p.id",
+            (vertical_id,),
+        ).fetchall()
+    return {
+        "vertical_id": vertical_id,
+        "members": [
+            {
+                "person_id": int(row["id"]),
+                "name": str(row["name"]),
+                "role": str(row["role"]),
+                "roll_number": str(row["roll_number"]),
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.get("/verticals/{vertical_id}/volunteers")
+def vertical_volunteer_list(
+    vertical_id: int,
+    request: Request,
+    person: PersonDep,
+) -> dict[str, object]:
+    """FC/FCO directory: active volunteers and phone numbers in one vertical."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "VERTICAL_VOLUNTEER_LIST", vertical_id)
+        exists = state.connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vertical_id,)
+        ).fetchone()
+        if exists is None:
+            raise ApiError("NOT_FOUND")
+        rows = state.connection.execute(
+            "SELECT DISTINCT p.id, p.name, p.phone FROM person AS p"
+            " JOIN person_vertical AS pv ON pv.person_id = p.id"
+            " WHERE pv.vertical_id = ? AND p.active = 1"
+            " AND lower(trim(p.role)) = 'volunteer'"
+            " ORDER BY p.name, p.id",
+            (vertical_id,),
+        ).fetchall()
+    return {
+        "vertical_id": vertical_id,
+        "volunteers": [
+            {
+                "person_id": int(row["id"]),
+                "name": str(row["name"]),
+                "phone": None if row["phone"] is None else str(row["phone"]),
+            }
+            for row in rows
+        ],
     }
 
 

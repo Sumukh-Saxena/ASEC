@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import appPackage from '../../package.json';
 import { Person, VerticalManagerEntry } from '../api/contract';
 import { ApiError } from '../api/errors';
@@ -17,6 +17,7 @@ export interface SettingsScreenProps {
   push?: PushController;
   onSignOut: () => Promise<void> | void;
   onRequestLeave?: (verticalId: number) => Promise<void>;
+  savePhone?: (phone: string) => Promise<void>;
 }
 
 export function SettingsScreen({
@@ -26,6 +27,7 @@ export function SettingsScreen({
   push,
   onSignOut,
   onRequestLeave,
+  savePhone,
 }: SettingsScreenProps) {
   const [managers, setManagers] = useState<VerticalManagerEntry[]>([]);
   const [managerLoaded, setManagerLoaded] = useState(false);
@@ -33,9 +35,34 @@ export function SettingsScreen({
   const [managerError, setManagerError] = useState<string | null>(null);
   const [leaveMessage, setLeaveMessage] = useState<string | null>(null);
   const [leaveBusy, setLeaveBusy] = useState(false);
+  const [phoneInput, setPhoneInput] = useState(me.phone ?? '');
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [phoneMessage, setPhoneMessage] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [systemSettingsError, setSystemSettingsError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const pushState = usePushState(push);
+
+  const handleSavePhone = async () => {
+    if (!savePhone) return;
+    const trimmed = phoneInput.trim();
+    if (!trimmed) {
+      setPhoneError('Enter a valid phone number.');
+      setPhoneMessage(null);
+      return;
+    }
+    setPhoneBusy(true);
+    setPhoneError(null);
+    setPhoneMessage(null);
+    try {
+      await savePhone(trimmed);
+      setPhoneMessage('Phone number updated.');
+    } catch (caught) {
+      setPhoneError(messageForApiError(caught));
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
 
   const loadManager = useCallback(async () => {
     setManagerLoading(true);
@@ -89,6 +116,38 @@ export function SettingsScreen({
       <Text style={styles.value}>{me.role}</Text>
       <Text style={styles.label}>Verticals</Text>
       <Text style={styles.value}>{verticals}</Text>
+
+      <Text style={styles.label}>Phone</Text>
+      <Text style={styles.value}>{me.phone ? me.phone : 'Not set'}</Text>
+      {savePhone ? (
+        <View style={styles.phoneSection}>
+          <TextInput
+            accessibilityLabel="Phone number"
+            testID="settings-phone-input"
+            keyboardType="phone-pad"
+            placeholder="e.g. +919876543210"
+            style={styles.input}
+            value={phoneInput}
+            onChangeText={setPhoneInput}
+          />
+          <Button
+            label="Save phone"
+            variant="secondary"
+            loading={phoneBusy}
+            testID="settings-phone-save"
+            onPress={() => handleSavePhone().catch(() => undefined)}
+            style={styles.secondaryButton}
+          />
+          {phoneMessage ? (
+            <Text style={styles.meta}>{phoneMessage}</Text>
+          ) : null}
+          {phoneError ? (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {phoneError}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
 
       <Text style={styles.label}>Manager</Text>
       {managerLoading ? (
@@ -178,6 +237,16 @@ const styles = StyleSheet.create({
   value: { color: '#111827', fontSize: 17 },
   meta: { color: '#4b5563', fontSize: 14, marginTop: 18 },
   error: { color: '#b91c1c', fontSize: 14, marginTop: 6 },
+  phoneSection: { marginTop: 6 },
+  input: {
+    borderWidth: 1,
+    borderColor: '#9ca3af',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: '#111827',
+  },
   secondaryButton: {
     alignSelf: 'flex-start',
     marginTop: spacing.md,

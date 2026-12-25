@@ -368,6 +368,8 @@ def _parse_row(
 
     if not roll_number or not name or not phone or not raw_role:
         issues.append(RosterIssue(line, "EMPTY_FIELD"))
+    elif not is_valid_roll_number(roll_number):
+        issues.append(RosterIssue(line, "BAD_ROLL_NUMBER"))
 
     role = _ROLE_BY_CASEFOLD.get(raw_role.casefold())
     if raw_role and role is None:
@@ -391,11 +393,14 @@ def _parse_row(
         else:
             issues.append(RosterIssue(line, "DISCORD_ID_ROUNDED"))
 
+    normalized_phone = phone
     if phone:
         if _phone_not_text(phone):
             issues.append(RosterIssue(line, "PHONE_NOT_TEXT"))
         elif not _valid_phone(phone):
             issues.append(RosterIssue(line, "BAD_PHONE"))
+        else:
+            normalized_phone = normalize_phone_e164(phone)
 
     vertical_ids, vertical_bad = _parse_verticals(raw_verticals)
     if vertical_bad or (
@@ -428,10 +433,10 @@ def _parse_row(
         else:
             seen_roll.add(roll_key)
     if phone:
-        if phone in seen_phone:
+        if normalized_phone in seen_phone:
             issues.append(RosterIssue(line, "DUPLICATE_PHONE"))
         else:
-            seen_phone.add(phone)
+            seen_phone.add(normalized_phone)
     if discord_user_id:
         if discord_user_id in seen_discord:
             issues.append(RosterIssue(line, "DUPLICATE_DISCORD"))
@@ -445,7 +450,7 @@ def _parse_row(
         roll_number=roll_number,
         name=name,
         discord_user_id=discord_user_id,
-        phone=phone,
+        phone=normalized_phone,
         role=role or "",
         reports_to_roll_number=manager or None,
         vertical_ids=vertical_ids,
@@ -480,6 +485,36 @@ def _looks_excel_rounded_discord_id(value: str) -> bool:
         and MIN_DISCORD_ID_LENGTH <= len(value) <= MAX_DISCORD_ID_LENGTH
         and set(value[15:]) == {"0"}
     )
+
+
+def is_valid_roll_number(value: str) -> bool:
+    """Return True iff the stripped roll number is non-empty with no spaces or '@'."""
+    cleaned = value.strip()
+    return (
+        bool(cleaned)
+        and not any(character.isspace() for character in cleaned)
+        and "@" not in cleaned
+    )
+
+
+def normalize_phone_e164(value: str) -> str:
+    """Normalise a phone string to canonical E.164 format (default +91)."""
+    cleaned = (
+        value.strip()
+        .replace(" ", "")
+        .replace("-", "")
+        .replace("(", "")
+        .replace(")", "")
+        .replace(".", "")
+    )
+    if not cleaned.startswith("+"):
+        if cleaned.startswith("0") and len(cleaned) == 11 and cleaned.isdigit():
+            cleaned = "+91" + cleaned[1:]
+        elif len(cleaned) == 10 and cleaned.isdigit():
+            cleaned = "+91" + cleaned
+        else:
+            cleaned = "+" + cleaned
+    return cleaned
 
 
 def _valid_phone(value: str) -> bool:
@@ -1187,3 +1222,397 @@ def seed_fake(
     finally:
         if connection is not None:
             connection.close()
+
+
+LEADER_ROLES = ("Admin", "FC", "FCO", "Head", "AH")
+_LEADER_ROLE_BY_CASEFOLD = {r.casefold(): r for r in LEADER_ROLES}
+
+IDENTITY_FIELD_ACTIONS = {
+    "name": "CORRECT_NAME",
+    "roll_number": "CORRECT_ROLL_NUMBER",
+    "phone": "CORRECT_PHONE",
+}
+
+
+@dataclass(frozen=True)
+class RosterAdminResult:
+    """Counts-only outcome for audited leader/identity CLI operations."""
+
+    committed: bool
+    action: str
+    person_id: int | None
+    updated: int
+    sessions_revoked: int
+    challenges_consumed: int
+    reports_repointed: int = 0
+
+
+def _mask_value(field_name: str, value: str | None) -> str:
+    if value is None or value == "":
+        return "[NONE]"
+    return f"[{field_name.upper()}]"
+
+
+def _hash_optional(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    return _hash_discord_id(value)
+
+
+def _record_admin_audit(
+    connection: sqlite3.Connection,
+    *,
+    person_id: int,
+    action: str,
+    field_name: str | None,
+    old_value: str | None,
+    new_value: str | None,
+    vertical_id: int | None,
+    reason: str,
+    acted_at: str,
+    actor: str,
+) -> None:
+    connection.execute(
+        "INSERT INTO roster_admin_audit"
+        " (person_id, action, field_name, old_value_masked, old_value_hash,"
+        "  new_value_masked, new_value_hash, vertical_id, reason, acted_at, actor)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            person_id,
+            action,
+            field_name,
+            _mask_value(field_name or action, old_value),
+            _hash_optional(old_value),
+            _mask_value(field_name or action, new_value),
+            _hash_optional(new_value),
+            vertical_id,
+            reason,
+            acted_at,
+            actor,
+        ),
+    )
+
+
+def correct_person_identity(
+    connection: sqlite3.Connection,
+    *,
+    roll_number: str,
+    field: str,
+    new_value: str,
+    reason: str,
+    now: str,
+    commit: bool,
+    actor: str = CORRECTION_ACTOR_CLI,
+) -> RosterAdminResult:
+    """Correct a person's name, roll_number, or phone with append-only audit.
+
+    Revokes active auth sessions and consumes pending OTP challenges whenever
+    identity changes (roll_number or phone, and optionally name — we revoke
+    for roll_number and phone unconditionally to prevent stale sessions).
+    """
+    action = IDENTITY_FIELD_ACTIONS.get(field)
+    if action is None:
+        raise PersonCorrectionError("INVALID_FIELD")
+    roll_text = roll_number.strip()
+    reason_text = reason.strip()
+    actor_text = actor.strip()
+    acted_at = _canonical_correction_time(now)
+    if roll_text == "":
+        raise PersonCorrectionError(CORRECTION_UNKNOWN_ROLL)
+    if reason_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_REASON)
+    if actor_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_ACTOR)
+
+    cleaned_value = new_value.strip()
+    if field == "name":
+        if cleaned_value == "":
+            raise PersonCorrectionError("EMPTY_NAME")
+    elif field == "roll_number":
+        if not is_valid_roll_number(cleaned_value):
+            raise PersonCorrectionError("BAD_ROLL_NUMBER")
+    elif field == "phone":
+        if _phone_not_text(cleaned_value) or not _valid_phone(cleaned_value):
+            raise PersonCorrectionError("BAD_PHONE")
+        cleaned_value = normalize_phone_e164(cleaned_value)
+
+    matches = connection.execute(
+        "SELECT id, name, roll_number, phone, active"
+        " FROM person WHERE roll_number = ? COLLATE NOCASE",
+        (roll_text,),
+    ).fetchall()
+    if len(matches) == 0:
+        raise PersonCorrectionError(CORRECTION_UNKNOWN_ROLL)
+    if len(matches) > 1:
+        raise PersonCorrectionError(CORRECTION_AMBIGUOUS_ROLL)
+    row = matches[0]
+    person_id = int(row["id"])
+    old_value = None if row[field] is None else str(row[field])
+
+    if field == "roll_number":
+        if old_value is not None and old_value.casefold() == cleaned_value.casefold():
+            raise PersonCorrectionError("NO_CHANGE")
+        dup = connection.execute(
+            "SELECT id FROM person WHERE roll_number = ? COLLATE NOCASE AND id != ?",
+            (cleaned_value, person_id),
+        ).fetchone()
+        if dup is not None:
+            raise PersonCorrectionError("DUPLICATE_ROLL")
+    elif field == "phone":
+        if old_value == cleaned_value:
+            raise PersonCorrectionError("NO_CHANGE")
+        dup = connection.execute(
+            "SELECT id FROM person WHERE active = 1 AND phone = ? AND id != ?",
+            (cleaned_value, person_id),
+        ).fetchone()
+        if dup is not None:
+            raise PersonCorrectionError("DUPLICATE_PHONE")
+    elif old_value == cleaned_value:
+        raise PersonCorrectionError("NO_CHANGE")
+
+    should_revoke = field in ("roll_number", "phone")
+    if not commit:
+        return RosterAdminResult(
+            committed=False,
+            action=action,
+            person_id=person_id,
+            updated=0,
+            sessions_revoked=(
+                _active_session_count(connection, person_id) if should_revoke else 0
+            ),
+            challenges_consumed=(
+                _pending_challenge_count(connection, person_id) if should_revoke else 0
+            ),
+        )
+
+    with transaction(connection):
+        connection.execute(
+            f"UPDATE person SET {field} = ? WHERE id = ?",
+            (cleaned_value, person_id),
+        )
+        _record_admin_audit(
+            connection,
+            person_id=person_id,
+            action=action,
+            field_name=field,
+            old_value=old_value,
+            new_value=cleaned_value,
+            vertical_id=None,
+            reason=reason_text,
+            acted_at=acted_at,
+            actor=actor_text,
+        )
+        revoked = 0
+        consumed = 0
+        if should_revoke:
+            sessions = connection.execute(
+                "UPDATE auth_session SET revoked_at = ?"
+                " WHERE person_id = ? AND revoked_at IS NULL",
+                (acted_at, person_id),
+            )
+            challenges = connection.execute(
+                "UPDATE otp_challenge SET consumed_at = ?"
+                " WHERE person_id = ? AND consumed_at IS NULL",
+                (acted_at, person_id),
+            )
+            revoked = max(0, int(sessions.rowcount))
+            consumed = max(0, int(challenges.rowcount))
+    return RosterAdminResult(
+        committed=True,
+        action=action,
+        person_id=person_id,
+        updated=1,
+        sessions_revoked=revoked,
+        challenges_consumed=consumed,
+    )
+
+
+def add_or_replace_leader(
+    connection: sqlite3.Connection,
+    *,
+    role: str,
+    name: str,
+    roll_number: str,
+    phone: str | None,
+    vertical_ids: tuple[int, ...],
+    reports_to_roll_number: str | None,
+    replace_roll_number: str | None,
+    reason: str,
+    now: str,
+    commit: bool,
+    actor: str = CORRECTION_ACTOR_CLI,
+) -> RosterAdminResult:
+    """Add a new leader or replace an existing leader atomically with audit."""
+    canonical_role = _LEADER_ROLE_BY_CASEFOLD.get(role.strip().casefold())
+    if canonical_role is None:
+        raise PersonCorrectionError("BAD_ROLE")
+    clean_name = name.strip()
+    clean_roll = roll_number.strip()
+    reason_text = reason.strip()
+    actor_text = actor.strip()
+    acted_at = _canonical_correction_time(now)
+    if clean_name == "":
+        raise PersonCorrectionError("EMPTY_NAME")
+    if not is_valid_roll_number(clean_roll):
+        raise PersonCorrectionError("BAD_ROLL_NUMBER")
+    if reason_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_REASON)
+    if actor_text == "":
+        raise PersonCorrectionError(CORRECTION_INVALID_ACTOR)
+
+    normalized_phone: str | None = None
+    if phone is not None and phone.strip() != "":
+        raw_phone = phone.strip()
+        if _phone_not_text(raw_phone) or not _valid_phone(raw_phone):
+            raise PersonCorrectionError("BAD_PHONE")
+        normalized_phone = normalize_phone_e164(raw_phone)
+
+    if canonical_role in VERTICAL_FORBIDDEN_ROLES and vertical_ids:
+        raise PersonCorrectionError("VERTICAL_NOT_ALLOWED")
+    if canonical_role in VERTICAL_REQUIRED_ROLES and not vertical_ids:
+        raise PersonCorrectionError("VERTICAL_REQUIRED")
+    if canonical_role not in MULTI_VERTICAL_ROLES and len(vertical_ids) > 1:
+        raise PersonCorrectionError("MULTI_VERTICAL_NOT_ALLOWED")
+    if canonical_role in NO_MANAGER_ROLES and reports_to_roll_number:
+        raise PersonCorrectionError("ROLE_CANNOT_HAVE_MANAGER")
+
+    for vid in vertical_ids:
+        exists = connection.execute(
+            "SELECT 1 FROM vertical WHERE id = ?", (vid,)
+        ).fetchone()
+        if exists is None:
+            raise PersonCorrectionError("BAD_VERTICAL")
+
+    manager_id: int | None = None
+    if reports_to_roll_number and reports_to_roll_number.strip() != "":
+        mgr_row = connection.execute(
+            "SELECT id, role, active FROM person"
+            " WHERE roll_number = ? COLLATE NOCASE",
+            (reports_to_roll_number.strip(),),
+        ).fetchone()
+        if mgr_row is None or int(mgr_row["active"]) != 1:
+            raise PersonCorrectionError("UNKNOWN_MANAGER")
+        required_mgr_role = REQUIRED_MANAGER_ROLE.get(canonical_role)
+        if required_mgr_role is not None and str(mgr_row["role"]) != required_mgr_role:
+            raise PersonCorrectionError("ROLE_CHAIN")
+        manager_id = int(mgr_row["id"])
+
+    dup_roll = connection.execute(
+        "SELECT id FROM person WHERE roll_number = ? COLLATE NOCASE",
+        (clean_roll,),
+    ).fetchone()
+    if dup_roll is not None:
+        raise PersonCorrectionError("DUPLICATE_ROLL")
+
+    old_person_id: int | None = None
+    old_roll: str | None = None
+    if replace_roll_number is not None:
+        old_roll = replace_roll_number.strip()
+        old_rows = connection.execute(
+            "SELECT id, role, active FROM person"
+            " WHERE roll_number = ? COLLATE NOCASE",
+            (old_roll,),
+        ).fetchall()
+        if len(old_rows) == 0:
+            raise PersonCorrectionError(CORRECTION_UNKNOWN_ROLL)
+        if len(old_rows) > 1:
+            raise PersonCorrectionError(CORRECTION_AMBIGUOUS_ROLL)
+        old_person_id = int(old_rows[0]["id"])
+
+    if normalized_phone is not None:
+        dup_phone = connection.execute(
+            "SELECT id FROM person WHERE active = 1 AND phone = ? AND id != ?",
+            (normalized_phone, old_person_id if old_person_id is not None else -1),
+        ).fetchone()
+        if dup_phone is not None:
+            raise PersonCorrectionError("DUPLICATE_PHONE")
+
+    action = "REPLACE_LEADER" if old_person_id is not None else "ADD_LEADER"
+    sessions_to_revoke = (
+        _active_session_count(connection, old_person_id)
+        if old_person_id is not None
+        else 0
+    )
+    challenges_to_consume = (
+        _pending_challenge_count(connection, old_person_id)
+        if old_person_id is not None
+        else 0
+    )
+    reports_count = 0
+    if old_person_id is not None:
+        rep_row = connection.execute(
+            "SELECT COUNT(*) AS n FROM person_vertical WHERE reports_to = ?",
+            (old_person_id,),
+        ).fetchone()
+        reports_count = int(rep_row["n"]) if rep_row is not None else 0
+
+    if not commit:
+        return RosterAdminResult(
+            committed=False,
+            action=action,
+            person_id=old_person_id,
+            updated=0,
+            sessions_revoked=sessions_to_revoke,
+            challenges_consumed=challenges_to_consume,
+            reports_repointed=reports_count,
+        )
+
+    with transaction(connection):
+        revoked = 0
+        consumed = 0
+        repointed = 0
+        cursor = connection.execute(
+            "INSERT INTO person (name, phone, role, active, roll_number)"
+            " VALUES (?, ?, ?, 1, ?)",
+            (clean_name, normalized_phone, canonical_role, clean_roll),
+        )
+        new_person_id = int(cursor.lastrowid or 0)
+        for vid in vertical_ids:
+            connection.execute(
+                "INSERT INTO person_vertical (person_id, vertical_id, reports_to)"
+                " VALUES (?, ?, ?)",
+                (new_person_id, vid, manager_id),
+            )
+        if old_person_id is not None:
+            repointed_cur = connection.execute(
+                "UPDATE person_vertical SET reports_to = ? WHERE reports_to = ?",
+                (new_person_id, old_person_id),
+            )
+            repointed = max(0, int(repointed_cur.rowcount))
+            connection.execute(
+                "UPDATE person SET active = 0 WHERE id = ?",
+                (old_person_id,),
+            )
+            sessions = connection.execute(
+                "UPDATE auth_session SET revoked_at = ?"
+                " WHERE person_id = ? AND revoked_at IS NULL",
+                (acted_at, old_person_id),
+            )
+            challenges = connection.execute(
+                "UPDATE otp_challenge SET consumed_at = ?"
+                " WHERE person_id = ? AND consumed_at IS NULL",
+                (acted_at, old_person_id),
+            )
+            revoked = max(0, int(sessions.rowcount))
+            consumed = max(0, int(challenges.rowcount))
+        _record_admin_audit(
+            connection,
+            person_id=new_person_id,
+            action=action,
+            field_name="role",
+            old_value=old_roll,
+            new_value=clean_roll,
+            vertical_id=vertical_ids[0] if vertical_ids else None,
+            reason=reason_text,
+            acted_at=acted_at,
+            actor=actor_text,
+        )
+    return RosterAdminResult(
+        committed=True,
+        action=action,
+        person_id=new_person_id,
+        updated=1,
+        sessions_revoked=revoked,
+        challenges_consumed=consumed,
+        reports_repointed=repointed,
+    )

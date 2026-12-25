@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { TeamMember } from '../api/contract';
+import { TeamMember, VerticalSummary } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { Button } from '../components/Button';
 import { LeaveRequestItem, TeamApi } from '../teamApi';
@@ -21,18 +21,27 @@ export function TeamScreen({
   getToken,
   role,
   verticalIds = [],
+  verticals = [],
 }: {
   api: TeamApi;
   getToken: () => Promise<string | null>;
   role: string;
   verticalIds?: number[];
+  verticals?: VerticalSummary[];
 }) {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequestItem[]>([]);
   const [selectedAh, setSelectedAh] = useState<TeamMember | null>(null);
   const [selectedPerson, setSelectedPerson] = useState<TeamMember | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+
+  const verticalNameById = new Map<number, string>(
+    verticals.map((v) => [v.id, v.name]),
+  );
+  const verticalLabel = (vid: number) =>
+    verticalNameById.get(vid) ?? `Vertical ${vid}`;
 
   const [newName, setNewName] = useState('');
   const [newRoll, setNewRoll] = useState('');
@@ -79,6 +88,10 @@ export function TeamScreen({
       setActionMessage('Enter both name and roll number.');
       return;
     }
+    if (/\s/.test(roll) || roll.includes('@')) {
+      setActionMessage('Roll number cannot contain spaces or @.');
+      return;
+    }
     const vid = selectedVerticalId || verticalIds[0] || 0;
     if (!vid) {
       setActionMessage('No vertical available.');
@@ -119,6 +132,7 @@ export function TeamScreen({
       const token = await getToken();
       if (!token) throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
       await api.removeVolunteer(token, personId, vid);
+      setConfirmRemoveId(null);
       setActionMessage('Volunteer removed from vertical.');
       await load();
     } catch (caught) {
@@ -201,7 +215,7 @@ export function TeamScreen({
                       ? 'primary'
                       : 'secondary'
                   }
-                  label={`Vertical ${vid}`}
+                  label={verticalLabel(vid)}
                   onPress={() => setSelectedVerticalId(vid)}
                 />
               ))}
@@ -325,16 +339,34 @@ export function TeamScreen({
                     />
                   ) : null}
                   {isAh && !selectedAh && api.removeVolunteer ? (
-                    <Button
-                      variant="destructive"
-                      label="Remove"
-                      testID={`remove-volunteer-${item.person_id}`}
-                      onPress={() =>
-                        handleRemoveVolunteer(item.person_id).catch(
-                          () => undefined,
-                        )
-                      }
-                    />
+                    confirmRemoveId === item.person_id ? (
+                      <View style={styles.rowWrap}>
+                        <Button
+                          variant="destructive"
+                          label="Confirm remove"
+                          loading={actionBusy}
+                          testID={`confirm-remove-volunteer-${item.person_id}`}
+                          onPress={() =>
+                            handleRemoveVolunteer(item.person_id).catch(
+                              () => undefined,
+                            )
+                          }
+                        />
+                        <Button
+                          variant="secondary"
+                          label="Cancel"
+                          testID={`cancel-remove-volunteer-${item.person_id}`}
+                          onPress={() => setConfirmRemoveId(null)}
+                        />
+                      </View>
+                    ) : (
+                      <Button
+                        variant="destructive"
+                        label="Remove"
+                        testID={`remove-volunteer-${item.person_id}`}
+                        onPress={() => setConfirmRemoveId(item.person_id)}
+                      />
+                    )
                   ) : null}
                 </View>
               </View>

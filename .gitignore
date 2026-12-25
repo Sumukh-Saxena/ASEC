@@ -1,5 +1,24 @@
 .venv/
 .env
+.env.*
+!.env.example
+asec.env
+deploy/*.env
+*.env
+!*.env.example
+
+# Rosters and local CSV data (never commit real personal data)
+rosters/
+roster*.csv
+*_roster*.csv
+verticals*.csv
+*.csv
+
+# Service account credentials (never commit keys)
+*service-account*.json
+*service_account*.json
+firebase-service-account.json
+firebase-adminsdk-*.json
 .opencode/
 __pycache__/
 .pytest_cache/
