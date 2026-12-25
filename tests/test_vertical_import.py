@@ -125,13 +125,32 @@ def test_commit_creates_a_missing_database_like_roster_load(
     database = tmp_path / "fresh.db"
     csv_path = _csv(tmp_path, "1,Logistics")
 
+    # Without --create-db, committing to a missing DB must be refused.
     code, out, err = _run(
         capsys,
         ["vertical-load", str(csv_path), "--db", str(database), "--commit"],
     )
+    assert code == 2
+    assert "--create-db" in err
+    assert str(database.resolve()) in out
+    assert not database.exists()
+
+    # With --create-db, it creates the database and loads the verticals.
+    code, out, err = _run(
+        capsys,
+        [
+            "vertical-load",
+            str(csv_path),
+            "--db",
+            str(database),
+            "--commit",
+            "--create-db",
+        ],
+    )
 
     assert code == 0
     assert err == ""
+    assert str(database.resolve()) in out
     assert "mode=committed loaded=1" in out
     assert _rows(database) == [(1, "Logistics")]
 

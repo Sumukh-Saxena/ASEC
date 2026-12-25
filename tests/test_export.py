@@ -244,6 +244,7 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
         "festival_tasks",
         "festival_task_history",
         "person_corrections",
+        "roster_admin_audit",
         "roster_override_audit",
         "task_escalations",
         "task_escalation_actions",

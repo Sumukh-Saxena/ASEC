@@ -85,6 +85,7 @@ FESTIVAL_TABLES: tuple[str, ...] = (
     "consent_record",
     "person_correction",
     "roster_override_audit",
+    "roster_admin_audit",
     "person_vertical",
     "person",
 )
@@ -126,9 +127,24 @@ def _purge_database(connection: sqlite3.Connection) -> tuple[int, bool]:
     with transaction(connection):
         if "person_vertical" in targets:
             connection.execute("UPDATE person_vertical SET reports_to = NULL")
-        for table in targets:
-            cursor = connection.execute(f'DELETE FROM "{table}"')
-            deleted_rows += max(0, int(cursor.rowcount))
+        # Temporarily drop the append-only DELETE trigger on roster_admin_audit
+        # only inside this atomic purge transaction, then restore it immediately.
+        saved_trigger_sql: str | None = None
+        if "roster_admin_audit" in targets:
+            row = connection.execute(
+                "SELECT sql FROM sqlite_master"
+                " WHERE type = 'trigger' AND name = 'roster_admin_audit_no_delete'"
+            ).fetchone()
+            if row is not None and row[0]:
+                saved_trigger_sql = str(row[0])
+                connection.execute("DROP TRIGGER roster_admin_audit_no_delete")
+        try:
+            for table in targets:
+                cursor = connection.execute(f'DELETE FROM "{table}"')
+                deleted_rows += max(0, int(cursor.rowcount))
+        finally:
+            if saved_trigger_sql is not None:
+                connection.execute(saved_trigger_sql)
     connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     connection.execute("VACUUM")
     remaining = 0

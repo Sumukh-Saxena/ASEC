@@ -943,6 +943,8 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "COORDINATION_ESCALATION_READ",
             "COORDINATION_ESCALATION_STATUS",
             "COORDINATION_ESCALATION_ACTION",
+            "VERTICAL_MEMBER_LIST",
+            "VERTICAL_VOLUNTEER_LIST",
         }
         fc_allowlist = {
             "FESTIVAL_OVERVIEW",
@@ -953,6 +955,7 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "FESTIVAL_TASK_CANCEL",
             "FESTIVAL_ANNOUNCEMENT_PUBLISH",
             "FESTIVAL_ANNOUNCEMENT_SENT",
+            "VERTICAL_VOLUNTEER_LIST",
         }
         for _route, operation in sorted(ROUTE_OPERATIONS.items()):
             row = OPERATIONS[operation]

@@ -109,6 +109,12 @@ _DATASETS: tuple[Dataset, ...] = (
         " FROM roster_override_audit ORDER BY id",
     ),
     Dataset(
+        "roster_admin_audit",
+        "SELECT id, person_id, action, field_name, old_value_masked,"
+        " old_value_hash, new_value_masked, new_value_hash, vertical_id,"
+        " reason, acted_at, actor FROM roster_admin_audit ORDER BY id",
+    ),
+    Dataset(
         "source_groups",
         "SELECT id, discord_channel_id, vertical_id FROM source_group ORDER BY id",
     ),

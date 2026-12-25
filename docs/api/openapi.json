@@ -4055,6 +4055,90 @@
         },
         "summary": "Vertical Head List"
       }
+    },
+    "/verticals/{vertical_id}/members": {
+      "get": {
+        "description": "FCO picker: active AHs and volunteers (name, role, roll number) in one vertical.",
+        "operationId": "vertical_member_list_verticals__vertical_id__members_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Vertical Member List Verticals  Vertical Id  Members Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Vertical Member List"
+      }
+    },
+    "/verticals/{vertical_id}/volunteers": {
+      "get": {
+        "description": "FC/FCO directory: active volunteers and phone numbers in one vertical.",
+        "operationId": "vertical_volunteer_list_verticals__vertical_id__volunteers_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vertical_id",
+            "required": true,
+            "schema": {
+              "title": "Vertical Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Vertical Volunteer List Verticals  Vertical Id  Volunteers Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Vertical Volunteer List"
+      }
     }
   },
   "x-asec-error-codes": {

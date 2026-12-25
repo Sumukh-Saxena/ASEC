@@ -143,6 +143,8 @@ def test_route_table_is_exactly_the_classified_routes(
         "/verticals/{vertical_id}/ah-contacts": ("get",),
         "/verticals/{vertical_id}/ahs": ("get",),
         "/verticals/{vertical_id}/heads": ("get",),
+        "/verticals/{vertical_id}/members": ("get",),
+        "/verticals/{vertical_id}/volunteers": ("get",),
     } == schema
 
 

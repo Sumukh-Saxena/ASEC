@@ -165,6 +165,79 @@ def test_database_purge_removes_notification_and_leave_children_in_fk_order(
         conn.close()
 
 
+def test_database_purge_deletes_roster_admin_audit_and_restores_trigger(
+    tmp_path: Path,
+) -> None:
+    from backend.roster import add_or_replace_leader, correct_person_identity
+
+    db_path, _backup_dir, _export_dir = _seed_full_fest_db(tmp_path)
+    conn = connect(db_path)
+    try:
+        # Correct a leader's phone (writes roster_admin_audit row).
+        head_roll = str(
+            conn.execute(
+                "SELECT roll_number FROM person WHERE role = 'Head' ORDER BY id LIMIT 1"
+            ).fetchone()[0]
+        )
+        head_vertical = int(
+            conn.execute(
+                "SELECT pv.vertical_id FROM person_vertical AS pv"
+                " JOIN person AS p ON p.id = pv.person_id"
+                " WHERE p.roll_number = ? LIMIT 1",
+                (head_roll,),
+            ).fetchone()[0]
+        )
+        correct_person_identity(
+            conn,
+            roll_number=head_roll,
+            field="phone",
+            new_value="+919999900001",
+            reason="fix phone typo",
+            now="2026-10-02T10:00:00+00:00",
+            commit=True,
+        )
+        # Replace that leader (writes another roster_admin_audit row).
+        add_or_replace_leader(
+            conn,
+            role="Head",
+            name="Replacement Head",
+            roll_number="REPLACE-HEAD-01",
+            phone="+919999900002",
+            vertical_ids=(head_vertical,),
+            reports_to_roll_number=None,
+            replace_roll_number=head_roll,
+            reason="leader handover",
+            now="2026-10-03T10:00:00+00:00",
+            commit=True,
+        )
+        assert (
+            conn.execute("SELECT COUNT(*) FROM roster_admin_audit").fetchone()[0]
+            == 2
+        )
+
+        # Direct DELETE outside cleanup must still be blocked by the trigger.
+        with pytest.raises(sqlite3.IntegrityError, match="append_only"):
+            conn.execute("DELETE FROM roster_admin_audit")
+
+        deleted_rows, clean = _purge_database(conn)
+
+        assert deleted_rows >= 2
+        assert clean is True
+        assert (
+            conn.execute("SELECT COUNT(*) FROM roster_admin_audit").fetchone()[0]
+            == 0
+        )
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        # Trigger must still exist and block deletes after cleanup.
+        trigger_row = conn.execute(
+            "SELECT name FROM sqlite_master"
+            " WHERE type = 'trigger' AND name = 'roster_admin_audit_no_delete'"
+        ).fetchone()
+        assert trigger_row is not None
+    finally:
+        conn.close()
+
+
 def test_cleanup_stays_incomplete_without_off_host_cleanup_and_preserves_data(
     tmp_path: Path,
 ) -> None:

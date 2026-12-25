@@ -99,6 +99,8 @@ def test_every_operation_row_is_complete_and_uses_stable_reasons() -> None:
         "APPROVAL_OVERRIDE": {"FCO"},
         "TASK_DECLINE": {"Head"},
         "TASK_CREATE": {"Head", "AH", "FCO"},
+        "VERTICAL_MEMBER_LIST": {"FCO"},
+        "VERTICAL_VOLUNTEER_LIST": {"FC", "FCO"},
     }
     # S2a: FCO is an added decider on the existing cross-vertical approval
     # surface. The twelve FR-AUT-04 rows keep their four columns; this explicit
