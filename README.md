@@ -28,55 +28,27 @@ Production and deployed staging use HTTPS. The approved local exception is limit
 | `tests/` | Backend tests and synthetic integration fixtures |
 | `docs/` | Requirements, decisions, operations and engineering references |
 
-## Quick start: local synthetic Android testing
+## Quick start
 
-Requires Python 3.12, Node, Android SDK/ADB and an authorized USB debug phone. From PowerShell at the repository root:
+On Windows with Python 3.12, Node and the Android SDK, install dependencies and initialize the synthetic environment once. Use a new profile for each festival edition.
 
 ```powershell
+Set-Location D:\ASEC
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev,api,push]" -c constraints-api.txt -c constraints-push.txt
-$testRoot = 'D:\ASEC-Local\testing'
-$testProfile = Join-Path $testRoot 'deployment.toml'
-python -m backend test-setup --root $testRoot
-python -m backend --profile $testProfile doctor
-python -m backend --profile $testProfile db-status
-```
-
-Start the API with `python -m backend --profile $testProfile serve-api` and simulated delivery with `python -m backend --profile $testProfile deliver` in separate terminals. In another terminal, export settings and start Metro:
-
-```powershell
-$env:ASEC_ANDROID_CONFIG = Join-Path $testRoot 'android-debug.json'
-python -m backend --profile $testProfile android-config --to $env:ASEC_ANDROID_CONFIG
+$python = 'D:\ASEC\.venv\Scripts\python.exe'
+& $python -m pip install -e '.[dev,api,push]' -c constraints-api.txt -c constraints-push.txt
 npm --prefix app ci
-adb reverse tcp:8765 tcp:8765
-adb reverse tcp:8081 tcp:8081
-npm --prefix app start -- --host 127.0.0.1
+
+$testRoot = 'D:\ASEC-Local\testing'
+$profile = Join-Path $testRoot 'deployment.toml'
+if (!(Test-Path -LiteralPath $profile)) {
+    & $python -m backend test-setup --root $testRoot
+}
+& $python -m backend --profile $profile doctor
+& $python -m backend --profile $profile db-status
 ```
 
-Build and install from a separate terminal:
-
-```powershell
-Push-Location app\android
-try { .\gradlew.bat assembleDebug } finally { Pop-Location }
-adb install -r app\android\app\build\outputs\apk\debug\app-debug.apk
-```
-
-Use the debug synthetic identity selector and configured development login secret. The full procedure, teardown and reset are in [Testing](docs/TESTING.md).
-
-## Verification
-
-From the repository root:
-
-```powershell
-python -m pytest
-ruff check .
-mypy
-python -m backend openapi --check
-git diff --check
-```
-
-From `app/`: `npm test -- --runInBand`, `npm run typecheck`, `npm run lint`, and `npm run test:integration`.
+Follow [Testing](docs/TESTING.md) for the four-terminal workflow, role switching and the complete regression commands.
 
 ## Documentation
 

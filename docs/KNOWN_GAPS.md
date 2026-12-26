@@ -13,6 +13,7 @@ This list describes current limitations or evidence still needed. It does not tr
 - Source-address throttling budgets are per observed address, so users behind a shared venue NAT share that budget. Configure trusted proxy CIDRs explicitly.
 - Time parsing retains a fixed-offset fallback rather than a full time-zone database.
 - Roster and role list screens have bounded result sizes; some large-list workflows may need future paging.
+- A roster override that deactivates a leader preserves their accountable assignment and its history. An authorized task manager must resolve or reassign unfinished responsibility. Volunteer membership removal cancels unfinished delegations in that membership.
 - The owner has not decided whether successful recovery automatically clears a message's `UNCLASSIFIED` flag. Current processing preserves the flag; it is not silently cleared on a later successful classification.
 
 ## Deployment evidence still required
