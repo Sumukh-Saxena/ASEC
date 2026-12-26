@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - run: python -m pip install -e ".[dev,api]"
+      - run: python -m pip install -e ".[dev,api,push]" -c constraints-api.txt -c constraints-push.txt
       - run: ruff check .
       - run: mypy backend model_service
       - run: pytest
@@ -25,6 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[api]" -c constraints-api.txt
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
@@ -37,6 +41,20 @@ jobs:
         run: npm run lint
       - working-directory: app
         run: npm test -- --runInBand
+      - working-directory: app
+        run: npm run test:integration
+      - name: Android debug build with compatible SDK
+        working-directory: app/android
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -n "$sdk" && -d "$sdk/platforms/android-37" && -d "$sdk/ndk/27.1.12297006" \
+            && -d "$sdk/build-tools/37.0.0" ]] \
+            && command -v java >/dev/null; then
+            bash ./gradlew assembleDebug
+          else
+            echo '::notice::Android debug build requires Android SDK/build-tools 37, NDK 27.1.12297006, and Java.'
+          fi
 
   secret-scan:
     runs-on: ubuntu-latest

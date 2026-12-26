@@ -3,8 +3,8 @@
 ``0008`` declares ``announcement_id ... REFERENCES announcement``, but the
 ``announcement`` table is created by later migration ``0009``. SQLite resolves
 foreign-key targets lazily at DML time, so the ordered fresh-database apply
-works — this is the standing probe promised in ``docs/PHASE2_PLAN.md``
-(Slice 2.9, "probe: versions [1..9]") extended to the full pre-A4 schema.
+works — this is the migration integrity probe for the SRS data model, extended
+to the current schema.
 
 It is a note as a test: a fresh database migrated through version 11 (every
 Phase 2 data-layer table, before the Slice A4 additions) has zero

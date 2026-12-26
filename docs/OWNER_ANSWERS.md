@@ -1,5 +1,7 @@
 # OWNER ANSWERS — Phases 7 to 12 (decided 29 Oct 2026)
 
+> Historical decision record. It is retained for traceability; entries superseded by later owner decisions are not current operating instructions. In particular, O11-1/O12-3 describe the retired Discord OTP path, superseded by `docs/DECISIONS.md` §F (OD-F-2) and the current SRS. Current requirements: `docs/SRS.md`; current operation: `docs/DEPLOYMENT.md`.
+
 Save as `docs/OWNER_ANSWERS.md`. The owner delegated these decisions to the assistant, who decided with the whole project in mind. Same rules as `docs/DECISIONS.md`: coding agents treat each line as approved unless the owner edits it. Where an item needs something only the owner can supply (a credential, hardware, labelling work), it says **OWNER SUPPLIES** and the agent must stop at that gate and not guess.
 
 **Dependency policy (applies to every phase).** The core backend stays dependency-free. A third-party package is allowed only as an *optional extra* in `pyproject.toml`, confined to one module behind an interface (`push`, `api`), pinned to an exact version at least two weeks old, with all core tests passing without it installed.

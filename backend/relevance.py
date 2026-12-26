@@ -17,8 +17,7 @@ masks personal data immediately before every call (NFR-SEC-04, including
 fallback calls), validates the response as untrusted data, and only
 (approved) persisted decisions become authoritative state (AI-02).
 
-Design decisions recorded with this batch (owner-vetoable where marked;
-docs/PHASE2_PLAN.md §13):
+Design decisions follow the governing SRS and implementation invariants:
 
 - Stage tokens (free text; the SRS defines no vocabulary, 0004): primary
   ``RELEVANCE_CLASSIFICATION``, fallback ``RELEVANCE_FALLBACK_CLASSIFICATION``.
@@ -41,8 +40,8 @@ docs/PHASE2_PLAN.md §13):
   (FR-REL-07; the column exists since 0002). Post-recovery clearing of
   that flag is **deferred** by standing owner decision, so a message that
   is classified successfully later keeps ``flag_unclassified = 1`` until
-  the deferred clearing policy is decided — the exact AC-13 acceptance
-  gap recorded in docs/PHASE2_PLAN.md §13; it is never silently
+  the deferred clearing policy is decided — the unresolved behavior is
+  recorded in docs/KNOWN_GAPS.md; it is never silently
   implemented here.
 - Retry budget: ``DEFAULT_MAX_ATTEMPTS_PER_BUCKET`` attempt rows per
   bucket across passes (owner-adjustable argument). Each would-be attempt

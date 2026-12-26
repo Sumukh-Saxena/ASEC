@@ -1,152 +1,88 @@
-# 📋 ASEC: AI-Assisted Event Coordination System
+# ASEC
 
-Turn fast-moving event chat into clear tasks that a human has checked.
+ASEC is IIT Jodhpur’s festival coordination system. It turns operational Discord messages into backend-managed work while providing role-based dashboards, task assignment and tracking, cross-vertical coordination, and notifications. Each installation serves one active festival edition with its own profile and independent database.
 
-> “Need two volunteers at Gate 3.” → proposed task → human review → assigned, notified and tracked
+**AI processing remains dormant.** Google Sign-In is the active sign-in path. Discord OAuth linking and `/task` are optional. The Android client talks only to the backend API; the backend owns authorization and authoritative state.
 
-**AI suggests. The backend validates. A human confirms.**
-
-## 🔄 How it works
-
-```mermaid
-flowchart TD
-    A[💬 Message in a mapped Discord group] --> B[Stored and grouped into short time windows]
-    B --> C{🤖 Relevant?}
-    C -- No --> X[No proposal]
-    C -- Yes --> D[📝 AI drafts a proposal]
-    D --> E{👤 Reviewer: edit, accept or reject}
-    E -- Reject --> X
-    E -- Accept --> F[✅ Task or announcement]
-    F --> G[🔔 Push notification]
-```
-
-1. **Capture:** messages from mapped groups are stored and bundled so the AI sees context.
-2. **Interpret:** the AI only drafts. It never writes tasks itself. Without AI settings, messages are stored but no proposals are made.
-3. **Review:** the sender of the source message (or an Admin) reviews it, can edit any field, and accepts or rejects. Review is not yet available in the Android app.
-4. **Cross-vertical:** a Head’s task for another vertical goes live at once and that vertical’s Head is told. An AH’s task waits until an AH or Head of that vertical approves it. An FCO may also decide pending cross-vertical requests and, as an audited exception, reopen a denied one. The receiving Head can decline a Head-created task before anyone accepts, which cancels it and escalates the exception to an FCO. See [`docs/fcfco/CROSS_VERTICAL_FLOW.md`](docs/fcfco/CROSS_VERTICAL_FLOW.md).
-5. **Deliver:** the people concerned get a notification.
-
-AHs and Heads can also create tasks directly in the app.
-
-### Life of a task
-
-```mermaid
-stateDiagram-v2
-    state "Explicit assignment" as Ex
-    Ex --> AWAITING
-    AWAITING --> ACCEPTED
-    AWAITING --> DENIED
-    ACCEPTED --> NOT_STARTED
-    NOT_STARTED --> IN_PROGRESS
-    IN_PROGRESS --> COMPLETED
-```
-
-For **open** tasks, volunteers of the responsible vertical claim a place, which counts as accepting. The creator can cancel a task that isn't fully completed.
-
-## 👥 Roles and sign-in
-
-Roles are **Admin, Head, Assistant Head (AH), Volunteer, Festival Chief (FC) and Festival Coordinator (FCO)**, loaded from a roster. FC and FCO are organisation-wide roles with no manager and no vertical ownership. People sign in with their institute roll number; a one-time code arrives as a Discord DM from the ASEC bot.
-
-## 🏗️ Architecture
+## Architecture
 
 ```mermaid
 flowchart LR
-    P[📱 Android app] -- HTTPS --> R[Reverse proxy]
-    R --> API[API]
-    API --> DB[(SQLite)]
-    W[Worker] --> DB
-    N[Delivery] --> DB
-    DC[Discord] <--> W
-    W <--> AI[AI model]
-    N --> FCM[Firebase] --> P
+  Android[Android app] --> API[Backend API]
+  Discord[Discord] --> Ingest[Ingestion integration]
+  Ingest --> DB[(Festival SQLite database)]
+  API --> DB
+  Delivery[Delivery process] --> DB
+  Delivery --> FCM[Firebase Cloud Messaging]
 ```
 
-The server runs three processes: `serve-api`, `run-live` (worker) and `deliver`. See [`deploy/`](deploy/) for service templates. When AI is enabled, the worker calls the optional local model service (`python -m model_service`, fake or Ollama mode) — see [`docs/MODEL_SERVICE.md`](docs/MODEL_SERVICE.md).
+Production and deployed staging use HTTPS. The approved local exception is limited to a debug Android build over `http://localhost:8765` via ADB reverse, explicitly testing profile, verified synthetic database and loopback-only backend. Release builds exclude this exception and the development identity selector.
 
-## ✨ Features
+## Project structure
 
-- 💬 Discord message ingestion with optional AI relevance checks and task proposals
-- ✅ Human review before a proposal becomes a task
-- 🎯 Explicit assignments (with “Assigned by”) and open tasks
-- 🔄 Accept, start, complete and reassign
-- 🤝 Cross-vertical approvals, receiving-Head decline and FCO escalation/override
-- 🔔 Push notifications that open the related item
-- 👥 Progressive-disclosure “My team” view for Heads (AHs and AH tasks first; volunteers on explicit tap) and Assistant Heads
-- 🎪 Festival Chief festival tasks and Festival Coordinator coordination views (read-only cross-vertical task detail, escalation state flow, Heads/AH contacts, no volunteer access)
-- 🔐 Server-side, role-based access: Admin, Head, AH, Volunteer, FC, FCO
+| Directory/file | Contents |
+|---|---|
+| `backend/` | Python API, domain services, deployment profiles, SQLite migrations and CLI |
+| `app/` | React Native Android application |
+| `deploy/` | Example profiles and Windows/Linux service templates |
+| `tests/` | Backend tests and synthetic integration fixtures |
+| `docs/` | Requirements, decisions, operations and engineering references |
 
-Incident and emergency management, voice input and attachments are **not** part of the MVP.
+## Quick start: local synthetic Android testing
 
-## 🧱 Stack
-
-| Part | Technology | Folder |
-|---|---|---|
-| Backend | Python 3.12, SQLite | `backend/` |
-| App | React Native (Android) | `app/` |
-| Push | Firebase Cloud Messaging | |
-| Tests | pytest, Jest | `tests/`, `app/__tests__/` |
-
-## 🚀 Quick start (Windows PowerShell)
-
-**Backend with fake data**
+Requires Python 3.12, Node, Android SDK/ADB and an authorized USB debug phone. From PowerShell at the repository root:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev,api,push]" -c constraints-api.txt -c constraints-push.txt
-
-$env:ASEC_DB_PATH = "$env:LOCALAPPDATA\ASEC\test.db"
-New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\ASEC"
-python -m backend seed-fake --db $env:ASEC_DB_PATH
-python -m backend serve-api --dev-otp --port 8000
+$testRoot = 'D:\ASEC-Local\testing'
+$testProfile = Join-Path $testRoot 'deployment.toml'
+python -m backend test-setup --root $testRoot
+python -m backend --profile $testProfile doctor
+python -m backend --profile $testProfile db-status
 ```
 
-`--dev-otp` prints sign-in codes in the terminal. It is for development only.
-
-**App on a USB-connected phone**
-
-1. Add your own `app/android/app/google-services.json` from Firebase.
-2. Copy `app/src/config.local.example.ts` to `config.local.ts` and set `API_BASE_URL` to your HTTPS backend address.
-3. Run:
+Start the API with `python -m backend --profile $testProfile serve-api` and simulated delivery with `python -m backend --profile $testProfile deliver` in separate terminals. In another terminal, export settings and start Metro:
 
 ```powershell
-cd app
-npm ci
-npm start                      # keep running
-# in a second terminal, inside app/
-npm run build:android
-adb install -r android\app\build\outputs\apk\debug\app-debug.apk
+$env:ASEC_ANDROID_CONFIG = Join-Path $testRoot 'android-debug.json'
+python -m backend --profile $testProfile android-config --to $env:ASEC_ANDROID_CONFIG
+npm --prefix app ci
+adb reverse tcp:8765 tcp:8765
 adb reverse tcp:8081 tcp:8081
+npm --prefix app start -- --host 127.0.0.1
 ```
 
-Push delivery needs a Firebase service account: see [`docs/PUSH_DELIVERY.md`](docs/PUSH_DELIVERY.md).
-
-## 🧪 Checks
+Build and install from a separate terminal:
 
 ```powershell
+Push-Location app\android
+try { .\gradlew.bat assembleDebug } finally { Pop-Location }
+adb install -r app\android\app\build\outputs\apk\debug\app-debug.apk
+```
+
+Use the debug synthetic identity selector and configured development login secret. The full procedure, teardown and reset are in [Testing](docs/TESTING.md).
+
+## Verification
+
+From the repository root:
+
+```powershell
+python -m pytest
 ruff check .
 mypy
-pytest
-cd app
-npm test -- --runInBand
-npm run typecheck
-npm run lint
+python -m backend openapi --check
+git diff --check
 ```
 
-## 📦 Release builds
+From `app/`: `npm test -- --runInBand`, `npm run typecheck`, `npm run lint`, and `npm run test:integration`.
 
-Signed with an owner-held key kept outside the repository. See [`docs/RELEASE.md`](docs/RELEASE.md).
+## Documentation
 
-## 📚 Docs
+- [Requirements baseline](docs/SRS.md) and [approved decisions](docs/DECISIONS.md)
+- [Deployment](docs/DEPLOYMENT.md), [operations](docs/OPERATIONS.md), and [release](docs/RELEASE.md)
+- [Architecture](docs/ARCHITECTURE.md), [authorization](docs/AUTHORIZATION.md), [database](docs/DATABASE.md), and [testing](docs/TESTING.md)
+- [Known gaps](docs/KNOWN_GAPS.md), [dormant AI architecture](docs/AI.md), and [API contract](docs/api/README.md)
 
-- [Requirements (SRS)](docs/SRS.md), the governing specification
-- [Runbook](docs/RUNBOOK.md)
-- [API security](docs/API_SECURITY.md)
-- [Backup and restore](docs/BACKUP_RESTORE.md)
-- [Known gaps](docs/KNOWN_GAPS.md)
-- [Roadmap](docs/ROADMAP.md)
-- [Model service](docs/MODEL_SERVICE.md) (local AI endpoint, prompt tuning, deterministic `try`/`compare`/`realcheck`, v2 resumable state and privacy boundary)
-
-## 🔒 Never commit
-
-`.env`, `google-services.json`, `config.local.ts`, service account files, keystores or real roster data.
+Never commit secrets, Firebase configuration, signing keys, real roster data or operational databases.

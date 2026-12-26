@@ -133,50 +133,36 @@ def test_caddy_example_uses_https_and_forwards_to_loopback_api() -> None:
     assert 'Strict-Transport-Security "max-age=31536000"' in caddy
 
 
-def test_runbook_covers_s12_operating_and_drill_requirements() -> None:
-    runbook = _read("docs/RUNBOOK.md").lower()
+def test_operations_guide_covers_current_managed_operating_requirements() -> None:
+    runbook = _read("docs/OPERATIONS.md").lower()
     for phrase in (
-        "startup order",
+        "readiness",
         "restart",
         "recovery",
         "backup",
-        "migrate",
-        "rollback",
+        "migration",
         "restore",
-        "failure drill",
-        "fill the disk",
-        "event-day",
+        "troubleshooting",
         "/readyz",
-        "release-freeze",
         "never",
-        "production",
+        "deployment switch",
     ):
         assert phrase in runbook
 
 
-def test_deployment_docs_cover_model_service_backup_cleanup_and_hsts() -> None:
-    runbook = _read("docs/RUNBOOK.md")
-    model_doc = _read("docs/MODEL_SERVICE.md")
-    checklist = _read("docs/PRE_FEST_CHECKLIST.md")
-    context = _read("docs/ASEC_Context_Prompt.md")
+def test_consolidated_docs_describe_dormant_ai_and_current_sandbox() -> None:
+    deployment = _read("docs/DEPLOYMENT.md").lower()
+    ai_doc = _read("docs/AI.md").lower()
+    known_gaps = _read("docs/KNOWN_GAPS.md").lower()
 
-    assert "asec-model" in runbook
-    assert "asec-model.service" in model_doc
-    assert "MODEL_SERVICE_OLLAMA_URL" in model_doc
-    assert "asec-backup.timer" in runbook
-    assert "asec-cleanup.timer" in runbook
-    assert "disabled" in runbook
-    assert "Strict-Transport-Security" in runbook
-
-    assert "asec-model.service" in checklist
-    assert "asec-cleanup.timer" in checklist
-    assert "Strict-Transport-Security" in checklist
-
-    assert "0001-0040" in context
-    assert "asec-model" in context
-    assert "off_host_cleanup_unimplemented" in context
-    assert "NOTIFICATION_CLAIM_LEASE_SECONDS" in context
-    assert "crash window" not in context
+    assert "do not start an ai worker" in deployment
+    assert "http://localhost:8765" in deployment
+    assert "adb reverse" in deployment
+    assert "it is dormant in the current active deployment" in ai_doc
+    assert "stateless" in ai_doc
+    assert "off-host cleanup is not implemented" in known_gaps
+    assert "notification" in known_gaps
+    assert "production hostname" in known_gaps
 
 
 def test_cleanup_is_fail_closed_and_includes_consent_record() -> None:

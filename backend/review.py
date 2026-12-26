@@ -1,8 +1,8 @@
 """Proposal review service (Phase 6).
 
 Implements SRS FR-REV-01..10, FR-PRP-17, FR-AUT-06 and the owner decisions in
-``docs/DECISIONS.md`` section A (OD-REV-1..7) with amendments A2..A18 from
-``docs/PHASE6_PLAN.md``.
+``docs/DECISIONS.md`` section A (OD-REV-1..7) and the governing review
+requirements in ``docs/SRS.md``.
 
 Boundary rules enforced here:
 

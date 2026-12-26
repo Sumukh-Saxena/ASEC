@@ -7,14 +7,14 @@ criteria AC-10/AC-12/AC-13. Storage contracts come from migrations
 0002/0004/0011/0012 (committed); lifecycle from backend.bucket_lifecycle
 (Phase 3); queue from backend.orchestration.processing_queue (read-only).
 
-Subtasks (docs/PHASE2_PLAN.md §13, Phase 4):
+Service behaviors exercised here follow the SRS relevance and reliability
+requirements:
 
 - A — stateless injected classifier adapter, whole-bucket masked request,
       opaque mention handles, provenance contract (EIR-03).
 - B — backend-side schema validation of the complete response and
       all-or-nothing persistence of decisions/latency/flags.
-- C — deterministic discovery (queue + the retryable gap the queue omits,
-      docs/PHASE2_PLAN.md §12 coverage note) and idempotent retry.
+- C — deterministic discovery (queue + retryable gaps) and idempotent retry.
 - D — lifecycle wiring through legal transitions, retry budget, primary/
       fallback recording (NFR-REL-07), deferred UNCLASSIFIED clearing.
 - E — acceptance: AC-10, AC-12, AC-13, NFR audit/latency behaviours.
@@ -841,7 +841,7 @@ def test_never_started_closed_bucket_is_classified(conn: sqlite3.Connection) -> 
 
 
 def test_retryable_failed_gap_bucket_is_retried(conn: sqlite3.Connection) -> None:
-    """docs/PHASE2_PLAN.md §12 coverage note: a CLOSED bucket whose attempt
+    """A CLOSED bucket whose attempt
     rows are all FAILED_RETRYABLE is in no processing_queue list but is
     still outstanding work — the pass discovers and retries it."""
     _vertical(conn, 1, "Tech")
@@ -1201,7 +1201,7 @@ def test_outage_recovery_full_cycle_ac13(
     assert bucket_processing_state(conn, bucket_id) is BucketState.PROCESSED
     # Deferred-clearing boundary (audit F9): a later *successful*
     # classification still must not clear the flag — clearing is an owner
-    # decision (docs/PHASE2_PLAN.md §13.6), and any regression there is a
+    # decision (docs/KNOWN_GAPS.md), and any regression there is a
     # boundary violation, not a cleanup.
     recovery_flags = conn.execute(
         "SELECT sm.flag_unclassified FROM source_message sm"

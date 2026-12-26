@@ -279,7 +279,11 @@ def test_recorded_denial_from_the_unauthorized_attempt(result) -> None:
 
 
 def test_trace_never_prints_a_phone_number(result) -> None:
-    assert PHONE_PATTERN.search(result.trace) is None
+    # The demo trace includes a command hint containing its temporary database
+    # path. Pytest's per-test directory can contain arbitrary digit sequences,
+    # so mask that path before checking phone-shaped output.
+    trace = result.trace.replace(str(result.database), "<temporary-database>")
+    assert PHONE_PATTERN.search(trace) is None
 
 
 def test_console_otp_sender_accepts_the_resulting_database(result) -> None:

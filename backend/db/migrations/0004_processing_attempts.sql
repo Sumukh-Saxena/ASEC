@@ -8,8 +8,7 @@
 -- the classifier runs on each closed bucket) and is NOT NULL, the approved
 -- Slice 2.5 design choice: every MVP processing stage recorded here is
 -- bucket-scoped (FR-REL-01, FR-PRP-01). A future non-bucket-scoped stage
--- would require a new rebuild-type migration (open item AU-1,
--- docs/PHASE2_PLAN.md).
+-- would require a new rebuild-type migration (open item AU-1).
 --
 -- outcome vocabulary is §4.1 verbatim; decision and correction vocabularies
 -- are FR-REL-02 verbatim ("There is no UNCERTAIN state"). Stage tokens carry
@@ -17,8 +16,8 @@
 --
 -- Correction timestamps are stored verbatim. No recency/effective-correction
 -- selection is implemented or guaranteed here (FR-REL-06 "from that moment"
--- remains a service-level rule for a later slice; open items AU-3a/AU-3b/
--- AU-3c in docs/PHASE2_PLAN.md).
+-- remains a service-level rule; open items AU-3a/AU-3b/AU-3c are
+-- intentionally enforced above the persistence schema.
 
 CREATE TABLE processing_attempt (
     id              INTEGER PRIMARY KEY,

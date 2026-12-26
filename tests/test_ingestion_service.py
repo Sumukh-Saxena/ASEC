@@ -3,8 +3,8 @@
 Covers SRS FR-ING-01..10, EIR-01, AC-10, AC-21, DR-03, DR-04, NFR-CON-01,
 NFR-REL-04, BR-09 and the §9 storage-authority constraint.
 
-Decision stamps below were owner-approved on 2026-10-20 and are recorded in
-docs/PHASE2_PLAN.md (Slice 3.1 entry):
+Decision stamps below were owner-approved on 2026-10-20 and are summarized in
+docs/DECISIONS.md:
 - D-1 A: a channel with no source_group row is auto-registered with
   vertical_id NULL and its messages stored flagged UNMAPPED.
 - A1: supplied event_timestamp values are stored verbatim; format
@@ -19,7 +19,7 @@ docs/PHASE2_PLAN.md (Slice 3.1 entry):
   live-path discipline) grounds per-record outcomes CREATED / DUPLICATE /
   REJECTED; a record-specific failure never rolls back independent records;
   a systemic failure aborts the batch and raises with the durable prefix of
-  outcomes. Recorded in docs/PHASE2_PLAN.md (§7, §11.2).
+  outcomes. Recorded in docs/DECISIONS.md.
 """
 
 from __future__ import annotations

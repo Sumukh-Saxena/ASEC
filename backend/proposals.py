@@ -41,8 +41,8 @@ closure is not persisted by 0003, so the nearest stored post-close
 timestamp is the earliest available anchor; skipped honestly when no
 parseable anchor exists; never negative).
 
-Owner decisions recorded with this batch (docs/PHASE5_PLAN.md §12,
-owner-vetoable where marked): DC-1..DC-16 as recorded there.
+Proposal validation and recovery boundaries follow ``docs/SRS.md`` and
+``docs/DECISIONS.md``.
 """
 
 from __future__ import annotations
@@ -292,7 +292,7 @@ class ProposalOutcome(enum.Enum):
     one, or many proposals, always with the 0014 artifact. ``RETRYING``:
     the attempts failed but the retry budget is not yet exhausted; the
     next pass retries. ``EXHAUSTED``: the attempt budget is consumed;
-    recovery is an authorized override (:doc:`docs/PHASE5_PLAN.md` §4.7).
+    recovery is an authorized override (see ``docs/SRS.md``).
     """
 
     GENERATED = "GENERATED"

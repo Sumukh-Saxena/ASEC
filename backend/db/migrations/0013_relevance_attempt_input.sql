@@ -31,7 +31,7 @@
 -- relevance service's job (AI layer never writes the database, EIR-03).
 --
 -- Pre-0013 attempts (none exist in production; dev databases only) carry
--- no artifact — recorded as a compatibility note in docs/PHASE2_PLAN.md.
+-- no artifact; callers must not infer one for older attempts.
 
 CREATE TABLE relevance_attempt_input (
     id                     INTEGER PRIMARY KEY,

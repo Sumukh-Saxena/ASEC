@@ -1,8 +1,7 @@
 """Review-service tests (Phase 6, WS-2..WS-6).
 
 Covers SRS FR-REV-01..10, FR-PRP-17, FR-AUT-06 and the owner decisions in
-``docs/DECISIONS.md`` section A (OD-REV-1..7) with amendments A2..A18 from
-``docs/PHASE6_PLAN.md``.
+``docs/DECISIONS.md`` section A (OD-REV-1..7) and ``docs/SRS.md``.
 
 Architecture pins: the backend is the sole authority (FR-AUT-01/02); every
 public operation authorizes first and records an unauthorized attempt before
@@ -14,8 +13,7 @@ A3/A4/A6/A13); notification rows are staged only and a hidden PENDING task
 stages no assignment/availability rows (A8/A16/A18).
 
 These tests were added after the interrupted session had already written
-``backend/review.py``; RED evidence for the service itself is the mutation
-battery recorded in ``docs/PHASE6_PLAN.md`` §15. Tests are never weakened to
+``backend/review.py``; the service boundary is covered by this suite. Tests are never weakened to
 match the implementation.
 """
 

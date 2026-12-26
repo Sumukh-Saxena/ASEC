@@ -41,7 +41,7 @@ Set-Location R:\app
 npm.cmd run build:android:release
 ```
 
-Before distributing, edit the ignored `app/src/config.local.ts` so `API_BASE_URL` names the intended HTTPS API. The release build helper creates it from the example only if it does not exist; that example uses a placeholder endpoint. Never commit the local file or put credentials in it.
+Before building, export the intended HTTPS profile's Android settings to a new external file and set `ASEC_ANDROID_CONFIG` to its absolute path. See [Deployment](DEPLOYMENT.md) for the commands. The release build requires matching Firebase Android configuration and excludes debug cleartext and the synthetic identity selector.
 
 The APK is written to `app/android/app/build/outputs/apk/release/app-release.apk`. Verify its signature and embedded version with the Android SDK build tools:
 
@@ -63,3 +63,32 @@ subst R: /d
 ## Distribution notes
 
 Give volunteers only the verified APK through an owner-approved private distribution channel. Tell them the release name and code. A later update must be signed by the same keystore; otherwise Android requires uninstall/reinstall and uninstalling removes app-local state. Keep the previous APK and the owner’s secure key backup until the new version has been checked on a phone. No store listing or automated publishing is configured by this repository.
+
+## Release-freeze checklist
+
+This is an owner-run checklist, not evidence that release is ready. Record UTC date, responsible person and redacted evidence for every row. Any `PENDING` or `FAIL` blocks freeze sign-off.
+
+| Check | Status | Date (UTC) | Responsible person | Evidence |
+|---|---|---|---|---|
+| Owner-signed APK passes `apksigner verify --print-certs`; package, version name, version code, certificate fingerprint, release manifest with `usesCleartextTraffic=false`, and APK SHA-256 are recorded. | PENDING | | | |
+| A second Android phone completes the dry run using the same APK; recompute/confirm its SHA-256 and record phone model/Android version and smoke-test result. | PENDING | | | |
+| Disposable synthetic backup/restore drill completes with all database-using processes stopped, restore to a new path and service verification. Never restore over the live database. | PENDING | | | |
+| Production hostname, HTTPS certificate and external `https://<production-hostname>/readyz` check are verified. | PENDING | | | |
+| Firebase and Discord credentials remain untouched during preparation. Never read, print, or copy credential values into this record. | PENDING | | | |
+| API compatibility is confirmed: backend changes are additive; existing response field names, types and meanings remain; app tolerates unknown additional fields. | PENDING | | | |
+| Backend full suite, Linux `systemd-analyze verify`, deployed Caddy check and full-history secret scan have recorded outcomes. | PENDING | | | |
+| Owner has filled actual event, API/database, delivery and release primary/backup contacts and recorded who to call. | PENDING | | | |
+
+Freeze production code, schema, configuration and dependency changes before the event readiness review and throughout the event window. Only the event lead may approve an emergency exception, with reason, tested backup, rollback owner and verification plan recorded. Release decision stays `PENDING` until all applicable checks pass. This checklist does not itself perform any phone, backup, host, credential or secret-scan verification.
+
+### Contacts and evidence
+
+The owner must fill these fields with actual contacts; no names or numbers are prefilled. Keep completed contact details in the approved access-controlled location.
+
+| Responsibility | Primary contact name | Primary phone / call channel | Backup contact name | Backup phone / call channel |
+|---|---|---|---|---|
+| Event lead / freeze authority | | | | |
+| API and database operator | | | | |
+| Worker and delivery operator | | | | |
+| Release owner | | | | |
+| Communications contact | | | | |

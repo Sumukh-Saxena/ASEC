@@ -5,14 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKLIST = ROOT / "docs" / "FREEZE_CHECKLIST.md"
+CHECKLIST = ROOT / "docs" / "RELEASE.md"
 
 
 def _text() -> str:
     return CHECKLIST.read_text(encoding="utf-8")
 
 
-def test_checklist_covers_final_owner_signed_apk_and_exact_second_phone_dry_run() -> None:
+def test_checklist_covers_owner_signed_apk_and_second_phone_dry_run() -> None:
     checklist = _text().lower()
     for required in (
         "owner-signed",
@@ -84,8 +84,6 @@ def test_checklist_has_real_contact_slots_evidence_and_pending_statuses() -> Non
 
 def test_checklist_does_not_claim_owner_or_unverified_s12_checks_passed() -> None:
     checklist = _text().lower()
-    assert "owner-run checks are pending" in checklist
-    assert "systemd validation: pending" in checklist
-    assert "caddy validation: pending" in checklist
-    assert "gitleaks historical scan: pending" in checklist
-    assert "backend full-suite gate: pending" in checklist
+    assert "this is an owner-run checklist, not evidence that release is ready" in checklist
+    assert checklist.count("| pending |") >= 7
+    assert "does not itself perform" in checklist

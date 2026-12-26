@@ -29,7 +29,7 @@ service records state; policy lives with the caller).
 
 The exact edge set is a Phase 3 design decision derived from those SRS
 anchors; the SRS text fixes only the state vocabulary (FR-BKT-12). It is
-recorded as owner-vetoable in docs/PHASE2_PLAN.md (§7, §12).
+recorded as an unresolved bucket-processing decision; see docs/KNOWN_GAPS.md.
 """
 
 from __future__ import annotations

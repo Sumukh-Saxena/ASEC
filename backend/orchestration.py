@@ -30,8 +30,8 @@ state is committed in SQLite, a pass re-runs over whomever is still
 unassigned, and already-assigned messages are deduplicated by the storage
 schema. The tests demonstrate a full restart through a fresh connection.
 
-Post-recovery UNCLASSIFIED-flag clearing is a recorded open owner decision
-(docs/PHASE2_PLAN.md §7) and is intentionally not implemented here.
+Post-recovery UNCLASSIFIED-flag clearing remains an unresolved owner decision
+and is intentionally not implemented here (docs/KNOWN_GAPS.md).
 """
 
 from __future__ import annotations

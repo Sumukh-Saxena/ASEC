@@ -8,8 +8,8 @@ evidence (0002) inside one transaction (FR-ING-02..07, FR-ING-05). Reaction
 additions or removals arriving after the original message are recorded
 separately by :func:`ingest_reaction` (FR-ING-07).
 
-Storage-domain decisions recorded with this slice (owner-approved 2026-10-20,
-docs/PHASE2_PLAN.md, Slice 3.1 entry):
+Storage-domain decisions follow the normalized source-message requirements in
+docs/SRS.md and the implemented database constraints:
 
 - D-1 A: an event from a Discord channel with no ``source_group`` row is
   stored after auto-registering the group with ``vertical_id NULL``; the
@@ -35,7 +35,7 @@ originals are stored unchanged (AC-21, first half).
 
 Batch replay (:func:`ingest_events`) applies the same per-record transaction
 discipline: partial success per the owner decision of 2026-10-21
-(docs/PHASE2_PLAN.md §7/§11.2) — per-record CREATED/DUPLICATE/REJECTED
+(docs/DECISIONS.md, ingestion decision) — per-record CREATED/DUPLICATE/REJECTED
 outcomes, record-local rollback, and a loud systemic abort that never
 reports an incomplete batch as successful.
 """
@@ -122,7 +122,7 @@ class InvalidMessageEventError(IngestionError):
 class RecordStatus(enum.Enum):
     """Per-record batch outcome vocabulary (owner decision 2026-10-21).
 
-    Replays are partial-success batches (docs/PHASE2_PLAN.md §7): one
+    Replays are partial-success batches (docs/DECISIONS.md): one
     transaction per record, exactly the live path.
     """
 
@@ -476,8 +476,8 @@ def ingest_events(
     FR-ING-08 exists "for replay and testing only": every record passes
     through live-message validation, flag semantics and idempotency, and
     replay introduces no store effects of its own. Batch semantics follow
-    the owner's partial-success decision (2026-10-21; docs/PHASE2_PLAN.md
-    §7/§11.2) — **one ``transaction()`` per record**, exactly the live
+    the owner's partial-success decision (2026-10-21; docs/DECISIONS.md)
+    — **one ``transaction()`` per record**, exactly the live
     path, so independent records never fail together:
 
     - ``CREATED``: a new durable message row; its D-1 channel registration
