@@ -1488,3 +1488,36 @@ def load_dev_login_settings(config: Config) -> DevLoginSettings:
             f" {ASEC_DEV_LOGIN_ENABLED_KEY} is true"
         )
     return DevLoginSettings(enabled=True, secret=secret)
+
+
+#: Deployment-profile adapter keys (Slice A). The TOML profile is the canonical
+#: source for managed deployments; these derived keys let existing loaders read
+#: the same validated values without replacing the configuration system.
+ASEC_PROFILE_PATH_KEY = "ASEC_PROFILE_PATH"
+ASEC_DEPLOYMENT_ENVIRONMENT_KEY = "ASEC_DEPLOYMENT_ENVIRONMENT"
+ASEC_BACKUP_DIRECTORY_KEY = "ASEC_BACKUP_DIRECTORY"
+ASEC_PUSH_PROVIDER_KEY = "ASEC_PUSH_PROVIDER"
+PRODUCTION_DB_PATH_KEY = "ASEC_DB_PATH"
+FCM_SERVICE_ACCOUNT_JSON_KEY = "FCM_SERVICE_ACCOUNT_JSON"
+FCM_PROJECT_ID_KEY = "FCM_PROJECT_ID"
+PUSH_PROVIDER_FCM = "fcm"
+PUSH_PROVIDER_SIMULATED = "simulated"
+PUSH_PROVIDER_OFF = "off"
+
+
+def load_push_provider(config: Config) -> str:
+    """Return the validated push provider name (default ``fcm``)."""
+    raw = config.get(ASEC_PUSH_PROVIDER_KEY)
+    if raw is None or raw.strip() == "":
+        return PUSH_PROVIDER_FCM
+    provider = raw.strip().lower()
+    if provider not in (
+        PUSH_PROVIDER_FCM,
+        PUSH_PROVIDER_SIMULATED,
+        PUSH_PROVIDER_OFF,
+    ):
+        raise ConfigError(
+            f"{ASEC_PUSH_PROVIDER_KEY} must be one of"
+            f" {PUSH_PROVIDER_FCM}, {PUSH_PROVIDER_SIMULATED}, {PUSH_PROVIDER_OFF}"
+        )
+    return provider
