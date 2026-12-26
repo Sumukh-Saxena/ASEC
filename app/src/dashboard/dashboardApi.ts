@@ -79,6 +79,7 @@ function isApprovalRequest(value: unknown): value is ApprovalRequest {
     (value.stale === undefined || isBoolean(value.stale)) &&
     isNullableString(value.decision) &&
     isNullableString(value.decision_message) &&
+    (value.can_decide === undefined || isBoolean(value.can_decide)) &&
     (value.escalation === undefined ||
       value.escalation === null ||
       isEscalationSummary(value.escalation))

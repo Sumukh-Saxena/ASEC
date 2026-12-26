@@ -27,6 +27,7 @@ export interface HomeScreenProps {
   onOpenMyTasks?: () => void;
   onOpenOpenTasks?: () => void;
   onOpenCreatedTasks?: () => void;
+  onOpenDelegatedTasks?: () => void;
   onOpenCreateTask?: () => void;
   onOpenVerticalOverview?: () => void;
   onOpenTeam?: () => void;
@@ -60,6 +61,7 @@ export function HomeScreen({
   onOpenMyTasks,
   onOpenOpenTasks,
   onOpenCreatedTasks,
+  onOpenDelegatedTasks,
   onOpenCreateTask,
   onOpenVerticalOverview,
   onOpenTeam,
@@ -96,17 +98,19 @@ export function HomeScreen({
   const actionLabel = (action: HomeActionKey): string => {
     switch (action) {
       case 'myTasks':
-        return 'My tasks';
+        return roleConfig.roleKey === 'volunteer' ? 'My tasks' : 'Incoming tasks';
       case 'openTasks':
         return 'Open tasks';
       case 'createdTasks':
         return 'Created tasks';
+      case 'delegatedTasks':
+        return 'Delegated tasks';
       case 'createTask':
         return 'Create task';
       case 'verticalOverview':
         return 'Vertical overview';
       case 'team':
-        return 'My team';
+        return roleConfig.roleKey === 'fc' || roleConfig.roleKey === 'fco' ? 'Organization directory' : 'My team';
       case 'approvals':
         return approvalCount > 0
           ? `Approvals (${approvalCount})`
@@ -140,6 +144,8 @@ export function HomeScreen({
         return onOpenOpenTasks;
       case 'createdTasks':
         return onOpenCreatedTasks;
+      case 'delegatedTasks':
+        return onOpenDelegatedTasks;
       case 'createTask':
         return onOpenCreateTask;
       case 'verticalOverview':

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { TasksApi } from '../tasks/tasksApi';
 import {
   Linking,
   Pressable,
@@ -634,12 +635,14 @@ export function FestivalAnnouncementsScreen({
  */
 export function FestivalTaskCreateScreen({
   api,
+  tasksApi,
   getToken,
   onCreated,
 }: {
   api: FestivalApi;
+  tasksApi?: TasksApi;
   getToken: GetToken;
-  onCreated: () => void;
+  onCreated: (taskId?: number) => void;
 }) {
   const load = useCallback(async () => {
     const token = await requireToken(getToken);
@@ -675,9 +678,21 @@ export function FestivalTaskCreateScreen({
     setMessage('');
     try {
       const token = await requireToken(getToken);
-      await api.createTask(token, body, createKeyRef.current.key);
+      let taskId: number | undefined;
+      if (tasksApi) {
+        const result = await tasksApi.create(token, {
+          source_vertical_id: null,
+          task_type: 'FESTIVAL',
+          assignment_mode: 'EXPLICIT',
+          description: body.description,
+          assignee_person_ids: [body.assignee_person_id],
+        }, createKeyRef.current.key);
+        taskId = result.task.id;
+      } else {
+        await api.createTask(token, body, createKeyRef.current.key);
+      }
       createKeyRef.current = null;
-      onCreated();
+      onCreated(taskId);
     } catch (caught) {
       setMessage(
         caught instanceof ApiError && caught.code
@@ -688,7 +703,7 @@ export function FestivalTaskCreateScreen({
       createInFlightRef.current = false;
       setSaving(false);
     }
-  }, [api, description, getToken, onCreated, selected]);
+  }, [api, tasksApi, description, getToken, onCreated, selected]);
 
   return (
     <ScrollView

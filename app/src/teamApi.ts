@@ -24,9 +24,8 @@ function isPersonTask(value: unknown): boolean {
     isNumber(value.id) &&
     isString(value.description) &&
     isString(value.status) &&
-    isRecord(value.vertical) &&
-    isNumber(value.vertical.id) &&
-    isString(value.vertical.name) &&
+    (value.vertical === null || (isRecord(value.vertical) &&
+      isNumber(value.vertical.id) && isString(value.vertical.name))) &&
     isString(value.task_state) &&
     isString(value.assignment_status)
   );
@@ -57,8 +56,8 @@ export interface LeaveRequestItem {
 }
 
 export interface TeamApi {
-  overview(token: string): Promise<TeamResponse>;
-  members(token: string, ahPersonId: number): Promise<TeamResponse>;
+  overview(token: string, verticalId?: number): Promise<TeamResponse>;
+  members(token: string, personId: number, verticalId?: number): Promise<TeamResponse>;
   tasks(token: string, personId: number): Promise<PersonTasksResponse>;
   addVolunteer?(token: string, body: AddVolunteerRequest): Promise<AddVolunteerResponse>;
   removeVolunteer?(token: string, personId: number, verticalId: number): Promise<RemoveVolunteerResponse>;
@@ -76,10 +75,15 @@ export class HttpTeamApi implements TeamApi {
     return response;
   }
 
-  overview(token: string): Promise<TeamResponse> { return this.read(ENDPOINTS.team, token); }
+  overview(token: string, verticalId?: number): Promise<TeamResponse> {
+    const path = verticalId ? `/team?vertical_id=${verticalId}` : '/team';
+    return this.read({ ...ENDPOINTS.team, path } as Endpoint, token);
+  }
 
-  members(token: string, ahPersonId: number): Promise<TeamResponse> {
-    return this.read({ ...ENDPOINTS.teamMembers, path: `/team/${ahPersonId}/members` } as unknown as Endpoint, token);
+  members(token: string, personId: number, verticalId?: number): Promise<TeamResponse> {
+    const query = verticalId ? `?vertical_id=${verticalId}` : '';
+    const path = `/team/${personId}/members${query}`;
+    return this.read({ ...ENDPOINTS.teamMembers, path } as Endpoint, token);
   }
 
   async tasks(token: string, personId: number): Promise<PersonTasksResponse> {

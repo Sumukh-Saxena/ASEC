@@ -129,6 +129,8 @@ export function ApprovalDetailScreen({
   }
 
   const decided = approval.decision !== null;
+  const canDecide = approval.can_decide ??
+    (me?.role.trim().toLowerCase() !== 'fco' || Boolean(approval.escalation));
   const ageSeconds =
     approval.elapsed_seconds ?? ageSecondsFromIso(approval.created_at);
   return (
@@ -161,7 +163,7 @@ export function ApprovalDetailScreen({
           approval.task_type === 'CROSS_VERTICAL' &&
           approval.source_vertical_id !== approval.responsible_vertical_id
         }
-        live={!decided}
+        live={!decided || approval.decision === 'DENIED'}
         escalation={approval.escalation}
         getToken={getToken}
         onChanged={load}
@@ -239,7 +241,7 @@ export function ApprovalDetailScreen({
         </>
       ) : null}
 
-      {!decided ? (
+      {!decided && canDecide ? (
         <>
           <Text style={styles.label}>Optional message</Text>
           <TextInput

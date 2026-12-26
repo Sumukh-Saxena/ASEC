@@ -14,6 +14,7 @@ export type HomeActionKey =
   | 'myTasks'
   | 'openTasks'
   | 'createdTasks'
+  | 'delegatedTasks'
   | 'createTask'
   | 'verticalOverview'
   | 'team'
@@ -54,12 +55,12 @@ export const FCO_HOME_GROUPS: readonly HomeActionGroup[] = [
   {
     key: 'coordinate',
     title: 'Coordinate',
-    actions: ['festivalHeads', 'ahContacts', 'announcements', 'coordination'],
+    actions: ['myTasks', 'createdTasks', 'delegatedTasks', 'team', 'announcements', 'coordination'],
   },
   {
     key: 'overview',
     title: 'Overview',
-    actions: ['festivalOverview', 'assignedFestivalTasks', 'notifications', 'settings'],
+    actions: ['festivalOverview', 'notifications', 'settings'],
   },
 ];
 
@@ -95,7 +96,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.ah,
-      actions: ['createdTasks', 'createTask', 'approvals', 'team', 'announcements', 'notifications', 'settings'],
+      actions: ['myTasks', 'createdTasks', 'delegatedTasks', 'createTask', 'approvals', 'team', 'announcements', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -103,7 +104,7 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
     return {
       roleKey,
       label: ROLE_LABELS.head,
-      actions: ['verticalOverview', 'createTask', 'approvals', 'team', 'announcements', 'assignedFestivalTasks', 'notifications', 'settings'],
+      actions: ['myTasks', 'createdTasks', 'delegatedTasks', 'verticalOverview', 'createTask', 'approvals', 'team', 'announcements', 'notifications', 'settings'],
       unsupportedNote: null,
     };
   }
@@ -120,10 +121,10 @@ export function getRoleHomeConfig(role: string): RoleHomeConfig {
       roleKey,
       label: ROLE_LABELS[roleKey],
       actions: roleKey === 'fc'
-        ? ['festivalOverview', 'festivalHeads', 'announcements', 'festivalTasks', 'notifications', 'settings']
-        : ['festivalOverview', 'festivalHeads', 'ahContacts', 'coordination', 'approvals', 'escalations', 'announcements', 'assignedFestivalTasks', 'notifications', 'settings'],
+        ? ['createTask', 'myTasks', 'createdTasks', 'delegatedTasks', 'team', 'festivalOverview', 'announcements', 'notifications', 'settings']
+        : FCO_HOME_GROUPS.flatMap((group) => group.actions),
       ...(roleKey === 'fco' ? { groups: FCO_HOME_GROUPS } : {}),
-      unsupportedNote: UNSUPPORTED_ROLE_NOTE,
+      unsupportedNote: null,
     };
   }
   return {

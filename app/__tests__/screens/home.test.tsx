@@ -77,6 +77,7 @@ const actionLabels: Record<HomeActionKey, string> = {
   myTasks: 'My tasks',
   openTasks: 'Open tasks',
   createdTasks: 'Created tasks',
+  delegatedTasks: 'Delegated tasks',
   createTask: 'Create task',
   verticalOverview: 'Vertical overview',
   team: 'My team',
@@ -93,6 +94,12 @@ const actionLabels: Record<HomeActionKey, string> = {
   escalations: 'Escalations',
   adminDashboard: 'Admin dashboard',
 };
+
+function homeActionLabel(role: string, action: HomeActionKey): string {
+  if (action === 'myTasks' && role !== 'Volunteer') return 'Incoming tasks';
+  if (action === 'team' && ['FC', 'FCO'].includes(role)) return 'Organization directory';
+  return actionLabels[action];
+}
 
 describe('HomeScreen', () => {
   it('shows the role and verticals returned by GET /me and signs out', async () => {
@@ -131,13 +138,14 @@ describe('HomeScreen', () => {
   it('renders all FCO actions and makes each reachable inside the scroll container', async () => {
     const handlers: Partial<Record<HomeActionKey, jest.Mock>> = {
       festivalOverview: jest.fn(),
-      festivalHeads: jest.fn(),
-      ahContacts: jest.fn(),
+      team: jest.fn(),
+      myTasks: jest.fn(),
+      createdTasks: jest.fn(),
+      delegatedTasks: jest.fn(),
       coordination: jest.fn(),
       approvals: jest.fn(),
       escalations: jest.fn(),
       announcements: jest.fn(),
-      assignedFestivalTasks: jest.fn(),
       notifications: jest.fn(),
       settings: jest.fn(),
     };
@@ -146,13 +154,14 @@ describe('HomeScreen', () => {
         me={{ id: 21, name: 'Coordinator One', role: 'FCO', vertical_ids: [] }}
         onSignOut={jest.fn()}
         onOpenFestivalOverview={handlers.festivalOverview}
-        onOpenFestivalHeads={handlers.festivalHeads}
-        onOpenAhContacts={handlers.ahContacts}
+        onOpenTeam={handlers.team}
+        onOpenMyTasks={handlers.myTasks}
+        onOpenCreatedTasks={handlers.createdTasks}
+        onOpenDelegatedTasks={handlers.delegatedTasks}
         onOpenCoordination={handlers.coordination}
         onOpenApprovals={handlers.approvals}
         onOpenEscalations={handlers.escalations}
         onOpenAnnouncements={handlers.announcements}
-        onOpenAssignedFestivalTasks={handlers.assignedFestivalTasks}
         onOpenNotifications={handlers.notifications}
         onOpenSettings={handlers.settings}
       />,
@@ -165,9 +174,9 @@ describe('HomeScreen', () => {
     expect(scroll.props.contentContainerStyle.paddingBottom).toBeGreaterThan(0);
 
     const actions = getRoleHomeConfig('FCO').actions;
-    expect(actions).toHaveLength(10);
+    expect(actions).toHaveLength(11);
     for (const action of actions) {
-      const label = actionLabels[action];
+      const label = homeActionLabel('FCO', action);
       const button = within(scroll).getByText(label);
       await fireEvent.press(button);
       expect(handlers[action]).toHaveBeenCalledTimes(1);
@@ -177,13 +186,14 @@ describe('HomeScreen', () => {
   it('groups FCO actions into Needs your action, Coordinate and Overview with count badges and still scrolls', async () => {
     const handlers: Partial<Record<HomeActionKey, jest.Mock>> = {
       festivalOverview: jest.fn(),
-      festivalHeads: jest.fn(),
-      ahContacts: jest.fn(),
+      team: jest.fn(),
+      myTasks: jest.fn(),
+      createdTasks: jest.fn(),
+      delegatedTasks: jest.fn(),
       coordination: jest.fn(),
       approvals: jest.fn(),
       escalations: jest.fn(),
       announcements: jest.fn(),
-      assignedFestivalTasks: jest.fn(),
       notifications: jest.fn(),
       settings: jest.fn(),
     };
@@ -195,13 +205,14 @@ describe('HomeScreen', () => {
         escalationCount={2}
         unreadCount={3}
         onOpenFestivalOverview={handlers.festivalOverview}
-        onOpenFestivalHeads={handlers.festivalHeads}
-        onOpenAhContacts={handlers.ahContacts}
+        onOpenTeam={handlers.team}
+        onOpenMyTasks={handlers.myTasks}
+        onOpenCreatedTasks={handlers.createdTasks}
+        onOpenDelegatedTasks={handlers.delegatedTasks}
         onOpenCoordination={handlers.coordination}
         onOpenApprovals={handlers.approvals}
         onOpenEscalations={handlers.escalations}
         onOpenAnnouncements={handlers.announcements}
-        onOpenAssignedFestivalTasks={handlers.assignedFestivalTasks}
         onOpenNotifications={handlers.notifications}
         onOpenSettings={handlers.settings}
       />,
@@ -217,8 +228,10 @@ describe('HomeScreen', () => {
     expect(needsAction.getByText('Escalations (2)')).toBeTruthy();
     const coordinate = within(screen.getByTestId('home-group-coordinate'));
     for (const label of [
-      'Heads directory',
-      'AH contacts',
+      'Organization directory',
+      'Incoming tasks',
+      'Created tasks',
+      'Delegated tasks',
       'Announcements',
       'Coordination',
     ]) {
@@ -227,13 +240,12 @@ describe('HomeScreen', () => {
     const overview = within(screen.getByTestId('home-group-overview'));
     for (const label of [
       'Festival overview',
-      'Tasks from FC',
       'Notifications (3)',
       'Settings',
     ]) {
       expect(overview.getByText(label)).toBeTruthy();
     }
-    expect(within(scroll).getAllByRole('button')).toHaveLength(11);
+    expect(within(scroll).getAllByRole('button')).toHaveLength(12);
     await fireEvent.press(needsAction.getByText('Approvals (1)'));
     expect(handlers.approvals).toHaveBeenCalledTimes(1);
     await fireEvent.press(needsAction.getByText('Escalations (2)'));
@@ -285,7 +297,7 @@ describe('HomeScreen', () => {
       expect(within(scroll).getAllByRole('button')).toHaveLength(actions.length + 1);
       expect(screen.getAllByRole('button')).toHaveLength(actions.length + 1);
       for (const action of actions) {
-        expect(within(scroll).getByText(actionLabels[action])).toBeTruthy();
+        expect(within(scroll).getByText(homeActionLabel(role, action))).toBeTruthy();
       }
       await unmount();
     }

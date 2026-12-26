@@ -74,7 +74,7 @@ export function isPerson(value: unknown): value is Person {
     isString(value.name) &&
     isString(value.role) &&
     isNumberArray(value.vertical_ids) &&
-    (value.phone === undefined || isString(value.phone))
+    (value.phone === undefined || value.phone === null || isString(value.phone))
   );
 }
 

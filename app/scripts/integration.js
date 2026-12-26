@@ -114,6 +114,8 @@ async function exercise(baseUrl, secret) {
   const { token: ah } = await login('AH-PR-01');
   const { token: fco } = await login('FCO-01');
   const { token: fc } = await login('FC');
+  const head = await login('HEAD-PR');
+  const ahPerson = await auth.me(ah);
   const { person: ats, token: atsToken } = await login('AH-ATS-01');
   assert.equal((await tasks.list(volunteer)).tasks.length, 0);
   copy('GET /tasks (empty)');
@@ -161,6 +163,25 @@ async function exercise(baseUrl, secret) {
   const replacementView = await tasks.get(second.token, replaceable.task.id);
   assert.equal(replacementView.task.my_assignment.agreement, 'AWAITING');
 
+  const coordinated = await tasks.create(fco, {
+    ...taskBody, description: 'Synthetic leadership delegation', assignee_person_ids: [head.person.id],
+  }, idempotency());
+  const delegatedTask = coordinated.task.id;
+  assert((await tasks.list(head.token, { scope: 'assigned' })).tasks.some((item) => item.id === delegatedTask));
+  await tasks.setAgreement(head.token, delegatedTask, 'ACCEPTED', idempotency());
+  const leadershipCandidates = await tasks.delegations.candidates(head.token, delegatedTask);
+  assert(leadershipCandidates.some((person) => person.person_id === ahPerson.person.id));
+  await tasks.delegations.create(head.token, delegatedTask, [ahPerson.person.id], idempotency());
+  const [toAh] = await tasks.delegations.list(ah, delegatedTask);
+  await tasks.delegations.change(ah, toAh.id, { type: 'agreement', agreement: 'ACCEPTED' }, idempotency());
+  await tasks.delegations.create(ah, delegatedTask, [me.person.id], idempotency(), toAh.id);
+  const [toVolunteer] = await tasks.delegations.list(volunteer, delegatedTask);
+  assert.equal(toVolunteer.parent_delegation_id, toAh.id);
+  await tasks.delegations.change(volunteer, toVolunteer.id, { type: 'agreement', agreement: 'ACCEPTED' }, idempotency());
+  await tasks.delegations.change(volunteer, toVolunteer.id, { type: 'status', status: 'IN_PROGRESS' }, idempotency());
+  await tasks.delegations.change(volunteer, toVolunteer.id, { type: 'status', status: 'COMPLETED' }, idempotency());
+  assert.equal((await tasks.createdProgress(fco, delegatedTask)).assignees[0].work_status, 'NOT_STARTED');
+
   await client.post(ENDPOINTS.festivalAnnouncementPublish, {
     token: fc, idempotencyKey: idempotency(),
     body: { all_verticals: true, content: 'Synthetic integration announcement' },
@@ -181,10 +202,14 @@ async function exercise(baseUrl, secret) {
       assignee_person_ids: [ats.id],
     }, idempotency());
     assert.equal(cross.approval_state, 'PENDING');
-    const queue = await dashboards.approvals(fco);
+    const queue = await dashboards.approvals(atsToken);
     copy('GET /approvals');
     const request = queue.approvals.find((entry) => entry.task_id === cross.task.id);
-    assert(request, 'The FCO sees the pending request');
+    assert(request, 'The receiving AH sees the pending request');
+    assert(!(await dashboards.approvals(fco)).approvals.some((entry) => entry.request_id === request.request_id));
+    assert(!(await inbox.list(fco)).notifications.some((entry) => entry.event_type === 'CROSS_VERTICAL_REQUEST'));
+    await assert.rejects(dashboards.decideApproval(fco, request.request_id,
+      { decision, message: 'Unescalated decision' }, idempotency()), { status: 403 });
     if (decision === 'APPROVED') {
       const raised = await client.post(ENDPOINTS.escalationRaise, {
         token: atsToken, idempotencyKey: idempotency(),
@@ -194,7 +219,7 @@ async function exercise(baseUrl, secret) {
       const escalations = await client.get(ENDPOINTS.escalationList, { token: fco });
       assert(escalations.escalations.some((entry) => entry.id === raised.escalation.id));
     }
-    const result = await dashboards.decideApproval(fco, request.request_id,
+    const result = await dashboards.decideApproval(decision === 'APPROVED' ? fco : atsToken, request.request_id,
       { decision, message: 'Synthetic integration decision' }, idempotency());
     assert.equal(result.decision, decision);
     copy('POST /approvals/{id}/decision');

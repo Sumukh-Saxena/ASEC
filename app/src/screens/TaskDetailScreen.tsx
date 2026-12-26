@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { newIdempotencyKey } from '../api/client';
-import { Person, TaskItem } from '../api/contract';
+import { Person, TaskItem, TaskScope } from '../api/contract';
 import { ApiError, isApiError } from '../api/errors';
 import { Button } from '../components/Button';
 import { CoordinationApi } from '../coordination/coordinationApi';
@@ -10,6 +10,7 @@ import { DeclineTaskPanel } from './DeclineTaskPanel';
 import { EscalationPanel } from './EscalationPanel';
 import { CONFLICT_REFRESHED_MESSAGE, messageForApiError } from './messages';
 import { ScreenState } from './ScreenState';
+import { TaskDelegationPanel } from './TaskDelegationPanel';
 
 export interface TaskDetailScreenProps {
   taskId: number;
@@ -18,6 +19,7 @@ export interface TaskDetailScreenProps {
   me?: Person | null;
   coordinationApi?: CoordinationApi;
   onDone?: () => void;
+  scope?: TaskScope;
 }
 
 type ActionKind = 'accept' | 'deny' | 'claim' | 'start' | 'complete';
@@ -29,6 +31,7 @@ export function TaskDetailScreen({
   me = null,
   coordinationApi,
   onDone,
+  scope,
 }: TaskDetailScreenProps) {
   const [task, setTask] = useState<TaskItem | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,14 +50,14 @@ export function TaskDetailScreen({
       if (!token) {
         throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
       }
-      const res = await api.get(token, taskId);
+      const res = scope ? await api.get(token, taskId, scope) : await api.get(token, taskId);
       setTask(res.task);
     } catch (error) {
       setLoadError(error);
     } finally {
       setLoading(false);
     }
-  }, [api, getToken, taskId]);
+  }, [api, getToken, taskId, scope]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -93,7 +96,7 @@ export function TaskDetailScreen({
       setConfirmingDeny(false);
 
       try {
-        const refreshed = await api.get(token, taskId);
+        const refreshed = scope ? await api.get(token, taskId, scope) : await api.get(token, taskId);
         setTask(refreshed.task);
       } catch (refreshError) {
         if (
@@ -257,7 +260,7 @@ export function TaskDetailScreen({
           </View>
         ) : null}
 
-        {actions.canClaim ? (
+        {actions.canClaim && (me === null || me.role.trim().toLowerCase() === 'volunteer') ? (
           <Button
             label="Claim"
             disabled={busy}
@@ -287,6 +290,7 @@ export function TaskDetailScreen({
           />
         ) : null}
       </View>
+      {me && api.delegations ? <TaskDelegationPanel task={task} me={me} api={api.delegations} getToken={getToken} /> : null}
     </ScrollView>
   );
 }

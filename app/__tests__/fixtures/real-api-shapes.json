@@ -57,11 +57,14 @@
         "approval_state": "NOT_REQUIRED",
         "task": {
           "accepted_count": 0,
+          "approval_request_id": null,
+          "approval_state": "NOT_REQUIRED",
           "assignment_mode": "EXPLICIT",
           "cancellation": "ACTIVE",
           "completed_count": 0,
           "creator_id": 9,
           "creator_role": "AH",
+          "declined": false,
           "description": "Synthetic integration task",
           "escalation": null,
           "id": 1,
@@ -73,6 +76,7 @@
           "responsible_vertical_id": 1,
           "source_vertical_id": 1,
           "task_type": "INTERNAL",
+          "updated_at": "2000-01-01T00:00:00+00:00",
           "version": 1
         }
       }
@@ -107,7 +111,11 @@
                 "role": "AH"
               }
             },
-            "escalation": null
+            "escalation": null,
+            "approval_state": "NOT_REQUIRED",
+            "approval_request_id": null,
+            "declined": false,
+            "updated_at": "2000-01-01T00:00:00+00:00"
           }
         ],
         "limit": 50,
@@ -119,11 +127,14 @@
       "body": {
         "task": {
           "accepted_count": 1,
+          "approval_request_id": null,
+          "approval_state": "NOT_REQUIRED",
           "assignment_mode": "EXPLICIT",
           "cancellation": "ACTIVE",
           "completed_count": 1,
           "creator_id": 9,
           "creator_role": "AH",
+          "declined": false,
           "description": "Synthetic integration task",
           "escalation": null,
           "id": 1,
@@ -143,6 +154,7 @@
           "responsible_vertical_id": 1,
           "source_vertical_id": 1,
           "task_type": "INTERNAL",
+          "updated_at": "2000-01-01T00:00:00+00:00",
           "version": 1
         }
       }
@@ -177,7 +189,11 @@
                 "role": "AH"
               }
             },
-            "escalation": null
+            "escalation": null,
+            "approval_state": "NOT_REQUIRED",
+            "approval_request_id": null,
+            "declined": false,
+            "updated_at": "2000-01-01T00:00:00+00:00"
           }
         ],
         "open_tasks": [],
@@ -233,7 +249,11 @@
               "accepted_count": 1,
               "completed_count": 1,
               "my_assignment": null,
-              "escalation": null
+              "escalation": null,
+              "approval_state": "NOT_REQUIRED",
+              "approval_request_id": null,
+              "declined": false,
+              "updated_at": "2000-01-01T00:00:00+00:00"
             },
             "assignees": [
               {
@@ -298,11 +318,14 @@
       "body": {
         "task": {
           "accepted_count": 0,
+          "approval_request_id": null,
+          "approval_state": "NOT_REQUIRED",
           "assignment_mode": "EXPLICIT",
           "cancellation": "ACTIVE",
           "completed_count": 0,
           "creator_id": 9,
           "creator_role": "AH",
+          "declined": false,
           "description": "Synthetic integration task",
           "escalation": null,
           "id": 3,
@@ -314,6 +337,7 @@
           "responsible_vertical_id": 1,
           "source_vertical_id": 1,
           "task_type": "INTERNAL",
+          "updated_at": "2000-01-01T00:00:00+00:00",
           "version": 2
         }
       }
@@ -359,7 +383,16 @@
             "read_at": null
           },
           {
-            "notification_id": 26,
+            "notification_id": 19,
+            "event_type": "TASK_DELEGATED",
+            "title": "Delegated task",
+            "body": "Task delegated to you: Synthetic leadership delegation",
+            "deep_link": "/tasks/4",
+            "created_at": "2000-01-01T00:00:00+00:00",
+            "read_at": null
+          },
+          {
+            "notification_id": 42,
             "event_type": "ANNOUNCEMENT",
             "title": "Festival announcement",
             "body": "Synthetic integration announcement",
@@ -373,7 +406,7 @@
     "POST /notifications/{id}/read": {
       "status": 200,
       "body": {
-        "notification_id": 26,
+        "notification_id": 42,
         "read": true
       }
     },
@@ -383,6 +416,7 @@
         "approvals": [
           {
             "assignment_mode": "EXPLICIT",
+            "can_decide": true,
             "created_at": "2000-01-01T00:00:00+00:00",
             "decision": null,
             "decision_message": null,
@@ -400,7 +434,7 @@
             "source_vertical_name": "PR",
             "stale": false,
             "task_description": "Synthetic cross-vertical DENIED",
-            "task_id": 5,
+            "task_id": 6,
             "task_type": "CROSS_VERTICAL"
           }
         ]
@@ -411,12 +445,12 @@
       "body": {
         "changed": true,
         "decided_at": "2000-01-01T00:00:00+00:00",
-        "decided_by": 3,
+        "decided_by": 11,
         "decision": "DENIED",
         "message": "Synthetic integration decision",
-        "notified": 4,
+        "notified": 1,
         "request_id": 2,
-        "task_id": 5
+        "task_id": 6
       }
     },
     "POST /auth/logout": {

@@ -202,21 +202,11 @@ export function CoordinationScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [message, setMessage] = useState('');
-  const [overrideRequestId, setOverrideRequestId] = useState<number | null>(
-    null,
-  );
-  const [overrideNote, setOverrideNote] = useState('');
-  const [overrideBusy, setOverrideBusy] = useState(false);
   const [nudgeBusy, setNudgeBusy] = useState(false);
   const nudgeInFlightRef = useRef(false);
   const nudgeKeyRef = useRef<{ signature: string; key: string } | null>(
     null,
   );
-  const overrideInFlightRef = useRef(false);
-  const overrideKeyRef = useRef<{ signature: string; key: string } | null>(
-    null,
-  );
-
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -266,46 +256,6 @@ export function CoordinationScreen({
       }
     },
     [api, getToken],
-  );
-
-  const confirmOverride = useCallback(
-    async (requestId: number) => {
-      if (overrideInFlightRef.current) {
-        return;
-      }
-      const trimmed = overrideNote.trim();
-      const body = {
-        decision: 'APPROVED' as const,
-        ...(trimmed ? { message: trimmed } : {}),
-      };
-      const signature = JSON.stringify({ requestId, ...body });
-      if (overrideKeyRef.current?.signature !== signature) {
-        overrideKeyRef.current = { signature, key: newIdempotencyKey() };
-      }
-      overrideInFlightRef.current = true;
-      setOverrideBusy(true);
-      setMessage('');
-      try {
-        const token = await requireToken(getToken);
-        await api.overrideApproval(
-          token,
-          requestId,
-          body,
-          overrideKeyRef.current.key,
-        );
-        overrideKeyRef.current = null;
-        setOverrideRequestId(null);
-        setOverrideNote('');
-        setMessage('Request override approved.');
-        await load();
-      } catch (caught) {
-        setMessage(errorText(caught, 'Could not override the denial.'));
-      } finally {
-        overrideInFlightRef.current = false;
-        setOverrideBusy(false);
-      }
-    },
-    [api, getToken, load, overrideNote],
   );
 
   if (loading) {
@@ -402,9 +352,6 @@ export function CoordinationScreen({
           }
           if (entry.kind === 'decided') {
             const item = entry.item;
-            const isDenied =
-              item.decision.trim().toUpperCase() === 'DENIED';
-            const confirmingOverride = overrideRequestId === item.request_id;
             return (
               <View
                 key={entry.key}
@@ -432,54 +379,6 @@ export function CoordinationScreen({
                     testID={`coordination-view-task-decided-${item.request_id}`}
                     onPress={() => onOpenTaskDetail(item.task_id)}
                   />
-                ) : null}
-                {isDenied && !confirmingOverride ? (
-                  <Button
-                    variant="secondary"
-                    label="Override denial"
-                    testID={`coordination-override-start-${item.request_id}`}
-                    onPress={() => {
-                      setOverrideRequestId(item.request_id);
-                      setOverrideNote('');
-                    }}
-                  />
-                ) : null}
-                {isDenied && confirmingOverride ? (
-                  <View
-                    testID={`coordination-override-panel-${item.request_id}`}
-                    style={styles.actionForm}
-                  >
-                    <Text style={styles.meta}>
-                      Confirm overriding this denied request to Approved?
-                    </Text>
-                    <TextInput
-                      testID={`coordination-override-note-${item.request_id}`}
-                      value={overrideNote}
-                      onChangeText={setOverrideNote}
-                      placeholder="Override reason (optional)"
-                      style={styles.input}
-                    />
-                    <Button
-                      label="Confirm approve override"
-                      testID={`coordination-override-confirm-${item.request_id}`}
-                      disabled={overrideBusy}
-                      onPress={() => {
-                        confirmOverride(item.request_id).catch(
-                          () => undefined,
-                        );
-                      }}
-                    />
-                    <Button
-                      variant="secondary"
-                      label="Cancel"
-                      testID={`coordination-override-cancel-${item.request_id}`}
-                      disabled={overrideBusy}
-                      onPress={() => {
-                        setOverrideRequestId(null);
-                        setOverrideNote('');
-                      }}
-                    />
-                  </View>
                 ) : null}
               </View>
             );
@@ -663,12 +562,14 @@ export function EscalationDetailScreen({
   onBack,
   onOpenTaskDetail,
   onOpenHeadsContacts,
+  onOpenApproval,
 }: {
   api: CoordinationApi;
   escalationId: number;
   getToken: GetToken;
   onBack: () => void;
   onOpenTaskDetail?: (taskId: number) => void;
+  onOpenApproval?: (requestId: number) => void;
   onOpenHeadsContacts?: (verticalIds: number[]) => void;
 }) {
   const [escalation, setEscalation] = useState<Escalation | null>(null);
@@ -792,10 +693,8 @@ export function EscalationDetailScreen({
       return;
     }
     const trimmed = overrideNote.trim();
-    const body = {
-      decision: 'APPROVED' as const,
-      ...(trimmed ? { message: trimmed } : {}),
-    };
+    if (!trimmed) return;
+    const body = { decision: 'APPROVED' as const, message: trimmed };
     const signature = JSON.stringify({
       action: 'override',
       requestId: escalation.approval_request_id,
@@ -1000,6 +899,12 @@ export function EscalationDetailScreen({
               }}
             />
           ) : null}
+          {fullView && onOpenApproval && escalation.approval_request_id &&
+          escalation.task?.approval_state === 'PENDING' ? (
+            <Button label="Decide approval request" onPress={() => {
+              if (escalation.approval_request_id) onOpenApproval(escalation.approval_request_id);
+            }} />
+          ) : null}
           {fullView &&
           escalation.approval_request_id &&
           escalation.task?.approval_state === 'DENIED' ? (
@@ -1015,13 +920,13 @@ export function EscalationDetailScreen({
                   testID="escalation-override-note"
                   value={overrideNote}
                   onChangeText={setOverrideNote}
-                  placeholder="Override reason (optional)"
+                  placeholder="Override reason (required)"
                   style={styles.input}
                 />
                 <Button
                   label="Confirm approve override"
                   testID="escalation-override-confirm"
-                  disabled={busy}
+                  disabled={busy || !overrideNote.trim()}
                   onPress={() => {
                     confirmEscalationOverride().catch(() => undefined);
                   }}

@@ -16,7 +16,9 @@ import {
   TaskEditRequest,
   TaskEditResponse,
   TaskItem,
+  TaskProgress,
   TaskResponse,
+  TaskScope,
   TaskStatusResponse,
   TasksResponse,
   VerticalMembersResponse,
@@ -36,10 +38,12 @@ import {
   isEscalationSummary,
   isNullableNumber,
   isNumber,
+  isPerson,
   isRecord,
   isString,
   isVerticalMembersResponse,
 } from '../api/validators';
+import { DelegationsApi, HttpDelegationsApi } from './delegationsApi';
 
 export function isMyAssignment(value: unknown): value is MyAssignment {
   return (
@@ -69,8 +73,8 @@ export function isTask(value: unknown): value is TaskItem {
     isNullableNumber(value.proposal_id) &&
     isString(value.origin) &&
     isString(value.task_type) &&
-    isNumber(value.source_vertical_id) &&
-    isNumber(value.responsible_vertical_id) &&
+    isNullableNumber(value.source_vertical_id) &&
+    isNullableNumber(value.responsible_vertical_id) &&
     isNumber(value.creator_id) &&
     isString(value.creator_role) &&
     isString(value.description) &&
@@ -81,6 +85,9 @@ export function isTask(value: unknown): value is TaskItem {
     isNumber(value.version) &&
     isNumber(value.accepted_count) &&
     isNumber(value.completed_count) &&
+    (value.approval_state === undefined || isString(value.approval_state)) &&
+    (value.approval_request_id === undefined || isNullableNumber(value.approval_request_id)) &&
+    (value.declined === undefined || isBoolean(value.declined)) &&
     hasValidMyAssignment &&
     hasValidEscalation
   );
@@ -147,7 +154,7 @@ function isDeclineTaskResponse(value: unknown): value is DeclineTaskResponse {
     isRecord(value) &&
     isNumber(value.task_id) &&
     isBoolean(value.declined) &&
-    isNumber(value.escalation_id)
+    isNullableNumber(value.escalation_id)
   );
 }
 
@@ -194,7 +201,8 @@ export function allowedTaskActions(task: TaskItem): AllowedTaskActions {
  * whether to offer editing controls; the backend still decides every request.
  */
 export function canManageTask(me: Person | null, task: TaskItem): boolean {
-  if (me === null || task.cancellation !== 'ACTIVE') {
+  if (me === null || task.cancellation !== 'ACTIVE' ||
+    task.approval_state === 'PENDING' || task.approval_state === 'DENIED') {
     return false;
   }
   const role = me.role.trim().toLowerCase();
@@ -205,7 +213,8 @@ export function canManageTask(me: Person | null, task: TaskItem): boolean {
     return true;
   }
   return (
-    role === 'head' && me.vertical_ids.includes(task.responsible_vertical_id)
+    role === 'head' && !['fc', 'fco'].includes(task.creator_role.trim().toLowerCase()) &&
+    task.responsible_vertical_id !== null && me.vertical_ids.includes(task.responsible_vertical_id)
   );
 }
 
@@ -231,17 +240,19 @@ export function canDeclineHeadTask(me: Person | null, task: TaskItem): boolean {
     return false;
   }
   return (
-    me.vertical_ids.includes(task.responsible_vertical_id) &&
+    task.responsible_vertical_id !== null && me.vertical_ids.includes(task.responsible_vertical_id) &&
     task.accepted_count === 0
   );
 }
 
 export interface TasksApi {
+  delegations?: DelegationsApi;
+  createdProgress?(token: string, taskId: number): Promise<TaskProgress>;
   list(
     token: string,
-    params?: { limit?: number; offset?: number },
+    params?: { limit?: number; offset?: number; scope?: TaskScope },
   ): Promise<TasksResponse>;
-  get(token: string, taskId: number): Promise<TaskResponse>;
+  get(token: string, taskId: number, scope?: TaskScope): Promise<TaskResponse>;
   claim(
     token: string,
     taskId: number,
@@ -295,7 +306,22 @@ export interface TasksApi {
 }
 
 export class HttpTasksApi implements TasksApi {
-  constructor(private readonly client: ApiClient) {}
+  readonly delegations: DelegationsApi;
+
+  constructor(private readonly client: ApiClient) {
+    this.delegations = new HttpDelegationsApi(client);
+  }
+
+  async createdProgress(token: string, taskId: number): Promise<TaskProgress> {
+    const endpoint = { ...ENDPOINTS.taskDetail, path: `${taskPath(taskId)}?scope=created` } as Endpoint;
+    const response = await this.client.get<unknown>(endpoint, { token });
+    if (!isRecord(response) || !isTask(response.task) || !Array.isArray(response.assignees) ||
+      !response.assignees.every((item) => isRecord(item) && isPerson(item.person) &&
+        isString(item.agreement) && isString(item.work_status) && isBoolean(item.cancelled))) {
+      throw new ApiError('unexpected_body');
+    }
+    return { task: response.task, assignees: response.assignees };
+  }
 
   async verticalMembers(
     token: string,
@@ -314,7 +340,7 @@ export class HttpTasksApi implements TasksApi {
 
   async list(
     token: string,
-    params?: { limit?: number; offset?: number },
+    params?: { limit?: number; offset?: number; scope?: TaskScope },
   ): Promise<TasksResponse> {
     const endpoint = {
       ...ENDPOINTS.tasks,
@@ -327,10 +353,10 @@ export class HttpTasksApi implements TasksApi {
     return response;
   }
 
-  async get(token: string, taskId: number): Promise<TaskResponse> {
+  async get(token: string, taskId: number, scope?: TaskScope): Promise<TaskResponse> {
     const endpoint = {
       ...ENDPOINTS.taskDetail,
-      path: taskPath(taskId),
+      path: `${taskPath(taskId)}${scope ? `?scope=${scope}` : ''}`,
     } as Endpoint;
     const response = await this.client.get<unknown>(endpoint, { token });
     if (!isTaskResponse(response)) {

@@ -29,7 +29,7 @@ function makeNotification(
 }
 
 describe('U4 role mapping and HomeScreen', () => {
-  it('uses one role mapping for all six roles without changing existing roles', () => {
+  it('uses one role mapping for all six roles with unified work actions for leadership', () => {
     expect(Object.keys(ROLE_LABELS).sort()).toEqual([
       'admin',
       'ah',
@@ -46,7 +46,9 @@ describe('U4 role mapping and HomeScreen', () => {
       'settings',
     ]);
     expect(getRoleHomeConfig('AH').actions).toEqual([
+      'myTasks',
       'createdTasks',
+      'delegatedTasks',
       'createTask',
       'approvals',
       'team',
@@ -55,12 +57,14 @@ describe('U4 role mapping and HomeScreen', () => {
       'settings',
     ]);
     expect(getRoleHomeConfig('Head').actions).toEqual([
+      'myTasks',
+      'createdTasks',
+      'delegatedTasks',
       'verticalOverview',
       'createTask',
       'approvals',
       'team',
       'announcements',
-      'assignedFestivalTasks',
       'notifications',
       'settings',
     ]);
@@ -82,24 +86,24 @@ describe('U4 role mapping and HomeScreen', () => {
     expect(canNavigateLegacyWorkScreens('unknown')).toBe(false);
   });
 
-  it('adds only S5b/S5c festival and FCO actions to the roles authorized for them', () => {
+  it('offers canonical work and role-scoped coordination actions', () => {
     expect(getRoleHomeConfig('FC').actions).toEqual([
-      'festivalOverview', 'festivalHeads', 'announcements', 'festivalTasks',
+      'createTask', 'myTasks', 'createdTasks', 'delegatedTasks', 'team', 'festivalOverview', 'announcements',
       'notifications', 'settings',
     ]);
     expect(getRoleHomeConfig('FCO').actions).toEqual([
-      'festivalOverview', 'festivalHeads', 'ahContacts', 'coordination',
-      'approvals', 'escalations', 'announcements', 'assignedFestivalTasks',
+      'approvals', 'escalations', 'myTasks', 'createdTasks', 'delegatedTasks',
+      'team', 'announcements', 'coordination', 'festivalOverview',
       'notifications', 'settings',
     ]);
-    expect(getRoleHomeConfig('Head').actions).toContain('assignedFestivalTasks');
+    expect(getRoleHomeConfig('Head').actions).toContain('delegatedTasks');
     expect(getRoleHomeConfig('Head').actions).toContain('announcements');
     expect(getRoleHomeConfig('Volunteer').actions).toContain('announcements');
     expect(getRoleHomeConfig('AH').actions).toContain('announcements');
     expect(getRoleHomeConfig('Admin').actions).toContain('announcements');
     expect(getRoleHomeConfig('FCO').actions).toContain('approvals');
-    expect(getRoleHomeConfig('FCO').actions).not.toContain('createdTasks');
-    expect(getRoleHomeConfig('FC').actions).not.toContain('myTasks');
+    expect(getRoleHomeConfig('FCO').actions).toContain('createdTasks');
+    expect(getRoleHomeConfig('FC').actions).toContain('myTasks');
     expect(getRoleHomeConfig('FC').actions).not.toContain('ahContacts');
     expect(getRoleHomeConfig('FC').actions).not.toContain('coordination');
     expect(getRoleHomeConfig('FC').actions).not.toContain('approvals');

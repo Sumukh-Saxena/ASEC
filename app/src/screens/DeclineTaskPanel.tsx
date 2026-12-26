@@ -148,7 +148,7 @@ export function DeclineTaskPanel({
           </Text>
           <Button
             testID="decline-task-confirm"
-            label="Decline and escalate"
+            label="Confirm decline"
             variant="destructive"
             loading={busy}
             onPress={() => {

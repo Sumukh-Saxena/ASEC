@@ -27,6 +27,7 @@ import {
   STALE_EDIT_MESSAGE,
 } from './messages';
 import { ScreenState } from './ScreenState';
+import { TaskDelegationPanel } from './TaskDelegationPanel';
 
 export interface AhCreatedTaskDetailScreenProps {
   taskId: number;
@@ -37,6 +38,7 @@ export interface AhCreatedTaskDetailScreenProps {
   me?: Person | null;
   coordinationApi?: CoordinationApi;
   onCancelled?: () => void;
+  createdScope?: boolean;
 }
 
 export function AhCreatedTaskDetailScreen({
@@ -47,6 +49,7 @@ export function AhCreatedTaskDetailScreen({
   me = null,
   coordinationApi,
   onCancelled,
+  createdScope = false,
 }: AhCreatedTaskDetailScreenProps) {
   const [progress, setProgress] = useState<TaskProgress | null>(null);
   const [volunteers, setVolunteers] = useState<Person[]>([]);
@@ -86,7 +89,23 @@ export function AhCreatedTaskDetailScreen({
       if (!token) {
         throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
       }
-      if (me?.role.trim().toLowerCase() === 'head') {
+      if (createdScope && tasksApi.createdProgress) {
+        const result = await tasksApi.createdProgress(token, taskId);
+        setProgress(result);
+        const vertical = result.task.responsible_vertical_id;
+        if (me?.role.trim().toLowerCase() === 'fco' && vertical !== null && tasksApi.verticalMembers) {
+          const response = await tasksApi.verticalMembers(token, vertical);
+          setVolunteers(response.members.map((member) => ({
+            id: member.person_id, name: member.name, role: member.role, vertical_ids: [vertical],
+          })));
+        } else if (me?.role.trim().toLowerCase() === 'head') {
+          const response = await dashboardApi.head(token);
+          setVolunteers(response.people.filter((person) => ['ah', 'volunteer'].includes(person.role.trim().toLowerCase())));
+        } else if (me?.role.trim().toLowerCase() === 'ah') {
+          const response = await dashboardApi.ah(token);
+          setVolunteers(response.volunteers);
+        }
+      } else if (me?.role.trim().toLowerCase() === 'head') {
         const res = await dashboardApi.head(token);
         const found = res.tasks.find((item) => item.task.id === taskId) ?? null;
         setProgress(found);
@@ -104,7 +123,7 @@ export function AhCreatedTaskDetailScreen({
     } finally {
       setLoading(false);
     }
-  }, [dashboardApi, getToken, taskId, me]);
+  }, [dashboardApi, getToken, taskId, me, tasksApi, createdScope]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -418,6 +437,8 @@ export function AhCreatedTaskDetailScreen({
   }
 
   const { task, assignees } = progress;
+  const approvalRequest = ['PENDING', 'DENIED'].includes(task.approval_state ?? '')
+    ? task.approval_request_id : null;
   const canManage = canManageTask(me, task);
   const activeAssignees = assignees.filter((assignee) => !assignee.cancelled);
   const loadedPeople =
@@ -442,15 +463,15 @@ export function AhCreatedTaskDetailScreen({
       <EscalationPanel
         me={me}
         coordinationApi={coordinationApi}
-        itemType="TASK"
-        itemId={task.id}
+        itemType={approvalRequest ? 'APPROVAL_REQUEST' : 'TASK'}
+        itemId={approvalRequest ?? task.id}
         crossVertical={
           task.task_type === 'CROSS_VERTICAL' &&
           task.source_vertical_id !== task.responsible_vertical_id
         }
         live={
-          task.cancellation === 'ACTIVE' &&
-          !(task.accepted_count > 0 && task.completed_count >= task.accepted_count)
+          Boolean(task.declined) || (task.cancellation === 'ACTIVE' &&
+          (Boolean(approvalRequest) || !(task.accepted_count > 0 && task.completed_count >= task.accepted_count)))
         }
         escalation={task.escalation}
         getToken={getToken}
@@ -481,7 +502,9 @@ export function AhCreatedTaskDetailScreen({
         ))
       )}
 
-      {canManage && !editing && !reassigning ? (
+      {me && tasksApi.delegations ? <TaskDelegationPanel task={task} me={me} api={tasksApi.delegations} getToken={getToken} /> : null}
+
+      {canManage && task.task_type !== 'FESTIVAL' && !editing && !reassigning ? (
         <View style={styles.actionRow}>
           <Button
             testID="edit-task-open"

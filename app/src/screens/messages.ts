@@ -100,7 +100,7 @@ export const DECLINE_CONFLICT_MESSAGE =
   'This task changed on the server. Showing the latest state.';
 
 export const DECLINE_HELP_TEXT =
-  'Declining cancels this task and asks the FCO to review it.';
+  'Declining cancels this task and notifies its creator.';
 
 export const DISCARD_EDIT_CONFIRM = 'Discard your changes?';
 

@@ -32,12 +32,13 @@ import { ANDROID_CONFIG } from '../config';
 import { PrivacyConsentScreen } from '../screens/PrivacyConsentScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskDetailScreen } from '../screens/TaskDetailScreen';
+import { WorkListScreen } from '../screens/WorkListScreen';
 import { VolunteerTasksScreen } from '../screens/VolunteerTasksScreen';
 import { TasksApi } from '../tasks/tasksApi';
 import { TeamApi } from '../teamApi';
 import { FestivalApi } from '../festival/festivalApi';
 import { CoordinationApi } from '../coordination/coordinationApi';
-import { VerticalSummary } from '../api/contract';
+import { TaskScope, VerticalSummary } from '../api/contract';
 import {
   CoordinationScreen,
   CoordinationTaskDetailScreen,
@@ -61,7 +62,9 @@ export type RootStackParamList = {
   Notifications: { bannerMessage?: string } | undefined;
   MyTasks: undefined;
   OpenTasks: undefined;
-  TaskDetail: { taskId: number };
+  TaskDetail: { taskId: number; scope?: TaskScope };
+  WorkList: { scope: TaskScope };
+  WorkCreatedDetail: { taskId: number };
   CreatedTasks: undefined;
   CreateTask: undefined;
   FcoCreateTask: undefined;
@@ -168,8 +171,6 @@ export function RootNavigator({
         if (
           screen === 'TaskDetail' &&
           signedInRole !== null &&
-          (canNavigateLegacyWorkScreens(signedInRole) ||
-            signedInRole.trim().toLowerCase() === 'fco') &&
           tasksApi &&
           params?.taskId
         ) {
@@ -407,9 +408,11 @@ export function RootNavigator({
                   onOpenAssignedFestivalTasks={festivalApi ? () => navigation.navigate('AssignedFestivalTasks') : undefined}
                   onOpenCoordination={coordinationApi ? () => navigation.navigate('Coordination') : undefined}
                   onOpenEscalations={coordinationApi ? () => navigation.navigate('Escalations') : undefined}
-                  onOpenTeam={dashboardApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? () => navigation.navigate('Team') : undefined}
+                  onOpenTeam={teamApi ? () => navigation.navigate('Team') : undefined}
                   onOpenMyTasks={
-                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
+                    tasksApi?.delegations
+                      ? () => navigation.navigate('WorkList', { scope: 'assigned' })
+                      : dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('MyTasks')
                       : undefined
                   }
@@ -419,12 +422,17 @@ export function RootNavigator({
                       : undefined
                   }
                   onOpenCreatedTasks={
-                    dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
+                    tasksApi?.createdProgress
+                      ? () => navigation.navigate('WorkList', { scope: 'created' })
+                      : dashboardApi && canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('CreatedTasks')
                       : undefined
                   }
+                  onOpenDelegatedTasks={tasksApi?.delegations ? () => navigation.navigate('WorkList', { scope: 'delegated' }) : undefined}
                   onOpenCreateTask={
-                    dashboardApi &&
+                    signedInRole?.trim().toLowerCase() === 'fc' && festivalApi
+                      ? () => navigation.navigate('FestivalTaskCreate')
+                      : dashboardApi &&
                     tasksApi &&
                     canNavigateLegacyWorkScreens(state.me.role)
                       ? () => navigation.navigate('CreateTask')
@@ -476,7 +484,7 @@ export function RootNavigator({
             ) : null}
             {dashboardApi ? (
               <>
-                {teamApi && ['head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? (
+                {teamApi && ['fc', 'fco', 'head', 'ah'].includes(state.me.role.trim().toLowerCase()) ? (
                   <Stack.Screen name="Team" options={{ headerShown: true, title: 'My team' }}>
                     {() => (
                       <TeamScreen
@@ -504,7 +512,7 @@ export function RootNavigator({
                         tasksApi={tasksApi}
                         getToken={controller.getToken}
                         verticals={verticals}
-                        onCreated={() => navigation.goBack()}
+                        onCreated={(taskId) => navigation.replace('WorkCreatedDetail', { taskId })}
                       />
                     )}
                   </Stack.Screen>
@@ -776,8 +784,11 @@ export function RootNavigator({
                       {({ navigation }) => (
                         <FestivalTaskCreateScreen
                           api={festivalApi}
+                          tasksApi={tasksApi}
                           getToken={controller.getToken}
-                          onCreated={() => navigation.goBack()}
+                          onCreated={(taskId) => taskId === undefined
+                            ? navigation.goBack()
+                            : navigation.replace('WorkCreatedDetail', { taskId })}
                         />
                       )}
                     </Stack.Screen>
@@ -859,9 +870,7 @@ export function RootNavigator({
                 </Stack.Screen>
               </>
             ) : null}
-            {tasksApi &&
-            (canNavigateLegacyWorkScreens(state.me.role) ||
-              state.me.role.trim().toLowerCase() === 'fco') ? (
+            {tasksApi ? (
               <Stack.Screen
                 name="TaskDetail"
                 options={{ headerShown: true, title: 'Task' }}
@@ -873,10 +882,44 @@ export function RootNavigator({
                     getToken={controller.getToken}
                     me={state.me}
                     coordinationApi={coordinationApi}
+                    scope={route.params.scope}
                     onDone={() => navigation.goBack()}
                   />
                 )}
               </Stack.Screen>
+            ) : null}
+            {tasksApi && dashboardApi ? (
+              <>
+                <Stack.Screen name="WorkList" options={({ route }) => ({
+                  headerShown: true,
+                  title: { assigned: 'Incoming tasks', created: 'Created tasks', delegated: 'Delegated tasks' }[route.params.scope],
+                })}>
+                  {({ navigation, route }) => (
+                    <WorkListScreen
+                      api={tasksApi}
+                      getToken={controller.getToken}
+                      scope={route.params.scope}
+                      onSelect={(taskId) => route.params.scope === 'created'
+                        ? navigation.navigate('WorkCreatedDetail', { taskId })
+                        : navigation.navigate('TaskDetail', { taskId, scope: route.params.scope })}
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen name="WorkCreatedDetail" options={{ headerShown: true, title: 'Task' }}>
+                  {({ navigation, route }) => (
+                    <AhCreatedTaskDetailScreen
+                      taskId={route.params.taskId}
+                      dashboardApi={dashboardApi}
+                      tasksApi={tasksApi}
+                      getToken={controller.getToken}
+                      me={state.me}
+                      coordinationApi={coordinationApi}
+                      createdScope
+                      onCancelled={() => navigation.goBack()}
+                    />
+                  )}
+                </Stack.Screen>
+              </>
             ) : null}
             {dashboardApi &&
             tasksApi &&
@@ -907,7 +950,7 @@ export function RootNavigator({
                       dashboardApi={dashboardApi}
                       getToken={controller.getToken}
                       onCreated={(taskId) =>
-                        navigation.replace('CreatedTaskDetail', { taskId })
+                        navigation.replace(tasksApi.createdProgress ? 'WorkCreatedDetail' : 'CreatedTaskDetail', { taskId })
                       }
                     />
                   )}
@@ -998,6 +1041,8 @@ export function RootNavigator({
                     escalationId={route.params.escalationId}
                     getToken={controller.getToken}
                     onBack={() => navigation.goBack()}
+                    onOpenApproval={dashboardApi && signedInRole?.trim().toLowerCase() === 'fco'
+                      ? (requestId) => navigation.navigate('ApprovalDetail', { requestId }) : undefined}
                     onOpenTaskDetail={
                       state.me.role.trim().toLowerCase() === 'fco'
                         ? (taskId) =>

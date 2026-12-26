@@ -243,7 +243,7 @@ export interface PersonTaskItem {
   id: number;
   description: string;
   status: string;
-  vertical: { id: number; name: string };
+  vertical: { id: number; name: string } | null;
   task_state: string;
   assignment_status: string;
 }
@@ -262,8 +262,8 @@ export interface TaskItem {
   proposal_id: number | null;
   origin: string;
   task_type: string;
-  source_vertical_id: number;
-  responsible_vertical_id: number;
+  source_vertical_id: number | null;
+  responsible_vertical_id: number | null;
   creator_id: number;
   creator_role: string;
   description: string;
@@ -276,6 +276,31 @@ export interface TaskItem {
   completed_count: number;
   my_assignment?: MyAssignment | null;
   escalation?: EscalationSummary | null;
+  approval_state?: string;
+  approval_request_id?: number | null;
+  declined?: boolean;
+}
+
+export type TaskScope = 'assigned' | 'created' | 'delegated';
+
+export interface DelegationCandidate {
+  person_id: number;
+  name: string;
+  role: string;
+}
+
+export interface TaskDelegation {
+  id: number;
+  task_id: number;
+  parent_delegation_id: number | null;
+  delegated_by_person_id: number;
+  delegated_by_name: string;
+  delegated_to_person_id: number;
+  delegated_to_name: string;
+  agreement: string;
+  work_status: string;
+  cancelled: boolean;
+  active_child_count: number;
 }
 
 export interface TasksResponse {
@@ -759,6 +784,7 @@ export interface ApprovalRequest {
   stale?: boolean;
   decision: string | null;
   decision_message: string | null;
+  can_decide?: boolean;
   escalation?: EscalationSummary | null;
 }
 
@@ -880,7 +906,7 @@ export function markNotificationReadPath(notificationId: number): string {
   return `/notifications/${notificationId}/read`;
 }
 
-export function tasksPath(params?: { limit?: number; offset?: number }): string {
+export function tasksPath(params?: { limit?: number; offset?: number; scope?: TaskScope }): string {
   const parts: string[] = [];
   if (params?.limit !== undefined) {
     parts.push(`limit=${params.limit}`);
@@ -888,6 +914,7 @@ export function tasksPath(params?: { limit?: number; offset?: number }): string 
   if (params?.offset !== undefined) {
     parts.push(`offset=${params.offset}`);
   }
+  if (params?.scope) parts.push(`scope=${params.scope}`);
   return parts.length === 0 ? '/tasks' : `/tasks?${parts.join('&')}`;
 }
 
@@ -935,8 +962,8 @@ export function taskStatusPath(taskId: number): string {
 }
 
 export interface CreateTaskRequest {
-  source_vertical_id: number;
-  task_type: 'INTERNAL' | 'CROSS_VERTICAL';
+  source_vertical_id: number | null;
+  task_type: 'INTERNAL' | 'CROSS_VERTICAL' | 'FESTIVAL';
   assignment_mode: 'EXPLICIT' | 'OPEN';
   description: string;
   assignee_person_ids: number[];
@@ -975,7 +1002,7 @@ export interface DeclineTaskRequest {
 export interface DeclineTaskResponse {
   task_id: number;
   declined: boolean;
-  escalation_id: number;
+  escalation_id: number | null;
 }
 
 export function taskDeclinePath(taskId: number): string {
@@ -1265,6 +1292,13 @@ export const ENDPOINTS = {
     operation: 'get_task_tasks__task_id__get',
     sessionBearing: true,
   },
+  taskDelegations: { method: 'GET', path: '/tasks/{task_id}/delegations', operation: 'list_task_delegations_endpoint_tasks__task_id__delegations_get', sessionBearing: true },
+  taskDelegationCandidates: { method: 'GET', path: '/tasks/{task_id}/delegations/candidates', operation: 'list_delegation_candidates_tasks__task_id__delegations_candidates_get', sessionBearing: true },
+  createTaskDelegation: { method: 'POST', path: '/tasks/{task_id}/delegations', operation: 'create_task_delegation_tasks__task_id__delegations_post', sessionBearing: true },
+  delegationAgreement: { method: 'POST', path: '/delegations/{delegation_id}/agreement', operation: 'set_delegation_agreement_endpoint_delegations__delegation_id__agreement_post', sessionBearing: true },
+  delegationStatus: { method: 'POST', path: '/delegations/{delegation_id}/status', operation: 'update_delegation_status_endpoint_delegations__delegation_id__status_post', sessionBearing: true },
+  delegationCancel: { method: 'POST', path: '/delegations/{delegation_id}/cancel', operation: 'cancel_delegation_endpoint_delegations__delegation_id__cancel_post', sessionBearing: true },
+  delegationReassign: { method: 'POST', path: '/delegations/{delegation_id}/reassign', operation: 'reassign_delegation_endpoint_delegations__delegation_id__reassign_post', sessionBearing: true },
   volunteerDashboard: {
     method: 'GET',
     path: '/dashboard/volunteer',
@@ -1372,7 +1406,7 @@ export const ENDPOINTS = {
   discordOAuthStart: { method: 'GET', path: '/auth/discord/start', operation: 'discord_oauth_start_auth_discord_start_get', sessionBearing: true },
 } as const;
 
-export type Endpoint = (typeof ENDPOINTS)[keyof typeof ENDPOINTS];
+export type Endpoint = Omit<(typeof ENDPOINTS)[keyof typeof ENDPOINTS], 'path'> & { path: string };
 
 /** Optional header on mutating routes; 16-64 chars from A-Z a-z 0-9 . _ : - */
 export const IDEMPOTENCY_HEADER = 'Idempotency-Key';

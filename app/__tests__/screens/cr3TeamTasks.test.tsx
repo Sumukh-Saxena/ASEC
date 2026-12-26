@@ -1,4 +1,5 @@
 import React from 'react';
+import { Linking } from 'react-native';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { PersonTasksResponse } from '../../src/api/contract';
 import { ApiError } from '../../src/api/errors';
@@ -50,7 +51,7 @@ describe('CR3 My Team current tasks', () => {
     expect(screen.getByText('Vertical: Decor')).toBeTruthy();
     expect(screen.getByText('Task: IN_PROGRESS')).toBeTruthy();
     expect(screen.getByText('Assignment: ACCEPTED')).toBeTruthy();
-    expect(screen.getByText('Volunteer One’s current tasks')).toBeTruthy();
+    expect(screen.getByText('Assigned tasks')).toBeTruthy();
 
     await fireEvent.press(screen.getByText('‹ Back to team'));
     await waitFor(() => expect(screen.getByText('Volunteer One')).toBeTruthy());
@@ -72,7 +73,7 @@ describe('CR3 My Team current tasks', () => {
 
     await waitFor(() => expect(screen.getByText('AH One')).toBeTruthy());
     expect(api.members).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByTestId('view-volunteers-3'));
+    await fireEvent.press(screen.getByText('AH One'));
     await waitFor(() => expect(screen.getByText('Volunteer One')).toBeTruthy());
     expect(api.members).toHaveBeenCalledWith('token', 3);
 
@@ -81,7 +82,7 @@ describe('CR3 My Team current tasks', () => {
     expect(api.tasks).toHaveBeenCalledWith('token', 7);
   });
 
-  it('opens an AH’s tasks when a Head taps the AH without loading volunteers', async () => {
+  it('opens an AH’s tasks before showing their team', async () => {
     const api = makeTeamApi({
       overview: jest.fn(async () => ({
         members: [{ person_id: 3, name: 'AH One', role: 'AH' }],
@@ -96,7 +97,27 @@ describe('CR3 My Team current tasks', () => {
     await fireEvent.press(screen.getByText('AH One'));
     await waitFor(() => expect(screen.getByText('Prepare the stage')).toBeTruthy());
     expect(api.tasks).toHaveBeenCalledWith('token', 3);
-    expect(api.members).not.toHaveBeenCalled();
+    expect(api.members).toHaveBeenCalledWith('token', 3);
+  });
+
+  it('opens the dialer separately and handles a missing number', async () => {
+    const dial = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const api = makeTeamApi({
+      overview: jest.fn(async () => ({ members: [
+        { person_id: 7, name: 'Volunteer One', role: 'Volunteer', phone: '+12025550101' },
+        { person_id: 8, name: 'Volunteer Two', role: 'Volunteer', phone: 'None' },
+      ] })),
+    });
+    try {
+      await render(<TeamScreen api={api} getToken={async () => 'token'} role="AH" />);
+      await fireEvent.press(await screen.findByLabelText('Call Volunteer One'));
+      await waitFor(() => expect(dial).toHaveBeenCalledWith('tel:+12025550101'));
+      expect(api.tasks).not.toHaveBeenCalled();
+      expect(screen.getByText('No number yet')).toBeTruthy();
+      expect(screen.queryByLabelText('Call Volunteer Two')).toBeNull();
+    } finally {
+      dial.mockRestore();
+    }
   });
 
   it('shows the empty state when a person has no current tasks', async () => {

@@ -184,6 +184,8 @@ function baseApi(overrides: Partial<CoordinationApi> = {}): CoordinationApi {
 }
 
 describe('S5c coordination screens', () => {
+  // Windows loads the native test renderer lazily during the first render.
+  // The assertion still uses the normal UI wait budget.
   it('shows one unified list with status chips, legend and age but no volunteer detail', async () => {
     const api = baseApi();
     await render(<CoordinationScreen api={api} getToken={getToken} />);
@@ -207,7 +209,7 @@ describe('S5c coordination screens', () => {
     expect(screen.getByText('accepted 1 of 2, completed 0')).toBeTruthy();
     expect(screen.getByText('Open 1d 1h')).toBeTruthy();
     expect(screen.queryByText(/volunteer/i)).toBeNull();
-  });
+  }, 30_000);
 
   it('renders stale pending requests first across the unified list and uses token status colours', async () => {
     const fresh: CoordinationPendingRequest = {
@@ -640,7 +642,7 @@ describe('S5c coordination screens', () => {
     expect(onOpenEscalation).toHaveBeenCalledWith(9);
   });
 
-  it('confirms before overriding a denied request in tracking and links to task detail', async () => {
+  it('keeps an ordinary denied request read-only in tracking and links to task detail', async () => {
     const api = baseApi({
       tracking: jest.fn(async () => ({
         ...tracking,
@@ -661,26 +663,13 @@ describe('S5c coordination screens', () => {
       />,
     );
     await waitFor(() =>
-      expect(screen.getByTestId('coordination-override-start-6')).toBeTruthy(),
+      expect(screen.getByTestId('coordination-entry-decided-6')).toBeTruthy(),
     );
     await fireEvent.press(screen.getByTestId('coordination-view-task-pending-5'));
     expect(onOpenTaskDetail).toHaveBeenCalledWith(22);
 
-    await fireEvent.press(screen.getByTestId('coordination-override-start-6'));
+    expect(screen.queryByTestId('coordination-override-start-6')).toBeNull();
     expect(api.overrideApproval).not.toHaveBeenCalled();
-    await fireEvent.changeText(
-      screen.getByTestId('coordination-override-note-6'),
-      'Approved after alignment',
-    );
-    await fireEvent.press(screen.getByTestId('coordination-override-confirm-6'));
-    await waitFor(() =>
-      expect(api.overrideApproval).toHaveBeenCalledWith(
-        'token',
-        6,
-        { decision: 'APPROVED', message: 'Approved after alignment' },
-        expect.any(String),
-      ),
-    );
   });
 
   it('requires a resolution note when resolving an escalation without prior notes and supports heads contact/nudge/override', async () => {
@@ -717,6 +706,8 @@ describe('S5c coordination screens', () => {
     expect(onOpenTaskDetail).toHaveBeenCalledWith(22);
 
     await fireEvent.press(screen.getByTestId('escalation-override-start'));
+    expect(screen.getByTestId('escalation-override-confirm').props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.changeText(screen.getByTestId('escalation-override-note'), 'Confirmed by both leads');
     await fireEvent.press(screen.getByTestId('escalation-override-confirm'));
     await waitFor(() => expect(api.overrideApproval).toHaveBeenCalledTimes(1));
 

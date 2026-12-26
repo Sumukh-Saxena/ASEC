@@ -540,12 +540,14 @@ describe('S4 approval controls', () => {
 describe('S4 Head overview and home', () => {
   it('shows vertical overview, approvals and notifications for Head; Admin stays notifications-only', async () => {
     expect(getRoleHomeConfig('Head').actions).toEqual([
+      'myTasks',
+      'createdTasks',
+      'delegatedTasks',
       'verticalOverview',
       'createTask',
       'approvals',
       'team',
       'announcements',
-      'assignedFestivalTasks',
       'notifications',
       'settings',
     ]);

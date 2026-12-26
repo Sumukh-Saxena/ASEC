@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
-  Linking,
   Pressable,
   StyleSheet,
   Text,
@@ -11,6 +10,7 @@ import {
 import { TeamMember, VerticalSummary } from '../api/contract';
 import { ApiError } from '../api/errors';
 import { Button } from '../components/Button';
+import { PersonCall } from '../components/PersonCall';
 import { LeaveRequestItem, TeamApi } from '../teamApi';
 import { messageForApiError } from './messages';
 import { ScreenState } from './ScreenState';
@@ -31,8 +31,8 @@ export function TeamScreen({
 }) {
   const [members, setMembers] = useState<TeamMember[]>([]);
   const [leaveRequests, setLeaveRequests] = useState<LeaveRequestItem[]>([]);
-  const [selectedAh, setSelectedAh] = useState<TeamMember | null>(null);
-  const [selectedPerson, setSelectedPerson] = useState<TeamMember | null>(null);
+  const [path, setPath] = useState<TeamMember[]>([]);
+  const selectedPerson = path[path.length - 1];
   const [confirmRemoveId, setConfirmRemoveId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -53,19 +53,20 @@ export function TeamScreen({
 
   const isHead = role.trim().toLowerCase() === 'head';
   const isAh = role.trim().toLowerCase() === 'ah';
+  const isOrg = ['fc', 'fco'].includes(role.trim().toLowerCase());
+  const directoryVertical = selectedVerticalId || (isOrg ? verticals[0]?.id : undefined);
 
-  const load = useCallback(async (ah?: TeamMember) => {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const token = await getToken();
       if (!token) throw new ApiError('unauthorized', 401, 'UNAUTHENTICATED');
-      const response = ah
-        ? await api.members(token, ah.person_id)
+      const response = directoryVertical
+        ? await api.overview(token, directoryVertical)
         : await api.overview(token);
       setMembers(response.members);
-      setSelectedAh(ah ?? null);
-      if (isAh && !ah && api.listLeaveRequests) {
+      if (isAh && api.listLeaveRequests) {
         const lr = await api.listLeaveRequests(token);
         setLeaveRequests(lr.leave_requests);
       }
@@ -74,7 +75,7 @@ export function TeamScreen({
     } finally {
       setLoading(false);
     }
-  }, [api, getToken, isAh]);
+  }, [api, getToken, isAh, directoryVertical]);
 
   useEffect(() => {
     load().catch(() => undefined);
@@ -165,11 +166,14 @@ export function TeamScreen({
   if (selectedPerson) {
     return (
       <TeamPersonTasksScreen
+        key={selectedPerson.person_id}
         api={api}
         getToken={getToken}
-        personId={selectedPerson.person_id}
-        personName={selectedPerson.name}
-        onBack={() => setSelectedPerson(null)}
+        person={selectedPerson}
+        verticalId={directoryVertical}
+        verticalName={directoryVertical ? verticalLabel(directoryVertical) : undefined}
+        onOpenMember={(member) => setPath((previous) => [...previous, member])}
+        onBack={() => setPath((previous) => previous.slice(0, -1))}
       />
     );
   }
@@ -179,48 +183,32 @@ export function TeamScreen({
       <ScreenState
         status="error"
         error={error}
-        onRetry={() => load(selectedAh ?? undefined).catch(() => undefined)}
+        onRetry={() => load().catch(() => undefined)}
       />
     );
   }
 
   return (
     <View style={styles.container}>
-      {selectedAh ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => load().catch(() => undefined)}
-        >
-          <Text style={styles.back}>‹ All AHs</Text>
-        </Pressable>
-      ) : null}
       <Text style={styles.heading}>
-        {selectedAh
-          ? `${selectedAh.name}'s volunteers`
-          : isHead
-            ? 'AHs in your vertical'
-            : 'Your volunteers'}
+        {isOrg ? 'Organization directory' : isHead ? 'AHs in your vertical' : 'Your volunteers'}
       </Text>
+      {isOrg || verticalIds.length > 1 ? (
+        <View style={styles.rowWrap}>
+          {verticals.filter((vertical) => isOrg || verticalIds.includes(vertical.id)).map((vertical) => (
+            <Button
+              key={vertical.id}
+              label={vertical.name}
+              variant={directoryVertical === vertical.id ? 'primary' : 'secondary'}
+              onPress={() => setSelectedVerticalId(vertical.id)}
+            />
+          ))}
+        </View>
+      ) : null}
 
-      {isAh && !selectedAh && api.addVolunteer ? (
+      {isAh && api.addVolunteer ? (
         <View style={styles.addCard}>
           <Text style={styles.cardTitle}>Add volunteer</Text>
-          {verticalIds.length > 1 ? (
-            <View style={styles.rowWrap}>
-              {verticalIds.map((vid) => (
-                <Button
-                  key={vid}
-                  variant={
-                    (selectedVerticalId || verticalIds[0]) === vid
-                      ? 'primary'
-                      : 'secondary'
-                  }
-                  label={verticalLabel(vid)}
-                  onPress={() => setSelectedVerticalId(vid)}
-                />
-              ))}
-            </View>
-          ) : null}
           <TextInput
             accessibilityLabel="Volunteer name"
             placeholder="Name"
@@ -247,7 +235,7 @@ export function TeamScreen({
         </View>
       ) : null}
 
-      {isAh && !selectedAh && leaveRequests.length > 0 ? (
+      {isAh && leaveRequests.length > 0 ? (
         <View style={styles.addCard}>
           <Text style={styles.cardTitle}>Pending leave requests</Text>
           {leaveRequests.map((req) => (
@@ -283,62 +271,26 @@ export function TeamScreen({
       {members.length === 0 ? (
         <ScreenState
           status="empty"
-          emptyMessage={
-            selectedAh
-              ? 'No active volunteers report to this AH.'
-              : 'No active team members.'
-          }
+          emptyMessage="No active team members."
         />
       ) : (
         <FlatList
           data={members}
           keyExtractor={(item) => String(item.person_id)}
-          renderItem={({ item }) => {
-            const canDrill =
-              isHead && !selectedAh && item.role.trim().toLowerCase() === 'ah';
-            return (
+          renderItem={({ item }) => (
               <View style={styles.row}>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    setSelectedPerson(item);
-                  }}
-                >
-                  <Text style={styles.name}>{item.name}</Text>
-                  <Text style={styles.role}>{item.role}</Text>
-                  {item.google_display_name ? (
-                    <Text style={styles.meta}>
-                      Google: {item.google_display_name}
-                    </Text>
-                  ) : null}
-                  <Text style={styles.meta}>
-                    {item.phone ? item.phone : 'No number yet'}
-                  </Text>
-                </Pressable>
+                <View style={styles.memberRow}>
+                  <Pressable accessibilityRole="button" onPress={() => setPath([item])}>
+                    <Text style={styles.name}>{item.name}</Text>
+                    <Text style={styles.role}>{item.role}</Text>
+                    {item.google_display_name ? (
+                      <Text style={styles.meta}>Google: {item.google_display_name}</Text>
+                    ) : null}
+                  </Pressable>
+                  <PersonCall name={item.name} phone={item.phone} testID={`call-member-${item.person_id}`} />
+                </View>
                 <View style={styles.rowWrap}>
-                  {item.phone ? (
-                    <Button
-                      variant="secondary"
-                      label="Call"
-                      testID={`call-member-${item.person_id}`}
-                      onPress={() => {
-                        Linking.openURL(`tel:${item.phone}`).catch(
-                          () => undefined,
-                        );
-                      }}
-                    />
-                  ) : null}
-                  {canDrill ? (
-                    <Button
-                      variant="secondary"
-                      label="View volunteers"
-                      testID={`view-volunteers-${item.person_id}`}
-                      onPress={() => {
-                        load(item).catch(() => undefined);
-                      }}
-                    />
-                  ) : null}
-                  {isAh && !selectedAh && api.removeVolunteer ? (
+                  {isAh && api.removeVolunteer ? (
                     confirmRemoveId === item.person_id ? (
                       <View style={styles.rowWrap}>
                         <Button
@@ -370,8 +322,7 @@ export function TeamScreen({
                   ) : null}
                 </View>
               </View>
-            );
-          }}
+          )}
         />
       )}
     </View>
@@ -381,7 +332,6 @@ export function TeamScreen({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff', padding: 16 },
   heading: { fontSize: 20, fontWeight: '700', marginBottom: 12, color: '#111827' },
-  back: { color: '#1d4ed8', marginBottom: 12, fontSize: 16 },
   addCard: {
     borderWidth: 1,
     borderColor: '#e5e7eb',
@@ -403,6 +353,7 @@ const styles = StyleSheet.create({
   actionMsg: { fontSize: 13, color: '#1d4ed8' },
   leaveRow: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: '#f3f4f6', gap: 6 },
   row: { paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: '#e5e7eb' },
+  memberRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   rowWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   name: { fontSize: 16, color: '#111827' },
   role: { color: '#6b7280', marginTop: 3 },
