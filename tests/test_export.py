@@ -144,6 +144,7 @@ def test_export_covers_every_domain_table_and_column(tmp_path: Path) -> None:
             "discord_oauth_state",
             "discord_interaction",
             "schema_migrations",
+            "deployment_identity",  # preserved in backups, not festival domain data
         }
         tables = {
             str(row[0])

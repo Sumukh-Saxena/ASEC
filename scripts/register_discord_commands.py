@@ -1,24 +1,31 @@
 """Register the ``/task`` guild slash command with Discord (Slice 8; OD-F-6).
 
-Usage (reads DISCORD_BOT_TOKEN, DISCORD_CLIENT_ID, DISCORD_GUILD_ID, ASEC_DB_PATH):
-    python scripts/register_discord_commands.py
+Usage:
+    python scripts/register_discord_commands.py --profile <deployment.toml>
+
+Without a profile, the command uses the explicitly exported legacy variables.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import os
 import sqlite3
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
+
+from backend.config import load_config
+from backend.deployment import DeploymentError, load_deployment_profile
+from backend.lifecycle import LifecycleError, verify_profile_database
 
 DISCORD_API_BASE = "https://discord.com/api/v10"
 DISCORD_USER_AGENT = "DiscordBot (https://github.com/asec-project/asec, 0.0.1)"
 
 
 def _load_vertical_choices(db_path: str) -> list[dict[str, str]]:
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
     try:
         rows = conn.execute(
             "SELECT id, name FROM vertical ORDER BY name ASC"
@@ -71,10 +78,26 @@ def build_command_payload(choices: list[dict[str, str]]) -> dict[str, object]:
 
 
 def main() -> int:
-    token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
-    app_id = os.environ.get("DISCORD_CLIENT_ID", "").strip()
-    guild_id = os.environ.get("DISCORD_GUILD_ID", "").strip()
-    db_path = os.environ.get("ASEC_DB_PATH", "").strip()
+    parser = argparse.ArgumentParser(description="Register the guild /task command.")
+    parser.add_argument("--profile", type=Path)
+    args = parser.parse_args()
+    if args.profile is None:
+        config = load_config()
+    else:
+        try:
+            profile = load_deployment_profile(args.profile)
+            if profile.config.get("DISCORD_GUILD_ID") is None:
+                print("Discord is disabled for this profile.", file=sys.stderr)
+                return 1
+            verify_profile_database(profile.config, profile.database_path)
+        except (DeploymentError, LifecycleError) as error:
+            print(f"Discord registration refused: {error}", file=sys.stderr)
+            return 1
+        config = profile.config
+    token = (config.get("DISCORD_BOT_TOKEN") or "").strip()
+    app_id = (config.get("DISCORD_CLIENT_ID") or "").strip()
+    guild_id = (config.get("DISCORD_GUILD_ID") or "").strip()
+    db_path = (config.get("ASEC_DB_PATH") or "").strip()
     if not token or not app_id or not guild_id:
         print(
             "DISCORD_BOT_TOKEN, DISCORD_CLIENT_ID, and DISCORD_GUILD_ID are required.",

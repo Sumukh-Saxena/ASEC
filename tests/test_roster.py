@@ -987,14 +987,14 @@ def test_console_otp_sender_refuses_an_unknown_discord_id() -> None:
         sender.send(discord_id="fake-9999", code="123456")
 
 
-# --- serve-api --dev-otp ----------------------------------------------------
+# --- serve-api authentication -----------------------------------------------
 
 
 def _serve(
     database: Path,
     *,
     production: bool = False,
-    dev_otp: bool = True,
+    dev_login: bool = True,
 ) -> tuple[int, _Recorder, str, str]:
     recorder = _Recorder()
     values = {
@@ -1003,12 +1003,10 @@ def _serve(
     }
     if production:
         values["ASEC_PRODUCTION"] = "true"
-    else:
+    if dev_login:
         values["ASEC_DEV_LOGIN_ENABLED"] = "true"
         values["ASEC_DEV_LOGIN_SECRET"] = "synthetic-dev-login-secret"
     args = ["serve-api"]
-    if dev_otp:
-        args.append("--dev-otp")
     buffer_out = io.StringIO()
     buffer_err = io.StringIO()
     with contextlib.redirect_stdout(buffer_out), contextlib.redirect_stderr(
@@ -1067,7 +1065,7 @@ def test_dev_login_signs_in_against_a_seeded_database_and_me_returns_the_person(
     assert expected_vertical in person["vertical_ids"]
 
 
-def test_dev_otp_refuses_a_database_with_a_real_discord_id(
+def test_dev_login_is_disabled_by_default(
     tmp_path: Path,
 ) -> None:
     from tests.api_fixtures import seed_database
@@ -1075,14 +1073,17 @@ def test_dev_otp_refuses_a_database_with_a_real_discord_id(
     database = tmp_path / "real.db"
     seed_database(database)
 
-    code, recorder, _out, err = _serve(database)
+    code, recorder, _out, err = _serve(database, dev_login=False)
+    assert code == 0, err
+    from tests.api_fixtures import call
 
-    assert code == 2
-    assert recorder.calls == []
-    assert "fake" in err.lower()
+    response = call(recorder.calls[0][0], "POST", "/auth/dev-login", json_body={
+        "roll_number": "fake-unknown", "secret": "synthetic-dev-login-secret",
+    })
+    assert response.status == 403
 
 
-def test_dev_otp_refuses_in_production_mode(tmp_path: Path) -> None:
+def test_dev_login_refuses_in_production_mode(tmp_path: Path) -> None:
     assert _seed(tmp_path, "prod.db")[0] == 0
 
     code, recorder, _out, err = _serve(
@@ -1094,7 +1095,7 @@ def test_dev_otp_refuses_in_production_mode(tmp_path: Path) -> None:
     assert "production" in err.lower()
 
 
-def test_serve_api_without_dev_otp_keeps_the_existing_behaviour(
+def test_normal_api_boots_without_discord_credentials(
     tmp_path: Path,
 ) -> None:
     from tests.api_fixtures import seed_database
@@ -1102,11 +1103,11 @@ def test_serve_api_without_dev_otp_keeps_the_existing_behaviour(
     database = tmp_path / "normal.db"
     seed_database(database)
 
-    code, recorder, _out, err = _serve(database, dev_otp=False)
+    code, recorder, _out, err = _serve(database, dev_login=False)
 
     assert code == 0
     assert len(recorder.calls) == 1
-    assert "no OTP sender configured" in err
+    assert err == ""
 
 
 # --- hierarchy visibility smoke test ---------------------------------------

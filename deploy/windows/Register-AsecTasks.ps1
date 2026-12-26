@@ -4,13 +4,17 @@ param(
     [PSCredential]$Credential,
     [string]$InstallDirectory = "$env:ProgramFiles\ASEC",
     [string]$EnvironmentFile = "$env:ProgramData\ASEC\asec.env",
+    [string]$Profile,
     [string]$Runner = "$PSScriptRoot\Run-AsecProcess.ps1"
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not (Test-Path -LiteralPath $EnvironmentFile -PathType Leaf)) {
-    throw "ASEC environment file is missing: $EnvironmentFile"
+$deploymentFile = if ($Profile) { $Profile } else { $EnvironmentFile }
+if (-not (Test-Path -LiteralPath $deploymentFile -PathType Leaf)) {
+    throw "ASEC deployment configuration is missing: $deploymentFile"
 }
+$deploymentFile = (Resolve-Path -LiteralPath $deploymentFile).Path
+$configurationArgument = if ($Profile) { '-Profile' } else { '-EnvironmentFile' }
 if (-not (Test-Path -LiteralPath $Runner -PathType Leaf)) {
     throw "ASEC process runner is missing: $Runner"
 }
@@ -36,7 +40,7 @@ if ($PSCmdlet.ShouldProcess('ASEC API and delivery', 'Register two startup tasks
         $password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
         foreach ($command in @('serve-api', 'deliver')) {
             $name = "ASEC-$command"
-            $arguments = "-NoProfile -NonInteractive -File `"$Runner`" -Command $command -InstallDirectory `"$InstallDirectory`" -EnvironmentFile `"$EnvironmentFile`""
+            $arguments = "-NoProfile -NonInteractive -File `"$Runner`" -Command $command -InstallDirectory `"$InstallDirectory`" $configurationArgument `"$deploymentFile`""
             $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arguments
             $task = New-ScheduledTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings
             Register-ScheduledTask -TaskName $name -InputObject $task -User $ServiceAccount -Password $password | Out-Null

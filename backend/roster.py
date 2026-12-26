@@ -14,8 +14,8 @@ Two boundaries are deliberate:
   load is safe to paste into an issue.
 * The load runs in one transaction and refuses a non-empty ``person`` table.
   The MVP loads the roster once into a fresh database; a roster change before
-  the festival means loading into a fresh database (assumption recorded in
-  ``docs/ROSTER.md``).
+  the festival means using the supported volunteer membership workflow;
+  bulk leader imports initialize an edition (see ``docs/DATABASE.md``).
 
 The fake-roster builder is here too so ``seed-fake`` uses the same parser,
 validator and insert path as a real load. Fake Discord ids carry the
@@ -121,6 +121,16 @@ FAKE_VERTICALS: tuple[tuple[int, str], ...] = (
 
 DEFAULT_FAKE_PEOPLE = 24
 MIN_FAKE_PEOPLE = 7
+
+#: Verticals for the complete synthetic "full-fest" testing scenario. The first
+#: three match the legacy fake roster; the fourth adds a second vertical for a
+#: multi-vertical assignment.
+FULL_FEST_VERTICALS: tuple[tuple[int, str], ...] = (
+    (1, "PR"),
+    (2, "ATS"),
+    (3, "Security"),
+    (4, "Logistics"),
+)
 
 
 class RosterError(Exception):
@@ -263,12 +273,18 @@ def validate_roster(
     known_vertical_ids: frozenset[int] | None = None,
     allow_fake_ids: bool = False,
     allow_rounded_discord_id_rows: frozenset[int] = frozenset(),
+    allow_missing_discord: bool = False,
+    allow_missing_phone: bool = False,
 ) -> RosterReport:
     """Read and validate one CSV; never writes and never returns partial rows.
 
     ``known_vertical_ids`` is ``None`` when no database is available (the
     ``roster-check`` preview without ``--db``); the vertical id is then checked
-    for form only. ``allow_fake_ids`` is set only by ``seed-fake``.
+    for form only. ``allow_fake_ids`` is set only by ``seed-fake``. The
+    ``allow_missing_*`` options are used only by the synthetic full-fest
+    testing scenario to represent unlinked Discord identities and a volunteer
+    who still needs phone onboarding; normal roster validation keeps requiring
+    both fields.
     """
     try:
         with Path(path).open("r", encoding="utf-8-sig", newline="") as handle:
@@ -280,6 +296,8 @@ def validate_roster(
         known_vertical_ids=known_vertical_ids,
         allow_fake_ids=allow_fake_ids,
         allow_rounded_discord_id_rows=allow_rounded_discord_id_rows,
+        allow_missing_discord=allow_missing_discord,
+        allow_missing_phone=allow_missing_phone,
     )
 
 
@@ -289,6 +307,8 @@ def validate_roster_text(
     known_vertical_ids: frozenset[int] | None = None,
     allow_fake_ids: bool = False,
     allow_rounded_discord_id_rows: frozenset[int] = frozenset(),
+    allow_missing_discord: bool = False,
+    allow_missing_phone: bool = False,
 ) -> RosterReport:
     """Validate CSV text through the same path as :func:`validate_roster`."""
     return _validate_rows(
@@ -296,6 +316,8 @@ def validate_roster_text(
         known_vertical_ids=known_vertical_ids,
         allow_fake_ids=allow_fake_ids,
         allow_rounded_discord_id_rows=allow_rounded_discord_id_rows,
+        allow_missing_discord=allow_missing_discord,
+        allow_missing_phone=allow_missing_phone,
     )
 
 
@@ -305,6 +327,8 @@ def _validate_rows(
     known_vertical_ids: frozenset[int] | None,
     allow_fake_ids: bool,
     allow_rounded_discord_id_rows: frozenset[int],
+    allow_missing_discord: bool = False,
+    allow_missing_phone: bool = False,
 ) -> RosterReport:
     if not rows:
         return RosterReport(rows=(), issues=(RosterIssue(1, "BAD_HEADER"),))
@@ -334,6 +358,8 @@ def _validate_rows(
             seen_roll=seen_roll,
             seen_phone=seen_phone,
             seen_discord=seen_discord,
+            allow_missing_discord=allow_missing_discord,
+            allow_missing_phone=allow_missing_phone,
         )
         if row is not None:
             parsed.append(row)
@@ -356,6 +382,8 @@ def _parse_row(
     seen_roll: set[str],
     seen_phone: set[str],
     seen_discord: set[str],
+    allow_missing_discord: bool = False,
+    allow_missing_phone: bool = False,
 ) -> RosterRow | None:
     roll_number = cells[0].strip()
     name = cells[1].strip()
@@ -366,7 +394,12 @@ def _parse_row(
     raw_verticals = cells[6].strip()
     raw_active = cells[7].strip()
 
-    if not roll_number or not name or not phone or not raw_role:
+    if (
+        not roll_number
+        or not name
+        or not raw_role
+        or (not phone and not allow_missing_phone)
+    ):
         issues.append(RosterIssue(line, "EMPTY_FIELD"))
     elif not is_valid_roll_number(roll_number):
         issues.append(RosterIssue(line, "BAD_ROLL_NUMBER"))
@@ -384,7 +417,8 @@ def _parse_row(
         issues.append(RosterIssue(line, "BAD_ACTIVE"))
 
     if discord_user_id == "":
-        issues.append(RosterIssue(line, "MISSING_DISCORD"))
+        if not allow_missing_discord:
+            issues.append(RosterIssue(line, "MISSING_DISCORD"))
     elif not _valid_discord_id(discord_user_id, allow_fake_ids=allow_fake_ids):
         issues.append(RosterIssue(line, "BAD_DISCORD_ID"))
     elif _looks_excel_rounded_discord_id(discord_user_id):
@@ -785,8 +819,8 @@ def apply_roster(
                 " VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     row.name,
-                    row.discord_user_id,
-                    row.phone,
+                    row.discord_user_id if row.discord_user_id.strip() else None,
+                    row.phone if row.phone.strip() else None,
                     row.role,
                     1 if row.active else 0,
                     row.roll_number,
@@ -1175,6 +1209,153 @@ def build_fake_roster_csv(people: int = DEFAULT_FAKE_PEOPLE) -> str:
     lines = [",".join(ROSTER_COLUMNS)]
     lines.extend(",".join(row) for row in rows)
     return "\n".join(lines) + "\n"
+
+
+def build_full_fest_roster_csv() -> str:
+    """Build the complete synthetic "full-fest" testing roster.
+
+    Includes Admin, FC, two FCOs, four vertical Heads, two AHs per vertical
+    plus one shared multi-vertical AH, volunteers under every AH plus one
+    shared multi-vertical volunteer, an unlinked Discord identity, and one
+    volunteer with no phone yet (needs phone onboarding). Every value is
+    synthetic; Discord ids use the ``fake-`` prefix accepted only by synthetic
+    seeding.
+    """
+    rows: list[list[str]] = []
+    counter = 0
+
+    def add(
+        roll_prefix: str,
+        name: str,
+        role: str,
+        manager: str,
+        verticals: str,
+        *,
+        discord: bool = True,
+        phone: bool = True,
+    ) -> None:
+        nonlocal counter
+        counter += 1
+        rows.append(
+            [
+                roll_prefix,
+                name,
+                f"{FAKE_DISCORD_PREFIX}WF{counter:04d}" if discord else "",
+                f"+1555{counter:07d}" if phone else "",
+                role,
+                manager,
+                verticals,
+                "1",
+            ]
+        )
+
+    add("fake-FULL-ADMIN", "Synthetic Festival Admin", "Admin", "", "")
+    add("fake-FULL-FC", "Synthetic Festival Chief", "FC", "", "")
+    add(
+        "fake-FULL-FCO-01",
+        "Synthetic Festival Coordinator 01",
+        "FCO",
+        "",
+        "",
+    )
+    add(
+        "fake-FULL-FCO-02",
+        "Synthetic Festival Coordinator 02",
+        "FCO",
+        "",
+        "",
+    )
+
+    verticals = (
+        (1, "PR"),
+        (2, "ATS"),
+        (3, "SEC"),
+        (4, "LOG"),
+    )
+    for vertical_id, code in verticals:
+        add(
+            f"fake-FULL-HEAD-{code}",
+            f"Synthetic {code} Head",
+            "Head",
+            "",
+            str(vertical_id),
+        )
+    for vertical_id, code in verticals:
+        for ah_number in (1, 2):
+            add(
+                f"fake-FULL-AH-{code}-{ah_number:02d}",
+                f"Synthetic {code} AH {ah_number:02d}",
+                "AH",
+                f"fake-FULL-HEAD-{code}",
+                str(vertical_id),
+            )
+    add(
+        "fake-FULL-AH-SHARED",
+        "Synthetic Shared AH",
+        "AH",
+        "fake-FULL-HEAD-PR;fake-FULL-HEAD-LOG",
+        "1;4",
+    )
+    for vertical_id, code in verticals:
+        for ah_number in (1, 2):
+            ah_roll = f"fake-FULL-AH-{code}-{ah_number:02d}"
+            for volunteer_number in (1, 2):
+                roll = f"fake-FULL-VOL-{code}-{ah_number:02d}-{volunteer_number:02d}"
+                add(
+                    roll,
+                    f"Synthetic {code} Volunteer {ah_number:02d}-{volunteer_number:02d}",
+                    "Volunteer",
+                    ah_roll,
+                    str(vertical_id),
+                    # PR volunteer 02-02 has no Discord link (unlinked identity).
+                    discord=not (
+                        vertical_id == 1
+                        and ah_number == 2
+                        and volunteer_number == 2
+                    ),
+                    # ATS volunteer 01-02 has no phone yet (phone onboarding).
+                    phone=not (
+                        vertical_id == 2
+                        and ah_number == 1
+                        and volunteer_number == 2
+                    ),
+                )
+    add(
+        "fake-FULL-VOL-SHARED",
+        "Synthetic Shared Volunteer",
+        "Volunteer",
+        "fake-FULL-AH-SHARED",
+        "1;4",
+    )
+    lines = [",".join(ROSTER_COLUMNS)]
+    lines.extend(",".join(row) for row in rows)
+    return "\n".join(lines) + "\n"
+
+
+def apply_full_fest_roster(connection: sqlite3.Connection) -> RosterReport:
+    """Seed the full-fest verticals and synthetic roster into a fresh database."""
+    text = build_full_fest_roster_csv()
+    known = frozenset(vertical_id for vertical_id, _ in FULL_FEST_VERTICALS)
+    report = validate_roster_text(
+        text,
+        known_vertical_ids=known,
+        allow_fake_ids=True,
+        allow_missing_discord=True,
+        allow_missing_phone=True,
+    )
+    if not report.ok:
+        raise RosterError("the generated full-fest roster did not validate")
+    existing = connection.execute("SELECT COUNT(*) AS n FROM vertical").fetchone()
+    if existing is None or int(existing["n"]) != 0:
+        raise RosterError("the vertical table is not empty")
+    with transaction(connection):
+        for vertical_id, name in FULL_FEST_VERTICALS:
+            connection.execute(
+                "INSERT INTO vertical (id, name) VALUES (?, ?)",
+                (vertical_id, name),
+            )
+        apply_roster(connection, report.rows)
+    return report
 
 
 def seed_fake(

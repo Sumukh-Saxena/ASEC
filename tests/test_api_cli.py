@@ -214,7 +214,7 @@ def test_without_a_bot_token_legacy_otp_route_is_not_registered(
     code, _out, err = _run(capsys, ["serve-api"], _config(database), recorder)
 
     assert code == 0
-    assert "no OTP sender configured" in err
+    assert err == ""
     app = recorder.calls[0][0]
     response = call(app, "POST", "/auth/otp", json_body={"roll_number": VOLUNTEER_ROLL})
     assert response.status == 404
@@ -300,17 +300,13 @@ def test_dev_otp_flag_cannot_restore_the_removed_otp_route(
     assert fc_roll == "fake-FC-01"
 
     recorder = _Recorder()
-    code, out, _err = _run(
+    code, _out, err = _run(
         capsys, ["serve-api", "--dev-otp"], _config(database), recorder
     )
 
-    assert code == 0
-    assert "serving API on 127.0.0.1:8000" in out
-    assert len(recorder.calls) == 1
-    app = recorder.calls[0][0]
-    response = call(app, "POST", "/auth/otp", json_body={"roll_number": fc_roll})
-    assert response.status == 404
-    assert response.json()["error"]["code"] == "NOT_FOUND"
+    assert code == 2
+    assert recorder.calls == []
+    assert "usage: python -m backend serve-api" in err
     assert f"{fc_roll} -> " not in capsys.readouterr().out
 
 

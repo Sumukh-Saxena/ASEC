@@ -103,7 +103,13 @@ from backend.api.serializers import (
 from backend.api.source_rate_limit import consume_source_attempt
 from backend.auth import AuthenticatedPerson
 from backend.db.connection import connect_readonly, transaction
+from backend.db.identity import IdentityError, check_profile_database, read_identity
 from backend.db.migrations import MigrationError, schema_is_current
+from backend.deployment import (
+    ENVIRONMENT_TESTING,
+    is_profile_config,
+    profile_expectation,
+)
 from backend.heartbeat import ProcessName, read_heartbeat
 from backend.review import AssigneeSelection, ProposalEdit
 from backend.tasks import TaskEdit
@@ -512,15 +518,6 @@ def auth_error(error: auth.AuthError) -> ApiError:
     return ApiError("UNAUTHENTICATED")
 
 
-_FORWARDING_HEADERS = (
-    "x-forwarded-for",
-    "forwarded",
-    "x-real-ip",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-)
-
-
 def _is_loopback_client(request: Request) -> bool:
     client = request.client
     if client is None or not client.host:
@@ -532,7 +529,10 @@ def _is_loopback_client(request: Request) -> bool:
 
 
 def _has_forwarding_headers(request: Request) -> bool:
-    return any(header in request.headers for header in _FORWARDING_HEADERS)
+    return any(
+        header in {"forwarded", "x-real-ip"} or header.startswith("x-forwarded-")
+        for header in request.headers
+    )
 
 
 def _consume_source_attempt(
@@ -957,6 +957,19 @@ def dev_login(
     if _has_forwarding_headers(request) or not _is_loopback_client(request):
         raise ApiError("FORBIDDEN")
     with _request_state(request) as state:
+        config = request.app.state.config
+        if is_profile_config(config):
+            profile = profile_expectation(config)
+            if (
+                profile is None
+                or profile.environment != ENVIRONMENT_TESTING
+                or not body.roll_number.strip().lower().startswith("fake-")
+            ):
+                raise ApiError("FORBIDDEN")
+            try:
+                check_profile_database(profile, read_identity(state.connection))
+            except IdentityError as error:
+                raise ApiError("FORBIDDEN") from error
         try:
             session = auth.dev_login(
                 state.connection,
@@ -1154,7 +1167,11 @@ def me(
         )
     if record is None:  # pragma: no cover - authenticate read the same row
         raise ApiError("UNAUTHENTICATED")
-    return {"person": self_person_payload(record, fields)}
+    payload = self_person_payload(record, fields)
+    festival_name = request.app.state.fest_settings.fest_name
+    if festival_name is not None:
+        payload["festival_name"] = festival_name
+    return {"person": payload}
 
 
 @router.post("/me/phone")

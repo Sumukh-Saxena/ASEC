@@ -117,6 +117,8 @@ def test_the_optional_extras_declare_the_owner_pins() -> None:
         "fastapi==0.162.0",
         "uvicorn==0.54.0",
         "cryptography==50.0.2",
+        "google-auth==2.63.1",
+        "requests==2.34.2",
     ]
     assert extras["push"] == [
         "google-auth==2.63.1",
@@ -131,7 +133,10 @@ def test_the_optional_extras_declare_the_owner_pins() -> None:
 def test_ci_installs_the_api_extra() -> None:
     """CI runs the API tests, so it installs the extra they need."""
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert 'pip install -e ".[dev,api]"' in workflow
+    assert (
+        'pip install -e ".[dev,api,push]" -c constraints-api.txt -c constraints-push.txt'
+        in workflow
+    )
 
 
 def _run(code: str) -> subprocess.CompletedProcess[str]:

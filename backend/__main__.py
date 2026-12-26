@@ -38,19 +38,24 @@ from backend.backup import BackupError, backup_database, restore_database
 from backend.cleanup import CleanupError, CleanupNotDueError, run_festival_cleanup
 from backend.config import (
     API_ALLOW_NON_LOOPBACK_KEY,
+    ASEC_BACKUP_DIRECTORY_KEY,
+    ASEC_PROFILE_PATH_KEY,
     DISCORD_BOT_TOKEN_KEY,
+    PUSH_PROVIDER_FCM,
+    PUSH_PROVIDER_OFF,
+    PUSH_PROVIDER_SIMULATED,
     Config,
     ConfigError,
     load_ai_settings,
     load_alert_settings,
     load_api_settings,
-    load_auth_settings,
     load_config,
     load_discord_settings,
     load_festival_id,
     load_idempotency_settings,
     load_notification_settings,
     load_production_flag,
+    load_push_provider,
     load_retention_settings,
     load_sqlite_settings,
     load_worker_settings,
@@ -60,9 +65,21 @@ from backend.db.migrations import MigrationError, apply_migrations, pending_migr
 from backend.delivery_lock import (
     CleanupAlreadyRunning,
     DeliveryAlreadyRunning,
+    ServiceAlreadyRunning,
     WorkerAlreadyRunning,
+    api_service_lock,
     delivery_lock,
     worker_lock,
+)
+from backend.deployment import (
+    ENVIRONMENT_TESTING,
+    LOOPBACK_HOSTS,
+    DeploymentError,
+    init_deployment,
+    is_profile_config,
+    load_deployment_profile,
+    profile_environment,
+    run_doctor,
 )
 from backend.discord_adapter import (
     DiscordAdapterError,
@@ -82,12 +99,17 @@ from backend.fcm_sender import (
 )
 from backend.group_import import GroupImportError, import_groups_from_file
 from backend.ingest import ingest_message
+from backend.lifecycle import (
+    LifecycleError,
+    database_status,
+    import_database,
+    init_database,
+    reset_testing_database,
+    verify_profile_database,
+)
 from backend.logging_setup import setup_logging
 from backend.notification_delivery import (
-    ConsoleOtpSender,
     DeliveryBatch,
-    OtpSender,
-    OtpSenderNotConfigured,
     run_delivery_tick,
 )
 from backend.privacy import (
@@ -115,6 +137,7 @@ from backend.roster import (
     seed_fake,
     validate_roster,
 )
+from backend.simulated_push import SimulatedPushSender
 from backend.system_control import is_delivery_paused
 from backend.verticals import (
     VerticalError,
@@ -157,7 +180,37 @@ _IMPORT_GROUPS_USAGE = (
 
 _SERVE_API_USAGE = (
     "usage: python -m backend serve-api [--host <host>] [--port <port>]"
-    " [--dev-otp]"
+)
+
+_DOCTOR_USAGE = (
+    "usage: python -m backend [--profile <deployment.toml>] doctor"
+)
+
+_DEPLOYMENT_INIT_USAGE = (
+    "usage: python -m backend deployment-init --root <path> --id <edition-id>"
+)
+
+_DB_INIT_USAGE = (
+    "usage: python -m backend --profile <deployment.toml> db-init"
+    " [--adopt-legacy]"
+)
+
+_DB_STATUS_USAGE = (
+    "usage: python -m backend --profile <deployment.toml> db-status"
+)
+
+_DB_IMPORT_USAGE = (
+    "usage: python -m backend --profile <deployment.toml> db-import"
+    " --from <backup> --to <new-path>"
+)
+
+_DB_RESET_USAGE = (
+    "usage: python -m backend --profile <deployment.toml> db-reset"
+    " --confirm <test-edition-id>"
+)
+
+_TEST_SETUP_USAGE = (
+    "usage: python -m backend test-setup --root <testing-dir> [--reset]"
 )
 
 _ROSTER_CHECK_USAGE = (
@@ -234,7 +287,6 @@ _IDEMPOTENCY_HEADER = "Idempotency-Key"
 
 #: Only these literals are treated as loopback; anything else needs the
 #: explicit API_ALLOW_NON_LOOPBACK flag (W2, O12-6).
-_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def _openapi_connection_factory() -> sqlite3.Connection:
@@ -863,7 +915,12 @@ def _run_deliver(
     key is absent, the sender cannot sign one token, or another process owns
     the delivery lock. The process never migrates the database and never
     creates it: ``serve-api`` and ``deliver`` must point at the same already
-    migrated file through ``--db`` or ``ASEC_DB_PATH``.
+    migrated file through the profile database path.
+
+    In managed testing profiles (``ASEC_PUSH_PROVIDER=simulated``) a
+    test-only in-process sender is selected before any FCM secret is required;
+    simulated delivery is refused in production and only accepts a database
+    whose persistent identity is synthetic testing.
     """
     parsed = _parse_live_args(args)
     if parsed is None:
@@ -907,109 +964,44 @@ def _run_deliver(
         alert_settings = load_alert_settings(config)
         sqlite_settings = load_sqlite_settings(config)
         idempotency_settings = load_idempotency_settings(config)
+        provider = load_push_provider(config)
         # Checked before the sender factory so a fake sender cannot hide a
         # missing service account in tests or in a misconfigured deployment.
-        config.require(FCM_SERVICE_ACCOUNT_JSON_KEY)
+        # The simulated provider deliberately loads no FCM secret.
+        if provider == PUSH_PROVIDER_FCM:
+            config.require(FCM_SERVICE_ACCOUNT_JSON_KEY)
+        if provider == PUSH_PROVIDER_SIMULATED and load_production_flag(config):
+            raise ConfigError(
+                "simulated push delivery is disabled when ASEC_PRODUCTION is true"
+            )
     except ConfigError as error:
         print(str(error), file=sys.stderr)
         return 2
+
+    if provider == PUSH_PROVIDER_OFF:
+        print("delivery disabled (provider=off)")
+        return 0
 
     interval = (
         worker_settings.interval_seconds if interval_arg is None else interval_arg
     )
     try:
         with delivery_lock(database):
-            connection = connect(
-                database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
+            return _deliver_with_locks(
+                database=database,
+                config=config,
+                provider=provider,
+                sqlite_settings=sqlite_settings,
+                worker_settings=worker_settings,
+                notification_settings=notification_settings,
+                alert_settings=alert_settings,
+                idempotency_settings=idempotency_settings,
+                interval=interval,
+                once=once,
+                now=now,
+                sleep=sleep,
+                push_sender_factory=push_sender_factory,
             )
-            try:
-                try:
-                    sender = (
-                        FcmPushSender(config=config)
-                        if push_sender_factory is None
-                        else push_sender_factory(config)
-                    )
-                except PushProviderNotConfigured as error:
-                    print(_provider_refusal(error), file=sys.stderr)
-                    return 2
-                except ConfigError as error:
-                    print(str(error), file=sys.stderr)
-                    return 2
-
-                try:
-                    sender.preflight()
-                except PushProviderNotConfigured as error:
-                    print(_provider_refusal(error), file=sys.stderr)
-                    return 2
-
-                # Lazy composition-root import; see tests/test_api_imports.py.
-                from backend.api.idempotency import CleanupThrottle, cleanup_due
-                from backend.heartbeat import write_heartbeat
-
-                cleanup_throttle = CleanupThrottle()
-                delivery_alert_memo = AlertMemo()
-                delivery_alert_sender = LogAlertSender()
-
-                def tick(instant: str) -> None:
-                    if is_delivery_paused(connection):
-                        _print_delivery_counts(DeliveryBatch(0, 0, 0, 0))
-                    else:
-                        _print_delivery_counts(
-                            run_delivery_tick(
-                                connection,
-                                push=sender,
-                                now=instant,
-                                settings=notification_settings,
-                            )
-                        )
-                    try:
-                        run_delivery_failure_alert_pass(
-                            connection,
-                            alert_settings,
-                            now=instant,
-                            sender=delivery_alert_sender,
-                            memo=delivery_alert_memo,
-                        )
-                    except Exception as error:  # noqa: BLE001 - alert must not fail delivery
-                        logger.error(
-                            "delivery failure alert pass failed: %s",
-                            type(error).__name__,
-                        )
-                    # Housekeeping only: bounded and throttled, and it never
-                    # surfaces an error into the tick (NFR-REL-04/05).
-                    cleanup_due(
-                        connection,
-                        now=instant,
-                        throttle=cleanup_throttle,
-                        batch_limit=idempotency_settings.cleanup_batch,
-                    )
-                    write_heartbeat(
-                        database,
-                        process="deliver",
-                        timestamp=now(),
-                        interval_seconds=interval,
-                    )
-
-                if once:
-                    try:
-                        tick(now())
-                    except Exception as error:  # noqa: BLE001 - report type only
-                        logger.error(
-                            "delivery tick failed: %s", type(error).__name__
-                        )
-                        return 2
-                    return 0
-                run_worker(
-                    connection,
-                    tick=tick,
-                    stop_event=_SleepingStop(sleep),
-                    interval_seconds=interval,
-                    backoff_min_seconds=worker_settings.backoff_min_seconds,
-                    backoff_max_seconds=worker_settings.backoff_max_seconds,
-                )
-                return 0
-            finally:
-                connection.close()
     except DeliveryAlreadyRunning:
         print(
             "deliver is already running against this database",
@@ -1018,6 +1010,142 @@ def _run_deliver(
         return 2
     except KeyboardInterrupt:
         return 0
+
+
+def _deliver_with_locks(
+    *,
+    database: str,
+    config: Config,
+    provider: str,
+    sqlite_settings: Any,
+    worker_settings: Any,
+    notification_settings: Any,
+    alert_settings: Any,
+    idempotency_settings: Any,
+    interval: float,
+    once: bool,
+    now: Callable[[], str],
+    sleep: Callable[[float], None],
+    push_sender_factory: Callable[[Config], Any] | None,
+) -> int:
+    connection = connect(
+        database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
+    )
+    try:
+        if is_profile_config(config):
+            try:
+                verify_profile_database(
+                    config, Path(database), require_verifier=False
+                )
+            except LifecycleError as error:
+                print(f"deliver refused: {error}", file=sys.stderr)
+                return 2
+        if provider == PUSH_PROVIDER_SIMULATED:
+            from backend.db.identity import IdentityError, read_identity
+
+            try:
+                identity = read_identity(connection)
+            except IdentityError:
+                identity = None
+            if (
+                identity is None
+                or identity.environment != "testing"
+                or identity.provenance != "synthetic"
+            ):
+                print(
+                    "deliver refused: simulated delivery requires a synthetic"
+                    " testing database",
+                    file=sys.stderr,
+                )
+                return 2
+        try:
+            if push_sender_factory is not None:
+                sender = push_sender_factory(config)
+            elif provider == PUSH_PROVIDER_SIMULATED:
+                sender = SimulatedPushSender(production=False)
+            else:
+                sender = FcmPushSender(config=config)
+        except PushProviderNotConfigured as error:
+            print(_provider_refusal(error), file=sys.stderr)
+            return 2
+        except ConfigError as error:
+            print(str(error), file=sys.stderr)
+            return 2
+
+        try:
+            sender.preflight()
+        except PushProviderNotConfigured as error:
+            print(_provider_refusal(error), file=sys.stderr)
+            return 2
+
+        # Lazy composition-root import; see tests/test_api_imports.py.
+        from backend.api.idempotency import CleanupThrottle, cleanup_due
+        from backend.heartbeat import write_heartbeat
+
+        cleanup_throttle = CleanupThrottle()
+        delivery_alert_memo = AlertMemo()
+        delivery_alert_sender = LogAlertSender()
+
+        def tick(instant: str) -> None:
+            if is_delivery_paused(connection):
+                _print_delivery_counts(DeliveryBatch(0, 0, 0, 0))
+            else:
+                _print_delivery_counts(
+                    run_delivery_tick(
+                        connection,
+                        push=sender,
+                        now=instant,
+                        settings=notification_settings,
+                    )
+                )
+            try:
+                run_delivery_failure_alert_pass(
+                    connection,
+                    alert_settings,
+                    now=instant,
+                    sender=delivery_alert_sender,
+                    memo=delivery_alert_memo,
+                )
+            except Exception as error:  # noqa: BLE001 - alert must not fail delivery
+                logger.error(
+                    "delivery failure alert pass failed: %s",
+                    type(error).__name__,
+                )
+            # Housekeeping only: bounded and throttled, and it never
+            # surfaces an error into the tick (NFR-REL-04/05).
+            cleanup_due(
+                connection,
+                now=instant,
+                throttle=cleanup_throttle,
+                batch_limit=idempotency_settings.cleanup_batch,
+            )
+            write_heartbeat(
+                database,
+                process="deliver",
+                timestamp=now(),
+                interval_seconds=interval,
+            )
+
+        if once:
+            try:
+                tick(now())
+            except Exception as error:  # noqa: BLE001 - report type only
+                logger.error(
+                    "delivery tick failed: %s", type(error).__name__
+                )
+                return 2
+            return 0
+        run_worker(
+            connection,
+            tick=tick,
+            stop_event=_SleepingStop(sleep),
+            interval_seconds=interval,
+            backoff_min_seconds=worker_settings.backoff_min_seconds,
+            backoff_max_seconds=worker_settings.backoff_max_seconds,
+        )
+        return 0
+    finally:
+        connection.close()
 
 
 def _parse_import_groups_args(
@@ -1094,10 +1222,9 @@ def _utc_now() -> str:
 
 def _parse_serve_api_args(
     args: Sequence[str],
-) -> tuple[str | None, int | None, bool] | None:
+) -> tuple[str | None, int | None] | None:
     host: str | None = None
     port: int | None = None
-    dev_otp = False
     index = 0
     while index < len(args):
         option = args[index]
@@ -1119,61 +1246,8 @@ def _parse_serve_api_args(
                 port = parsed
             index += 2
             continue
-        if option == "--dev-otp":
-            dev_otp = True
-            index += 1
-            continue
         return None
-    return host, port, dev_otp
-
-
-def _configured_otp_sender(config: Config) -> OtpSender | None:
-    """Build the production OTP DM sender, or report that none is configured.
-
-    The token is read only through :meth:`Config.require`, which the sender
-    calls; nothing here prints or returns it. Without a token, sign-in still
-    answers normally and the private ledger records SENDER_UNCONFIGURED.
-    """
-    token = config.get(DISCORD_BOT_TOKEN_KEY)
-    if token is None or token.strip() == "":
-        print(
-            "warning: no OTP sender configured; sign-in requests will not"
-            " deliver a DM",
-            file=sys.stderr,
-        )
-        return None
-    from backend.discord_adapter import UrllibTransport
-    from backend.notification_delivery import DiscordDmOtpSender
-
-    return DiscordDmOtpSender(
-        config=config,
-        transport=UrllibTransport(),
-        max_wait_seconds=min(load_auth_settings(config).otp_ttl_seconds, 8),
-    )
-
-
-def _console_otp_sender(
-    database: str, *, config: Config, busy_timeout_ms: int
-) -> ConsoleOtpSender:
-    """Build the console sender only for a roster whose Discord ids are fake.
-
-    Every person with a Discord id is passed, active or not, so a single real id
-    refuses construction. The production switch is checked by the sender.
-    """
-    connection = connect(database, busy_timeout_ms=busy_timeout_ms)
-    try:
-        people = [
-            (str(row["roll_number"]), str(row["discord_user_id"]))
-            for row in connection.execute(
-                "SELECT roll_number, discord_user_id FROM person"
-                " WHERE discord_user_id IS NOT NULL ORDER BY id"
-            ).fetchall()
-        ]
-    finally:
-        connection.close()
-    return ConsoleOtpSender(
-        production=load_production_flag(config), people=people
-    )
+    return host, port
 
 
 def _serve_with_uvicorn(app: object, host: str, port: int) -> None:
@@ -1193,7 +1267,7 @@ def _run_serve_api(
     if parsed is None:
         print(_SERVE_API_USAGE, file=sys.stderr)
         return 2
-    host_arg, port_arg, dev_otp = parsed
+    host_arg, port_arg = parsed
     try:
         setup_logging(config)
         api_settings = load_api_settings(config)
@@ -1203,7 +1277,10 @@ def _run_serve_api(
         return 2
     host = api_settings.host if host_arg is None else host_arg
     port = api_settings.port if port_arg is None else port_arg
-    if host not in _LOOPBACK_HOSTS and not api_settings.allow_non_loopback:
+    if host not in LOOPBACK_HOSTS and profile_environment(config) == ENVIRONMENT_TESTING:
+        print("testing profiles must bind exclusively to loopback", file=sys.stderr)
+        return 2
+    if host not in LOOPBACK_HOSTS and not api_settings.allow_non_loopback:
         print(
             f"refusing to bind {host}: set {API_ALLOW_NON_LOOPBACK_KEY} to allow"
             " a non-loopback address",
@@ -1225,27 +1302,10 @@ def _run_serve_api(
             file=sys.stderr,
         )
         return 2
-
     def open_connection() -> sqlite3.Connection:
         return connect(
             database, busy_timeout_ms=sqlite_settings.busy_timeout_ms
         )
-
-    if dev_otp:
-        try:
-            sender: OtpSender | None = _console_otp_sender(
-                database,
-                config=config,
-                busy_timeout_ms=sqlite_settings.busy_timeout_ms,
-            )
-        except OtpSenderNotConfigured as error:
-            print(f"serve-api --dev-otp refused: {error}", file=sys.stderr)
-            return 2
-        except (ConfigError, sqlite3.Error) as error:
-            print(f"serve-api --dev-otp refused: {error}", file=sys.stderr)
-            return 2
-    else:
-        sender = _configured_otp_sender(config)
 
     try:
         from backend.api import ApiConfigurationError, create_app
@@ -1254,14 +1314,25 @@ def _run_serve_api(
             connection_factory=open_connection,
             now=_utc_now,
             config=config,
-            otp_sender=sender,
         )
     except (ConfigError, ApiConfigurationError) as error:
         print(str(error), file=sys.stderr)
         return 2
-    print(f"serving API on {host}:{port}")
     try:
-        serve(app, host, port)
+        with api_service_lock(database):
+            if is_profile_config(config):
+                verify_profile_database(config, Path(database), require_verifier=True)
+            print(f"serving API on {host}:{port}")
+            serve(app, host, port)
+    except LifecycleError as error:
+        print(f"serve-api refused: {error}", file=sys.stderr)
+        return 2
+    except ServiceAlreadyRunning:
+        print(
+            "serve-api is already running against this database",
+            file=sys.stderr,
+        )
+        return 2
     except KeyboardInterrupt:
         return 0
     return 0
@@ -1362,14 +1433,23 @@ def _run_backup(args: Sequence[str], *, config: Config) -> int:
     parsed = _parse_cli_options(
         args, values=frozenset({"--dest", "--keep"}), flags=frozenset({"--dry-run"})
     )
-    if parsed is None or "--dest" not in parsed[0]:
+    profile_path = config.get(ASEC_PROFILE_PATH_KEY)
+    default_destination = config.get(ASEC_BACKUP_DIRECTORY_KEY) if profile_path else None
+    if parsed is None or ("--dest" not in parsed[0] and not default_destination):
         print(
             "usage: python -m backend backup --dest <dir> [--keep N] [--dry-run]",
             file=sys.stderr,
         )
         return 2
     values, flags = parsed
-    destination = values["--dest"]
+    destination = values.get("--dest") or default_destination
+    if destination is None:
+        return 2
+    if profile_path is not None and profile_path.strip() != "":
+        if not Path(destination).is_absolute():
+            destination = str(
+                (Path(profile_path).resolve().parent / destination).resolve()
+            )
     keep_text = values.get("--keep")
     raw_keep: int | None = None
     if keep_text is not None:
@@ -1383,10 +1463,12 @@ def _run_backup(args: Sequence[str], *, config: Config) -> int:
         print(f"backup requires {PRODUCTION_DB_PATH_KEY}", file=sys.stderr)
         return 2
     try:
+        if profile_path:
+            verify_profile_database(config, Path(database.strip()))
         result = backup_database(
             database.strip(), destination, keep=raw_keep, dry_run="--dry-run" in flags
         )
-    except (BackupError, OSError, sqlite3.Error) as error:
+    except (BackupError, LifecycleError, OSError, sqlite3.Error) as error:
         print(f"backup failed: {error}", file=sys.stderr)
         return 1
     if result.path is not None:
@@ -1464,13 +1546,26 @@ def _run_restore(args: Sequence[str]) -> int:
         )
         return 2
     source, target = parsed[0]["--from"], parsed[0]["--to"]
+
+    def ensure_legacy(candidate: Path) -> None:
+        from contextlib import closing
+
+        from backend.db.identity import IdentityError, read_identity
+
+        with closing(sqlite3.connect(candidate.as_uri() + "?mode=ro", uri=True)) as db:
+            try:
+                if read_identity(db) is not None:
+                    raise BackupError("managed backup requires --profile <profile> db-import")
+            except IdentityError as error:
+                raise BackupError("database identity is invalid") from error
+
     try:
-        restored = restore_database(source, target)
+        restored = restore_database(source, target, prepare=ensure_legacy)
     except (BackupError, OSError, sqlite3.Error) as error:
         print(f"restore failed: {error}", file=sys.stderr)
         return 1
     print(f"verified restore created: {restored}")
-    print("Manual swap: stop the API and workers, update ASEC_DB_PATH to this path, then restart.")
+    print("Legacy copy created for offline inspection or managed adoption and import.")
     print("Keep the previous database and backup until the restored service is verified.")
     return 0
 
@@ -2233,6 +2328,181 @@ def _run_demo_pipeline(args: Sequence[str], *, config: Config) -> int:
     return 0
 
 
+def _run_deployment_init(args: Sequence[str]) -> int:
+    parsed = _parse_cli_options(
+        args, values=frozenset({"--root", "--id"})
+    )
+    if parsed is None or set(parsed[0]) != {"--root", "--id"}:
+        print(_DEPLOYMENT_INIT_USAGE, file=sys.stderr)
+        return 2
+    values, _flags = parsed
+    try:
+        created = init_deployment(values["--root"], values["--id"])
+    except DeploymentError as error:
+        print(f"deployment-init failed: {error}", file=sys.stderr)
+        return 2
+    except OSError:
+        print("deployment-init failed: files could not be written", file=sys.stderr)
+        return 1
+    print(f"deployment-init: created {len(created)} path(s)")
+    for path in created:
+        print(f"  {path}")
+    print(
+        "Next: fill profile values, place public/shared Firebase files outside"
+        " the repository, fill secrets.env, then run db-init and doctor."
+    )
+    return 0
+
+
+def _run_db_init(args: Sequence[str], *, profile: Any) -> int:
+    parsed = _parse_cli_options(args, values=frozenset(), flags=frozenset({"--adopt-legacy"}))
+    if parsed is None or parsed[0]:
+        print(_DB_INIT_USAGE, file=sys.stderr)
+        return 2
+    adopt = "--adopt-legacy" in parsed[1]
+    try:
+        result = init_database(profile, adopt_legacy=adopt)
+    except LifecycleError as error:
+        print(f"db-init failed: {error}", file=sys.stderr)
+        return 1
+    print(f"database={result.database}")
+    print(
+        f"edition_id={result.edition_id} environment={result.environment}"
+        f" provenance={result.provenance}"
+    )
+    print(f"instance_id={result.instance_id}")
+    print(
+        "migrations="
+        + (",".join(map(str, result.applied)) if result.applied else "none")
+    )
+    if result.backup_path is not None:
+        print(f"verified_backup={result.backup_path}")
+    return 0
+
+
+def _run_db_status(args: Sequence[str], *, profile: Any) -> int:
+    if list(args) != []:
+        print(_DB_STATUS_USAGE, file=sys.stderr)
+        return 2
+    ok, details = database_status(profile)
+    print(f"database={details.get('database')}")
+    print(f"exists={'yes' if details.get('exists') else 'no'}")
+    if not details.get("exists"):
+        return 1
+    print(f"schema_current={'yes' if details.get('schema_current') else 'no'}")
+    print(f"pending_migrations={details.get('pending_migrations', -1)}")
+    identity = details.get("identity")
+    if isinstance(identity, dict):
+        print(
+            f"edition_id={identity['edition_id']}"
+            f" environment={identity['environment']}"
+            f" provenance={identity['provenance']}"
+        )
+        print(f"instance_id={identity['instance_id']}")
+    else:
+        print("identity=missing")
+    print(f"matches_profile={'yes' if details.get('matches_profile') else 'no'}")
+    if details.get("mismatch"):
+        print(f"mismatch={details['mismatch']}")
+    paused = details.get("delivery_paused")
+    if paused is None:
+        print("delivery_paused=unknown")
+    else:
+        print(f"delivery_paused={'yes' if paused else 'no'}")
+    return 0 if ok else 1
+
+
+def _run_db_import(args: Sequence[str], *, profile: Any) -> int:
+    parsed = _parse_cli_options(
+        args, values=frozenset({"--from", "--to"})
+    )
+    if parsed is None or set(parsed[0]) != {"--from", "--to"} or parsed[1]:
+        print(_DB_IMPORT_USAGE, file=sys.stderr)
+        return 2
+    values, _flags = parsed
+    source = Path(values["--from"])
+    if not source.is_absolute():
+        source = profile.root / source
+    destination = Path(values["--to"])
+    if not destination.is_absolute():
+        destination = profile.root / destination
+    try:
+        result = import_database(
+            profile,
+            source=source.resolve(),
+            destination=destination.resolve(),
+        )
+    except LifecycleError as error:
+        print(f"db-import failed: {error}", file=sys.stderr)
+        return 1
+    print(f"destination={result.destination}")
+    print(
+        f"edition_id={result.edition_id} environment={result.environment}"
+        f" provenance={result.provenance}"
+    )
+    print(
+        f"sessions_revoked={result.sessions_revoked}"
+        f" endpoints_deactivated={result.endpoints_deactivated}"
+        f" oauth_states_consumed={result.oauth_states_consumed}"
+        f" otp_challenges_consumed={result.otp_challenges_consumed}"
+    )
+    print(
+        "delivery_paused=yes"
+        if result.delivery_paused
+        else "delivery_paused=no"
+    )
+    print(
+        "Review the restored data, then update the profile database.path"
+        " and resume delivery only after approval."
+    )
+    return 0
+
+
+def _run_db_reset(args: Sequence[str], *, profile: Any) -> int:
+    parsed = _parse_cli_options(args, values=frozenset({"--confirm"}))
+    if parsed is None or set(parsed[0]) != {"--confirm"} or parsed[1]:
+        print(_DB_RESET_USAGE, file=sys.stderr)
+        return 2
+    try:
+        result = reset_testing_database(
+            profile, confirm=parsed[0]["--confirm"]
+        )
+    except LifecycleError as error:
+        print(f"db-reset failed: {error}", file=sys.stderr)
+        return 1
+    print(f"reset database={result.database}")
+    print(
+        f"edition_id={result.edition_id} instance_id={result.instance_id}"
+        f" people={result.people}"
+    )
+    print("delivery_paused=no")
+    return 0
+
+
+def _run_test_setup(args: Sequence[str]) -> int:
+    from backend.testing_env import TestSetupError, run_test_setup
+
+    parsed = _parse_cli_options(
+        args,
+        values=frozenset({"--root"}),
+        flags=frozenset({"--reset"}),
+    )
+    if parsed is None or set(parsed[0]) != {"--root"}:
+        print(_TEST_SETUP_USAGE, file=sys.stderr)
+        return 2
+    values, flags = parsed
+    try:
+        instructions = run_test_setup(
+            values["--root"], reset="--reset" in flags
+        )
+    except TestSetupError as error:
+        print(f"test-setup failed: {error}", file=sys.stderr)
+        return 2
+    for line in instructions:
+        print(line)
+    return 0
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -2244,8 +2514,77 @@ def main(
     push_sender_factory: Callable[[Config], Any] | None = None,
 ) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    profile: Any = None
+    profile_path: str | None = None
+    if args and args[0] == "--profile":
+        if len(args) < 3 or args[1].startswith("--") or args[1].strip() == "":
+            print(
+                "usage: python -m backend --profile <deployment.toml> <command>",
+                file=sys.stderr,
+            )
+            return 2
+        profile_path = args[1]
+        args = args[2:]
+        if args and args[0] == "doctor":
+            if len(args) != 1:
+                print(_DOCTOR_USAGE, file=sys.stderr)
+                return 2
+            return run_doctor(profile_path)
+        try:
+            profile = load_deployment_profile(profile_path)
+        except (DeploymentError, ConfigError) as error:
+            print(f"deployment profile error: {error}", file=sys.stderr)
+            return 2
+        config = profile.config
+    elif args and args[0] == "doctor":
+        if len(args) == 3 and args[1] == "--profile":
+            return run_doctor(args[2])
+        print(_DOCTOR_USAGE, file=sys.stderr)
+        return 2
     if args == ["--version"]:
         print(__version__)
+        return 0
+    if args and args[0] == "deployment-init":
+        return _run_deployment_init(args[1:])
+    if args and args[0] == "test-setup":
+        return _run_test_setup(args[1:])
+    if args and args[0] == "db-init":
+        if profile is None:
+            print(_DB_INIT_USAGE, file=sys.stderr)
+            return 2
+        return _run_db_init(args[1:], profile=profile)
+    if args and args[0] == "db-status":
+        if profile is None:
+            print(_DB_STATUS_USAGE, file=sys.stderr)
+            return 2
+        return _run_db_status(args[1:], profile=profile)
+    if args and args[0] == "db-import":
+        if profile is None:
+            print(_DB_IMPORT_USAGE, file=sys.stderr)
+            return 2
+        return _run_db_import(args[1:], profile=profile)
+    if args and args[0] == "db-reset":
+        if profile is None:
+            print(_DB_RESET_USAGE, file=sys.stderr)
+            return 2
+        return _run_db_reset(args[1:], profile=profile)
+    if args and args[0] == "android-config":
+        if profile is None or len(args) != 3 or args[1] != "--to":
+            print("usage: python -m backend --profile <profile> android-config --to <file>",
+                  file=sys.stderr)
+            return 2
+        from backend.android_config import export_android_config
+        from backend.db.identity import IdentityError
+
+        try:
+            export_android_config(profile, Path(args[2]))
+        except (LifecycleError, IdentityError, ValueError) as error:
+            print(f"Android config refused: {error}", file=sys.stderr)
+            return 2
+        except (OSError, sqlite3.Error):
+            print("Android config could not be exported to a new file", file=sys.stderr)
+            return 2
+        print("Exported public Android settings")
         return 0
     if args and args[0] == "discord-smoke":
         return _run_discord_smoke(
@@ -2254,6 +2593,14 @@ def main(
             transport=transport,
         )
     if args and args[0] == "run-live":
+        if profile is not None:
+            print(
+                "run-live is disabled in managed deployment profiles: the AI"
+                " layer and live Discord ingestion are dormant in the MVP"
+                " deployment",
+                file=sys.stderr,
+            )
+            return 2
         return _run_live(
             args[1:],
             config=load_config() if config is None else config,
@@ -2342,10 +2689,12 @@ def main(
     if args and args[0] == "openapi":
         return _run_openapi(args[1:])
     print(
-        "ASEC backend (Phase 0). Use --version, 'discord-smoke', 'run-live',"
-        " 'deliver', 'import-groups', 'roster-check', 'roster-load',"
-        " 'roster-correct', 'vertical-load', 'seed-fake', 'demo-pipeline',"
-        " 'serve-api', 'export' 'backup', 'restore', 'migrate' or 'openapi'.",
+        "ASEC backend. Use --version, --profile <deployment.toml>,"
+        " 'deployment-init', 'test-setup', 'doctor', 'db-init', 'db-status',"
+        " 'db-import', 'db-reset', 'serve-api', 'deliver', 'backup',"
+        " 'restore', 'migrate', 'roster-check', 'roster-load',"
+        " 'roster-correct', 'vertical-load', 'export', 'openapi' or"
+        " 'discord-smoke'.",
         file=sys.stderr,
     )
     return 2

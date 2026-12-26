@@ -31,10 +31,13 @@ from typing import Any
 __all__ = [
     "CleanupAlreadyRunning",
     "DeliveryAlreadyRunning",
+    "ServiceAlreadyRunning",
     "WorkerAlreadyRunning",
+    "api_service_lock",
     "cleanup_lock",
     "delivery_lock",
     "lock_path",
+    "service_lock",
     "worker_lock",
 ]
 
@@ -55,6 +58,10 @@ class WorkerAlreadyRunning(Exception):
 
 class CleanupAlreadyRunning(Exception):
     """Another cleanup process already owns the database lock."""
+
+
+class ServiceAlreadyRunning(Exception):
+    """Another ASEC API or delivery process already uses the database."""
 
 
 def lock_path(
@@ -87,7 +94,7 @@ if sys.platform == "win32":
         digest = hashlib.sha256(
             os.path.normcase(str(path)).encode("utf-8")
         ).hexdigest()
-        name = f"Local\\{mutex_prefix}-{digest}"
+        name = f"Global\\{mutex_prefix}-{digest}"
         handle = kernel32.CreateMutexW(None, 0, name)
         if not handle:
             raise error_cls("process is already running")
@@ -177,6 +184,28 @@ def worker_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
         error_cls=WorkerAlreadyRunning,
     ) as path:
         yield path
+
+
+@contextmanager
+def api_service_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
+    """Hold the API process lock without blocking notification delivery."""
+    with _process_lock(
+        database,
+        suffix=".service.lock",
+        mutex_prefix="ASEC-service",
+        error_cls=ServiceAlreadyRunning,
+    ) as path:
+        yield path
+
+
+@contextmanager
+def service_lock(database: str | os.PathLike[str]) -> Iterator[Path]:
+    """Exclude live API, delivery and worker processes during maintenance."""
+    try:
+        with api_service_lock(database) as path, delivery_lock(database), worker_lock(database):
+            yield path
+    except (DeliveryAlreadyRunning, WorkerAlreadyRunning) as error:
+        raise ServiceAlreadyRunning("a service process is already running") from error
 
 
 @contextmanager

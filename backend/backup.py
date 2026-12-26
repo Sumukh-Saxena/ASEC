@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -49,10 +49,28 @@ def _table_counts(connection: sqlite3.Connection) -> dict[str, int]:
     return result
 
 
+def _readonly_uri(path: Path) -> str:
+    """Open a closed database copy read-only without creating WAL sidecars."""
+    uri = path.resolve().as_uri() + "?mode=ro"
+    wal = path.with_name(path.name + "-wal")
+    shm = path.with_name(path.name + "-shm")
+    if not wal.exists() and not shm.exists():
+        uri += "&immutable=1"
+    return uri
+
+
+def _remove_sidecars(path: Path) -> None:
+    for suffix in ("-wal", "-shm"):
+        try:
+            path.with_name(path.name + suffix).unlink()
+        except OSError:
+            pass
+
+
 def _verify(path: Path, expected: dict[str, int] | None = None) -> dict[str, int]:
     if not path.is_file():
         raise BackupError("database copy is missing")
-    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    connection = sqlite3.connect(_readonly_uri(path), uri=True)
     try:
         checks = [str(row[0]) for row in connection.execute("PRAGMA integrity_check")]
         if checks != ["ok"]:
@@ -269,7 +287,12 @@ def backup_database(
             # the mismatch disables future pruning until operator reconciliation.
 
 
-def restore_database(backup: str | Path, target: str | Path) -> Path:
+def restore_database(
+    backup: str | Path,
+    target: str | Path,
+    *,
+    prepare: Callable[[Path], None] | None = None,
+) -> Path:
     """Verify and atomically publish a restored copy to a new path."""
     source = Path(backup).resolve(strict=True)
     _verify(source)
@@ -284,12 +307,17 @@ def restore_database(backup: str | Path, target: str | Path) -> Path:
     source_conn: sqlite3.Connection | None = None
     target_conn: sqlite3.Connection | None = None
     try:
-        source_conn = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=5)
+        source_conn = sqlite3.connect(_readonly_uri(source), uri=True, timeout=5)
         target_conn = sqlite3.connect(temporary)
         source_conn.backup(target_conn)
         target_conn.close()
         target_conn = None
-        _verify(temporary, _verify(source))
+        counts = _verify(source)
+        _verify(temporary, counts)
+        if prepare is not None:
+            prepare(temporary)
+            _verify(temporary)
+        _remove_sidecars(temporary)
         _publish_no_replace(temporary, destination)
         return destination
     except BackupError:
@@ -301,7 +329,9 @@ def restore_database(backup: str | Path, target: str | Path) -> Path:
             target_conn.close()
         if source_conn is not None:
             source_conn.close()
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        for leftover in (temporary,):
+            try:
+                leftover.unlink()
+            except FileNotFoundError:
+                pass
+        _remove_sidecars(temporary)
