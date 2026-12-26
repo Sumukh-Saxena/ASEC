@@ -45,9 +45,16 @@ from backend.notification_events import (
     EVENT_ASSIGNEE_REMOVED_FROM_VERTICAL,
     EVENT_CROSS_VERTICAL_DECISION,
     EVENT_CROSS_VERTICAL_REQUEST,
+    EVENT_DELEGATION_ACCEPTED,
+    EVENT_DELEGATION_CANCELLED,
+    EVENT_DELEGATION_COMPLETED,
+    EVENT_DELEGATION_DENIED,
+    EVENT_DELEGATION_PROGRESS,
+    EVENT_DELEGATION_REASSIGNED,
     EVENT_FCO_COORDINATION_NUDGE,
     EVENT_FCO_ESCALATION_RECEIVED,
     EVENT_FCO_ESCALATION_STATUS_CHANGED,
+    EVENT_FCO_VERTICAL_TASK_CREATED,
     EVENT_FESTIVAL_TASK_ASSIGNED,
     EVENT_FESTIVAL_TASK_STATUS_CHANGED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
@@ -58,6 +65,7 @@ from backend.notification_events import (
     EVENT_TASK_ASSIGNED,
     EVENT_TASK_CANCELLED,
     EVENT_TASK_DECLINED,
+    EVENT_TASK_DELEGATED,
     EVENT_TASK_EDITED,
     EVENT_TASK_REASSIGNED,
     EVENT_VOLUNTEER_SHARED_VERTICAL,
@@ -486,9 +494,8 @@ def _notification_row(
 ) -> sqlite3.Row:
     row = connection.execute(
         "SELECT n.id, n.event_type, n.recipient_person_id, n.dedupe_key, n.proposal_id,"
-        " n.task_id, n.approval_request_id, n.announcement_id,"
-        " n.festival_task_id, n.festival_task_history_id, n.leave_request_id,"
-        " n.subject_person_id,"
+        " n.task_id, n.task_history_id, n.approval_request_id, n.announcement_id,"
+        " n.leave_request_id, n.subject_person_id,"
         " n.delivery_state, n.created_at, r.read_at"
         " FROM notification AS n"
         " LEFT JOIN notification_read AS r ON r.notification_id = n.id"
@@ -560,6 +567,28 @@ def _person_name(connection: sqlite3.Connection, person_id: int) -> str:
     if row is None:
         raise NotificationRenderError(f"person {person_id} is missing")
     return str(row["name"])
+
+
+def _delegation_from_dedupe(
+    connection: sqlite3.Connection, dedupe_key: str
+) -> sqlite3.Row:
+    parts = dedupe_key.split(":")
+    if len(parts) < 5:
+        raise NotificationRenderError("delegation notice has an invalid dedupe key")
+    try:
+        delegation_id = int(parts[2])
+        task_id = int(parts[1])
+    except ValueError as error:
+        raise NotificationRenderError(
+            "delegation notice has an invalid dedupe key"
+        ) from error
+    row = connection.execute(
+        "SELECT * FROM task_delegation WHERE id = ? AND task_id = ?",
+        (delegation_id, task_id),
+    ).fetchone()
+    if row is None:
+        raise NotificationRenderError("delegation notice has no delegation record")
+    return row
 
 
 def _agreement(
@@ -881,55 +910,129 @@ def _render_event(
         )
 
     if event_type == EVENT_FESTIVAL_TASK_ASSIGNED:
-        task = _subject_row(
-            connection, "festival_task", int(row["festival_task_id"])
-        )
-        if recipient_id != int(task["assignee_person_id"]):
+        task = _task_row(connection, int(row["task_id"]))
+        assigned = connection.execute(
+            "SELECT 1 FROM task_assignee WHERE task_id = ? AND person_id = ?",
+            (int(task["id"]), recipient_id),
+        ).fetchone()
+        if assigned is None:
             raise NotificationRenderError(
                 f"festival task notification {int(row['id'])} recipient is not its assignee"
             )
         return (
             "Festival task assigned",
-            f"Festival task assigned to you: {task['description']}",
-            f"/festival-tasks/assigned-to-me/{int(task['id'])}",
+            f"Festival task assigned to you: {_task_description(task)}",
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_FESTIVAL_TASK_STATUS_CHANGED:
-        task = _subject_row(
-            connection, "festival_task", int(row["festival_task_id"])
-        )
-        if recipient_id == int(task["assigner_person_id"]):
-            view = "assigned-by-me"
-        elif recipient_id == int(task["assignee_person_id"]):
-            view = "assigned-to-me"
+        task = _task_row(connection, int(row["task_id"]))
+        if recipient_id == int(task["creator_id"]):
+            pass
         else:
-            raise NotificationRenderError(
-                f"festival task notification {int(row['id'])} recipient is not involved"
-            )
-        history_id = row["festival_task_history_id"]
-        if history_id is None:
-            status = str(task["status"])
-        else:
-            history = connection.execute(
-                "SELECT new_value FROM festival_task_history WHERE id = ?"
-                " AND festival_task_id = ?",
-                (int(history_id), int(task["id"])),
+            involved = connection.execute(
+                "SELECT 1 FROM task_assignee WHERE task_id = ? AND person_id = ?",
+                (int(task["id"]), recipient_id),
             ).fetchone()
-            if history is None:
+            if involved is None:
                 raise NotificationRenderError(
-                    f"festival task notification {int(row['id'])} has no matching history"
+                    f"festival task notification {int(row['id'])} recipient is not involved"
                 )
+        history = None if row["task_history_id"] is None else connection.execute(
+            "SELECT new_value FROM task_history WHERE id = ? AND task_id = ?",
+            (int(row["task_history_id"]), int(task["id"])),
+        ).fetchone()
+        if history is not None:
             status = str(history["new_value"])
+        elif str(task["cancellation"]) == "CANCELLED":
+            status = "CANCELLED"
+        else:
+            assignment = connection.execute(
+                "SELECT work_status FROM task_assignee WHERE task_id = ? ORDER BY id LIMIT 1",
+                (int(task["id"]),),
+            ).fetchone()
+            status = "NOT_STARTED" if assignment is None else str(assignment["work_status"])
         if status == "CANCELLED":
             return (
                 "Festival task cancelled",
-                f"Festival task cancelled: {task['description']}",
-                f"/festival-tasks/{view}/{int(task['id'])}",
+                f"Festival task cancelled: {_task_description(task)}",
+                f"/tasks/{int(task['id'])}",
             )
         return (
             "Festival task updated",
-            f"Festival task {status}: {task['description']}",
-            f"/festival-tasks/{view}/{int(task['id'])}",
+            f"Festival task {status}: {_task_description(task)}",
+            f"/tasks/{int(task['id'])}",
+        )
+
+    if event_type == EVENT_FCO_VERTICAL_TASK_CREATED:
+        task = _task_row(connection, int(row["task_id"]))
+        actor = _person_name(connection, int(task["creator_id"]))
+        return (
+            "Task created in your vertical",
+            f"FCO {actor} created a task in your vertical: {_task_description(task)}",
+            f"/tasks/{int(task['id'])}",
+        )
+
+    if event_type in (
+        EVENT_TASK_DELEGATED,
+        EVENT_DELEGATION_ACCEPTED,
+        EVENT_DELEGATION_DENIED,
+        EVENT_DELEGATION_PROGRESS,
+        EVENT_DELEGATION_COMPLETED,
+        EVENT_DELEGATION_CANCELLED,
+        EVENT_DELEGATION_REASSIGNED,
+    ):
+        task = _task_row(connection, int(row["task_id"]))
+        delegation = _delegation_from_dedupe(connection, str(row["dedupe_key"]))
+        actor_name = _person_name(
+            connection,
+            int(delegation["delegated_by_person_id"])
+            if event_type == EVENT_TASK_DELEGATED
+            else int(delegation["delegated_to_person_id"]),
+        )
+        target_name = _person_name(
+            connection, int(delegation["delegated_to_person_id"])
+        )
+        if event_type in (EVENT_TASK_DELEGATED, EVENT_DELEGATION_REASSIGNED):
+            prefix = (
+                "Delegated work reassigned to you"
+                if event_type == EVENT_DELEGATION_REASSIGNED
+                else "Task delegated to you"
+            )
+            return (
+                "Delegated task" if event_type == EVENT_TASK_DELEGATED else "Delegation reassigned",
+                f"{prefix}: {_task_description(task)}",
+                f"/tasks/{int(task['id'])}",
+            )
+        if event_type == EVENT_DELEGATION_ACCEPTED:
+            return (
+                "Delegation accepted",
+                f"{actor_name} accepted the delegated work: {_task_description(task)}",
+                f"/tasks/{int(task['id'])}",
+            )
+        if event_type == EVENT_DELEGATION_DENIED:
+            return (
+                "Delegation declined",
+                f"{actor_name} declined the delegated work: {_task_description(task)}",
+                f"/tasks/{int(task['id'])}",
+            )
+        if event_type == EVENT_DELEGATION_PROGRESS:
+            return (
+                "Delegated work updated",
+                f"{actor_name} updated delegated work to {delegation['work_status']}:"
+                f" {_task_description(task)}",
+                f"/tasks/{int(task['id'])}",
+            )
+        if event_type == EVENT_DELEGATION_COMPLETED:
+            return (
+                "Delegated work completed",
+                f"{actor_name} completed delegated work: {_task_description(task)}",
+                f"/tasks/{int(task['id'])}",
+            )
+        return (
+            "Delegation cancelled",
+            f"Delegated work with {target_name} was cancelled: {_task_description(task)}",
+            f"/tasks/{int(task['id'])}",
         )
 
     if event_type == EVENT_VOLUNTEER_SHARED_VERTICAL:

@@ -237,7 +237,7 @@ def test_an_admin_is_refused_the_team_view(harness: ApiHarness) -> None:
 
 
 @pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
-def test_fc_fco_are_denied_by_the_team_service(
+def test_fc_fco_follow_the_vertical_reporting_chain(
     harness: ApiHarness, role: str, person_id: int
 ) -> None:
     connection = connect(harness.database)
@@ -247,9 +247,16 @@ def test_fc_fco_are_denied_by_the_team_service(
             " VALUES (?, ?, ?, ?, 1, ?)",
             (person_id, role, f"ph-{role}", role, f"R-{role}"),
         )
-        with pytest.raises(team.TeamAuthorizationError) as caught:
-            team.team_overview(connection, actor_person_id=person_id)
-        assert caught.value.reason == team.REASON_NOT_VERTICAL
+        heads = team.team_overview(connection, actor_person_id=person_id, vertical_id=1)
+        assert 2 in {member.person_id for member in heads.members}
+        ahs = team.team_members(
+            connection, actor_person_id=person_id, ah_person_id=2, vertical_id=1,
+        )
+        assert 3 in {member.person_id for member in ahs.members}
+        volunteers = team.team_members(
+            connection, actor_person_id=person_id, ah_person_id=3, vertical_id=1,
+        )
+        assert {member.person_id for member in volunteers.members} == {4, 7}
     finally:
         connection.close()
 
@@ -515,7 +522,7 @@ def test_cr3_volunteer_and_admin_are_refused(
     assert _denials(harness) == ["TEAM_PERSON_TASKS_READ"]
 
 
-def test_cr3_fc_and_fco_are_refused(harness: ApiHarness) -> None:
+def test_fc_and_fco_can_inspect_the_same_volunteer(harness: ApiHarness) -> None:
     connection = connect(harness.database)
     try:
         with connection:
@@ -539,12 +546,9 @@ def test_cr3_fc_and_fco_are_refused(harness: ApiHarness) -> None:
     fc = _person_tasks(harness, "R-FC", 4)
     fco = _person_tasks(harness, "R-FCO", 4)
 
-    assert fc.status == 403
-    assert fco.status == 403
-    assert _denials(harness) == [
-        "TEAM_PERSON_TASKS_READ",
-        "TEAM_PERSON_TASKS_READ",
-    ]
+    assert fc.status == fco.status == 200
+    assert fc.json() == fco.json() == {"person_id": 4, "tasks": []}
+    assert _denials(harness) == []
 
 
 def test_cr3_route_is_a_non_matrix_operation(harness: ApiHarness) -> None:
@@ -554,7 +558,7 @@ def test_cr3_route_is_a_non_matrix_operation(harness: ApiHarness) -> None:
     name = ROUTE_OPERATIONS[("GET", "/team/{person_id}/tasks")]
     assert name == "TEAM_PERSON_TASKS_READ"
     assert name in NON_MATRIX_ROUTE_OPERATIONS
-    assert OPERATIONS[name].allowed_roles == frozenset({"Head", "AH"})
+    assert OPERATIONS[name].allowed_roles == frozenset({"FC", "FCO", "Head", "AH"})
 
 
 def test_head_team_and_ah_tasks_payloads_contain_no_volunteer_data(

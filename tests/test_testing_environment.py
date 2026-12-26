@@ -677,7 +677,7 @@ def test_full_fest_role_workflow_on_one_database(
     staged = _db_rows(
         database,
         "SELECT event_type, recipient_person_id FROM notification"
-        " WHERE festival_task_id = ? ORDER BY id",
+        " WHERE task_id = ? ORDER BY id",
         (festival_task_id,),
     )
     event_recipients = {(str(row["event_type"]), int(row["recipient_person_id"])) for row in staged}
@@ -826,7 +826,8 @@ def test_full_fest_role_workflow_on_one_database(
     )
     assert cross["approval_state"] == "PENDING"
     cross_task_id = int(cross["task"]["id"])
-    pending = flow.json("fake-FULL-FCO-01", "GET", "/approvals")
+    assert flow.json("fake-FULL-FCO-01", "GET", "/approvals")["approvals"] == []
+    pending = flow.json("fake-FULL-AH-ATS-01", "GET", "/approvals")
     request = next(
         (
             item
@@ -837,6 +838,16 @@ def test_full_fest_role_workflow_on_one_database(
     )
     assert request is not None
     request_id = int(request["request_id"])
+    refused = flow.call(
+        "fake-FULL-FCO-01", "POST", f"/approvals/{request_id}/decision",
+        json_body={"decision": "APPROVED"},
+    )
+    assert refused.status == 403
+    flow.json(
+        "fake-FULL-AH-PR-01", "POST", "/coordination/escalations", expected=201,
+        json_body={"item_type": "APPROVAL_REQUEST", "item_id": request_id,
+                   "title": "Synthetic explicit escalation"},
+    )
     decided = flow.json(
         "fake-FULL-FCO-01",
         "POST",

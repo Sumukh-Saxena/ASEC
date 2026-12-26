@@ -584,17 +584,20 @@ def test_festival_task_notifications_link_to_the_recipient_view(
     conn: sqlite3.Connection,
 ) -> None:
     conn.execute(
-        "INSERT INTO festival_task"
-        " (id, assigner_person_id, assignee_person_id, description, status,"
-        "  created_at, updated_at)"
-        " VALUES (1, 1, 3, 'Prepare the festival desk', 'NOT_STARTED', ?, ?)",
+        "INSERT INTO task (id, origin, task_type, creator_id, description,"
+        " assignment_mode, created_at, updated_at)"
+        " VALUES (1, 'MANUAL', 'FESTIVAL', 1, 'Prepare the festival desk', 'EXPLICIT', ?, ?)",
         (CREATED_AT, CREATED_AT),
+    )
+    conn.execute(
+        "INSERT INTO task_assignee (task_id, person_id, added_at) VALUES (1, 3, ?)",
+        (CREATED_AT,),
     )
 
     def add_festival_notice(event_type: str, recipient_id: int, key: str) -> int:
         cursor = conn.execute(
             "INSERT INTO notification"
-            " (event_type, recipient_person_id, dedupe_key, festival_task_id,"
+            " (event_type, recipient_person_id, dedupe_key, task_id,"
             "  delivery_state, created_at)"
             " VALUES (?, ?, ?, 1, 'PENDING', ?)",
             (event_type, recipient_id, key, CREATED_AT),
@@ -610,13 +613,13 @@ def test_festival_task_notifications_link_to_the_recipient_view(
     )
 
     assert render_notification(conn, assigned).deep_link == (
-        "/festival-tasks/assigned-to-me/1"
+        "/tasks/1"
     )
     assert render_notification(conn, changed_by_assigner).deep_link == (
-        "/festival-tasks/assigned-by-me/1"
+        "/tasks/1"
     )
     assert render_notification(conn, changed_by_assignee).deep_link == (
-        "/festival-tasks/assigned-to-me/1"
+        "/tasks/1"
     )
 
 

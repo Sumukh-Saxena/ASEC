@@ -75,12 +75,17 @@ def _has_unfinished_tasks(
     connection: sqlite3.Connection, person_id: int, vertical_id: int
 ) -> bool:
     row = connection.execute(
-        "SELECT 1 FROM task_assignee AS a"
+        "WITH assignments AS ("
+        " SELECT task_id, person_id, NULL AS vertical_id, work_status, agreement, cancelled"
+        " FROM task_assignee UNION ALL"
+        " SELECT task_id, delegated_to_person_id, vertical_id, work_status, agreement, cancelled"
+        " FROM task_delegation)"
+        " SELECT 1 FROM assignments AS a"
         " JOIN task AS t ON t.id = a.task_id"
         " WHERE a.person_id = ? AND a.cancelled = 0"
         " AND a.work_status != 'COMPLETED' AND a.agreement != 'DENIED'"
         " AND t.cancellation = 'ACTIVE'"
-        " AND COALESCE(t.responsible_vertical_id, t.source_vertical_id) = ?"
+        " AND COALESCE(a.vertical_id, t.responsible_vertical_id, t.source_vertical_id) = ?"
         " LIMIT 1",
         (person_id, vertical_id),
     ).fetchone()

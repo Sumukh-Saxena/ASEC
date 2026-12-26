@@ -770,7 +770,10 @@ def test_every_domain_route_is_bounded_by_its_matrix_cells() -> None:
         ceiling = _matrix_roles(*operation.matrix_operations)
         if name in {"APPROVAL_LIST", "APPROVAL_READ", "APPROVAL_DECIDE"}:
             ceiling |= {"FCO"}
-        if name == "TASK_CREATE":
+        if name in {"TASK_CREATE", "TASK_LIST", "TASK_VIEW",
+                    "TASK_AGREEMENT", "TASK_STATUS", "TASK_CANCEL"}:
+            ceiling |= {"FC", "FCO"}
+        if name in {"TASK_EDIT", "TASK_REASSIGN"}:
             ceiling |= {"FCO"}
         assert operation.allowed_roles <= ceiling, name
 
@@ -923,7 +926,16 @@ def test_fc_fco_are_limited_to_common_routes_registered_today(
             "PUSH_ENDPOINT_DEACTIVATE",
             "FESTIVAL_ANNOUNCEMENT_FEED",
         }
+        common_allowlist.update({
+            "AH_CONTACT_LOOKUP", "TEAM_READ", "TEAM_MEMBERS_READ", "TEAM_PERSON_TASKS_READ",
+            "TASK_CREATE", "TASK_LIST", "TASK_VIEW", "TASK_AGREEMENT", "TASK_STATUS",
+            "TASK_CANCEL", "TASK_DELEGATE", "TASK_DELEGATION_CANDIDATES", "TASK_DELEGATION_LIST",
+            "MY_DELEGATION_LIST", "TASK_HISTORY", "DELEGATION_VIEW", "DELEGATION_AGREEMENT",
+            "DELEGATION_STATUS", "DELEGATION_CANCEL", "DELEGATION_REASSIGN",
+        })
         fco_allowlist = {
+            "TASK_EDIT",
+            "TASK_REASSIGN",
             "APPROVAL_LIST",
             "APPROVAL_READ",
             "APPROVAL_DECIDE",

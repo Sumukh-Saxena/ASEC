@@ -314,6 +314,13 @@ def test_non_recipient_read_is_denied_and_recorded(
     assert int(denial["actor_person_id"]) == actor
 
 
+def _explicit_escalation(conn: sqlite3.Connection, request_id: int) -> None:
+    festival_escalations.raise_escalation(
+        conn, actor_person_id=AH, item_type="APPROVAL_REQUEST", item_id=request_id,
+        title="Explicit coordination", description=None, now="2026-01-01T10:05:00+00:00",
+    )
+
+
 @pytest.mark.parametrize("role,actor", [("FC", 50), ("FCO", 51)])
 def test_fc_denied_but_fco_can_use_pending_cross_vertical_approval(
     conn: sqlite3.Connection, role: str, actor: int
@@ -342,6 +349,7 @@ def test_fc_denied_but_fco_can_use_pending_cross_vertical_approval(
         assert approvals.get_approval_request(
             conn, request_id, actor_person_id=actor
         ).request_id == request_id
+        _explicit_escalation(conn, request_id)
         result = approvals.decide_request(
             conn, request_id, actor_person_id=actor, decision="APPROVED"
         )
@@ -1050,6 +1058,8 @@ def test_fco_without_verticals_can_read_and_decide_pending_cross_vertical_reques
     _festival_role(conn, FCO, "FCO")
     request_id, task_id = _accept_request(conn)
 
+    assert approvals.list_pending_approvals(conn, actor_person_id=FCO) == ()
+    _explicit_escalation(conn, request_id)
     pending = approvals.list_pending_approvals(conn, actor_person_id=FCO)
     assert [item.request_id for item in pending] == [request_id]
     assert approvals.get_approval_request(
@@ -1108,7 +1118,7 @@ def test_fco_cannot_overwrite_an_existing_target_ah_decision(
     assert (int(row["decided_by"]), str(row["decision"])) == (AH_V2, "DENIED")
     assert conn.execute("SELECT COUNT(*) FROM approval_decision").fetchone()[0] == 1
     assert str(_denials(conn)[-1]["reason"]) == (
-        approvals.REASON_APPROVAL_ROLE_NOT_PERMITTED
+        approvals.REASON_ESCALATION_REQUIRED
     )
 
 
@@ -1280,7 +1290,7 @@ def test_fco_override_reopens_denied_request_with_audit_and_notifications(
     assert late.changed is False
     assert (late.decision, late.decided_by) == ("APPROVED", FCO)
     with pytest.raises(approvals.ApprovalConflictError):
-        approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+        approvals.override_denied_request(conn, request_id, actor_person_id=FCO, message="Again")
 
 
 @pytest.mark.parametrize(
@@ -1336,6 +1346,9 @@ def test_override_requires_denied_state_valid_decision_and_message(
     approvals.decide_request(
         conn, request_id, actor_person_id=AH_V2, decision="DENIED"
     )
+    with pytest.raises(approvals.ApprovalConflictError):
+        approvals.override_denied_request(conn, request_id, actor_person_id=FCO, message="Reason")
+    _explicit_escalation(conn, request_id)
     history_before = _history(conn, task_id)
     with pytest.raises(approvals.InvalidDecisionError):
         approvals.override_denied_request(
@@ -1348,9 +1361,9 @@ def test_override_requires_denied_state_valid_decision_and_message(
     assert str(_decision_rows(conn)[0]["decision"]) == "DENIED"
     assert _history(conn, task_id) == history_before
 
-    approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+    approvals.override_denied_request(conn, request_id, actor_person_id=FCO, message="Reopened")
     with pytest.raises(approvals.ApprovalConflictError):
-        approvals.override_denied_request(conn, request_id, actor_person_id=FCO)
+        approvals.override_denied_request(conn, request_id, actor_person_id=FCO, message="Again")
 
 
 def test_override_of_already_approved_request_cannot_write_a_second_decision(
@@ -1393,6 +1406,7 @@ def test_override_of_already_overridden_request_cannot_write_a_second_decision(
     approvals.decide_request(
         conn, request_id, actor_person_id=AH_V2, decision="DENIED"
     )
+    _explicit_escalation(conn, request_id)
     approvals.override_denied_request(
         conn, request_id, actor_person_id=FCO, message="Reopened once"
     )

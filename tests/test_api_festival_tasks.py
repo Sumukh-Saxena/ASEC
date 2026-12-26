@@ -3,20 +3,27 @@
 Feature scope: SPEC §§4.1 item 6, 4.5, 4.6, 5.8, 8, 10-11; SRS
 FR-AUT-01/02/04/06, FR-TSK-11, FR-NOT-01/04/05/07.
 
-These are festival-level tasks. They deliberately do not create or touch
-vertical ``task``/``task_assignee`` rows, and FC/FCO stay outside every
-vertical-task route.
+The compatibility API shares canonical task and assignment records.
 """
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
 pytest.importorskip("fastapi")
 
 from backend.db.connection import connect  # noqa: E402
+from backend.tasks import (  # noqa: E402
+    DelegationStateError,
+    delegate_task,
+    reassign_delegation,
+    set_delegation_agreement,
+    update_work_status,
+)
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH_ROLL,
@@ -46,6 +53,107 @@ FCO_ROLL = "R-FCO"
 FCO2_ROLL = "R-FCO2"
 HEAD2_ROLL = "R-HEAD2"
 INACTIVE_HEAD_ROLL = "R-INACTIVE-HEAD"
+
+
+def test_canonical_delegation_retains_each_upstream_assignment(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    fc = _headers(harness, FC_ROLL)
+    fco = _headers(harness, FCO_ROLL)
+    head = _headers(harness, HEAD_ROLL)
+    ah = _headers(harness, AH_ROLL)
+    volunteer = _headers(harness, VOLUNTEER_ROLL)
+
+    def post(path: str, headers: dict[str, str], expected: int = 200, **body: object):
+        response = harness.call("POST", path, headers=headers, json_body=body)
+        assert response.status == expected, response.body
+        return response.json()
+
+    task_id = post(
+        "/tasks", fc, 201, task_type="FESTIVAL", assignment_mode="EXPLICIT",
+        description="Prepare festival signage", assignee_person_ids=[FCO_ID],
+    )["task"]["id"]
+    task_path = f"/tasks/{task_id}"
+    post(f"{task_path}/agreement", fco, agreement="ACCEPTED")
+    delegate = f"{task_path}/delegations"
+    candidates = harness.call("GET", f"{delegate}/candidates", headers=fco)
+    assert candidates.status == 200, candidates.body
+    assert 2 in {item["person_id"] for item in candidates.json()["candidates"]}
+    assert INACTIVE_HEAD_ID not in {
+        item["person_id"] for item in candidates.json()["candidates"]
+    }
+    head_id = post(delegate, fco, 201, recipient_person_ids=[2])["delegations"][0]["id"]
+    post(f"/delegations/{head_id}/agreement", head, agreement="ACCEPTED")
+    ah_id = post(
+        delegate, head, 201, recipient_person_ids=[3], source_delegation_id=head_id,
+    )["delegations"][0]["id"]
+    post(f"/delegations/{ah_id}/agreement", ah, agreement="ACCEPTED")
+    body = {"recipient_person_ids": [4], "source_delegation_id": ah_id}
+    retry_headers = {**ah, "Idempotency-Key": "delegate-volunteer-once"}
+    assigned = post(delegate, retry_headers, 201, **body)
+    assert post(delegate, retry_headers, 201, **body) == assigned
+    post(delegate, ah, 409, **body)
+    final = assigned["delegations"][0]
+    assert final["task_id"] == task_id
+    assert final["original_creator_id"] == FC_ID
+    assert final["original_assignee_id"] == FCO_ID
+    assert final["parent_delegation_id"] == ah_id
+    volunteer_path = f"/delegations/{final['id']}"
+    post(f"{volunteer_path}/agreement", volunteer, agreement="ACCEPTED")
+    post(f"{volunteer_path}/status", volunteer, status="IN_PROGRESS")
+    post(f"{task_path}/status", fco, status="IN_PROGRESS")
+    post(f"{task_path}/status", fco, 409, status="COMPLETED")
+    post(f"{volunteer_path}/status", volunteer, status="COMPLETED")
+    for delegation_id, headers in ((ah_id, ah), (head_id, head)):
+        post(f"/delegations/{delegation_id}/status", headers, status="IN_PROGRESS")
+        post(f"/delegations/{delegation_id}/status", headers, status="COMPLETED")
+    post(f"{task_path}/status", fco, status="COMPLETED")
+    rows = query(harness.database, "SELECT id FROM task WHERE id = ?", (task_id,))
+    assert len(rows) == 1
+    receipts = query(
+        harness.database,
+        "SELECT recipient_person_id FROM notification WHERE task_id = ?"
+        " AND event_type = 'DELEGATION_COMPLETED'",
+        (task_id,),
+    )
+    assert {row["recipient_person_id"] for row in receipts} >= {FC_ID, FCO_ID, 2, 3}
+
+
+def test_concurrent_delegations_to_the_same_person_commit_once(tmp_path: Path) -> None:
+    harness = _harness(tmp_path)
+    task_id = make_task(harness.database, creator_id=2)
+    assign(harness.database, task_id, 2, agreement="ACCEPTED")
+    barrier = Barrier(2)
+
+    def attempt() -> str:
+        connection = connect(harness.database)
+        try:
+            barrier.wait(timeout=10)
+            try:
+                delegate_task(connection, task_id, 2, [3])
+            except DelegationStateError as error:
+                return error.code
+            return "COMMITTED"
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        attempts = [executor.submit(attempt) for _ in range(2)]
+        assert sorted(future.result(timeout=20) for future in attempts) == [
+            "COMMITTED", "DUPLICATE_DELEGATION",
+        ]
+    assert count(harness.database, "task_delegation", "task_id = ?", (task_id,)) == 1
+    assert count(harness.database, "notification", "event_type = 'TASK_DELEGATED'") == 1
+    connection = connect(harness.database)
+    try:
+        row = connection.execute("SELECT id FROM task_delegation WHERE task_id = ?", (task_id,))
+        delegation_id = int(row.fetchone()["id"])
+        set_delegation_agreement(connection, delegation_id, 3, "DENIED")
+        update_work_status(connection, task_id, 2, "IN_PROGRESS")
+        update_work_status(connection, task_id, 2, "COMPLETED")
+        with pytest.raises(DelegationStateError, match="SOURCE_COMPLETED"):
+            reassign_delegation(connection, delegation_id, 2, 4)
+    finally:
+        connection.close()
 
 
 def _global_person(
@@ -179,8 +287,12 @@ def _assignees(harness: ApiHarness, roll: str):
 def _festival_task_row(harness: ApiHarness, task_id: int) -> dict[str, object]:
     rows = query(
         harness.database,
-        "SELECT id, assigner_person_id, assignee_person_id, description,"
-        " status, cancellation_reason FROM festival_task WHERE id = ?",
+        "SELECT t.id, t.creator_id AS assigner_person_id, a.person_id AS assignee_person_id,"
+        " t.description, CASE WHEN t.cancellation = 'CANCELLED' THEN t.cancellation"
+        " ELSE a.work_status END AS status,"
+        " (SELECT reason FROM task_history WHERE task_id = t.id"
+        "  AND field_name = 'cancellation' ORDER BY id DESC LIMIT 1) AS cancellation_reason"
+        " FROM task t JOIN task_assignee a ON a.task_id = t.id WHERE t.id = ?",
         (task_id,),
     )
     assert len(rows) == 1
@@ -239,8 +351,9 @@ def test_fc_assigns_to_head_and_fco_with_audit_and_notification(
 
     rows = query(
         harness.database,
-        "SELECT id, assigner_person_id, assignee_person_id, description, status"
-        " FROM festival_task ORDER BY id",
+        "SELECT t.id, t.creator_id AS assigner_person_id, a.person_id AS assignee_person_id,"
+        " t.description, a.work_status AS status FROM task t"
+        " JOIN task_assignee a ON a.task_id = t.id WHERE t.task_type = 'FESTIVAL' ORDER BY t.id",
     )
     assert [dict(row) for row in rows] == [
         {
@@ -261,40 +374,38 @@ def test_fc_assigns_to_head_and_fco_with_audit_and_notification(
 
     history = query(
         harness.database,
-        "SELECT festival_task_id, field_name, old_value, new_value,"
+        "SELECT task_id, field_name, old_value, new_value,"
         " actor_person_id, actor_role, actor_vertical_id"
-        " FROM festival_task_history ORDER BY id",
+        " FROM task_history ORDER BY id",
     )
     assert len(history) == 2
     for row in history:
-        assert row["field_name"] == "status"
+        assert row["field_name"] == "TASK_CREATED"
         assert row["old_value"] is None
-        assert row["new_value"] == "NOT_STARTED"
+        assert row["new_value"] == "ACTIVE"
         assert (row["actor_person_id"], row["actor_role"]) == (FC_ID, "FC")
         assert row["actor_vertical_id"] is None
 
     notifications = query(
         harness.database,
-        "SELECT event_type, recipient_person_id, festival_task_id, task_id,"
+        "SELECT event_type, recipient_person_id, task_id, task_history_id,"
         " delivery_state FROM notification ORDER BY recipient_person_id",
     )
     assert [
-        (row["event_type"], row["recipient_person_id"], row["festival_task_id"],
-         row["task_id"], row["delivery_state"])
+        (row["event_type"], row["recipient_person_id"], row["task_id"],
+         row["delivery_state"])
         for row in notifications
     ] == [
-        ("FESTIVAL_TASK_ASSIGNED", HEAD2_ID, head_payload["id"], None, "PENDING"),
+        ("FESTIVAL_TASK_ASSIGNED", HEAD2_ID, head_payload["id"], "PENDING"),
         (
             "FESTIVAL_TASK_ASSIGNED",
             FCO_ID,
             fco_task.json()["festival_task"]["id"],
-            None,
             "PENDING",
         ),
     ]
-    # Festival tasks are separate from every vertical task and assignment.
-    assert count(harness.database, "task") == baseline_tasks
-    assert count(harness.database, "task_assignee") == 0
+    assert count(harness.database, "task") == baseline_tasks + 2
+    assert count(harness.database, "task_assignee") == 2
 
 
 @pytest.mark.parametrize(
@@ -309,7 +420,7 @@ def test_fc_cannot_assign_to_anyone_but_active_head_or_fco(
     response = _create(harness, FC_ROLL, target)
     assert response.status == 422, response.body
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
-    assert count(harness.database, "festival_task") == 0
+    assert count(harness.database, "task", "task_type = 'FESTIVAL'") == 0
     assert count(harness.database, "notification") == 0
 
 
@@ -323,7 +434,7 @@ def test_only_fc_can_create_or_cancel(tmp_path: Path, roll: str) -> None:
 
     assert _create(harness, roll, HEAD2_ID).status == 403
     assert _cancel(harness, roll, task_id).status == 403
-    assert count(harness.database, "festival_task") == 1
+    assert count(harness.database, "task", "task_type = 'FESTIVAL'") == 1
 
 
 def test_assigned_by_me_returns_only_that_fc_tasks(tmp_path: Path) -> None:
@@ -415,7 +526,7 @@ def test_assignee_advances_own_status_and_notifies_assigning_fc(
     history = query(
         harness.database,
         "SELECT field_name, old_value, new_value, actor_person_id, actor_role"
-        " FROM festival_task_history WHERE festival_task_id = ? ORDER BY id",
+        " FROM task_history WHERE task_id = ? ORDER BY id",
         (task_id,),
     )
     assert [
@@ -423,25 +534,27 @@ def test_assignee_advances_own_status_and_notifies_assigning_fc(
          row["actor_role"])
         for row in history
     ] == [
-        (None, "NOT_STARTED", FC_ID, "FC"),
+        (None, "ACTIVE", FC_ID, "FC"),
+        ("AWAITING", "ACCEPTED", HEAD2_ID, "Head"),
         ("NOT_STARTED", "IN_PROGRESS", HEAD2_ID, "Head"),
         ("IN_PROGRESS", "COMPLETED", HEAD2_ID, "Head"),
     ]
 
     notifications = query(
         harness.database,
-        "SELECT event_type, recipient_person_id, festival_task_id,"
-        " festival_task_history_id"
-        " FROM notification WHERE recipient_person_id = ? ORDER BY id",
+        "SELECT event_type, recipient_person_id, task_id,"
+        " task_history_id"
+        " FROM notification WHERE recipient_person_id = ?"
+        " AND event_type = 'FESTIVAL_TASK_STATUS_CHANGED' ORDER BY id",
         (FC_ID,),
     )
     assert len(notifications) == 2
     assert all(row["event_type"] == "FESTIVAL_TASK_STATUS_CHANGED" for row in notifications)
-    assert all(row["festival_task_id"] == task_id for row in notifications)
-    assert [row["festival_task_history_id"] for row in notifications] == [
+    assert all(row["task_id"] == task_id for row in notifications)
+    assert [row["task_history_id"] for row in notifications] == [
         row["id"] for row in query(
             harness.database,
-            "SELECT id FROM festival_task_history WHERE festival_task_id = ?"
+            "SELECT id FROM task_history WHERE task_id = ?"
             " AND new_value IN ('IN_PROGRESS', 'COMPLETED') ORDER BY id",
             (task_id,),
         )
@@ -528,11 +641,11 @@ def test_fc_cancels_unfinished_own_task_and_notifies_assignee(
     history = query(
         harness.database,
         "SELECT old_value, new_value, actor_person_id, reason"
-        " FROM festival_task_history WHERE festival_task_id = ? ORDER BY id",
+        " FROM task_history WHERE task_id = ? ORDER BY id",
         (task_id,),
     )
     assert (history[-1]["old_value"], history[-1]["new_value"]) == (
-        "NOT_STARTED",
+        "ACTIVE",
         "CANCELLED",
     )
     assert (history[-1]["actor_person_id"], history[-1]["reason"]) == (
@@ -542,7 +655,7 @@ def test_fc_cancels_unfinished_own_task_and_notifies_assignee(
     notifications = query(
         harness.database,
         "SELECT event_type, recipient_person_id FROM notification"
-        " WHERE festival_task_id = ? ORDER BY id",
+        " WHERE task_id = ? ORDER BY id",
         (task_id,),
     )
     assert [
@@ -590,15 +703,15 @@ def test_idempotent_retries_do_not_duplicate_rows_or_notifications(
     second = _create(harness, FC_ROLL, HEAD2_ID, key=key)
     assert second.status == first.status
     assert second.body == first.body
-    assert count(harness.database, "festival_task") == 1
-    assert count(harness.database, "festival_task_history") == 1
+    assert count(harness.database, "task", "task_type = 'FESTIVAL'") == 1
+    assert count(harness.database, "task_history") == 1
     assert count(harness.database, "notification") == 1
 
     task_id = first.json()["festival_task"]["id"]
     cancel_key = "festival-cancel-key-0001"
     assert _cancel(harness, FC_ROLL, task_id, key=cancel_key).status == 200
     assert _cancel(harness, FC_ROLL, task_id, key=cancel_key).status == 200
-    assert count(harness.database, "festival_task_history") == 2
+    assert count(harness.database, "task_history") == 2
     assert count(harness.database, "notification") == 2
 
 
@@ -617,13 +730,13 @@ def test_festival_task_routes_do_not_grant_vertical_task_access(
     vertical_task = make_task(harness.database, creator_id=3)
     assign(harness.database, vertical_task, 4, agreement="AWAITING")
 
-    # FC/FCO still cannot touch vertical tasks; the new routes are separate.
+    # The canonical task route still scopes unrelated vertical tasks.
     for roll in (FC_ROLL, FCO_ROLL):
         assert (
             harness.call(
                 "GET", f"/tasks/{vertical_task}", headers=_headers(harness, roll)
             ).status
-            == 403
+            == 404
         )
         assert (
             harness.call(

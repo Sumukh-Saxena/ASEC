@@ -269,7 +269,7 @@
       },
       "CreateTaskBody": {
         "additionalProperties": false,
-        "description": "``POST /tasks``: direct creation by an AH or Head (owner 2026-12-04).",
+        "description": "``POST /tasks``: direct creation by FC/FCO/Head/AH (owner 2026-12-24).",
         "properties": {
           "affected_vertical_ids": {
             "items": {
@@ -355,22 +355,29 @@
             "title": "Responsible Vertical Id"
           },
           "source_vertical_id": {
-            "minimum": 1.0,
-            "title": "Source Vertical Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Vertical Id"
           },
           "task_type": {
             "default": "INTERNAL",
             "enum": [
               "INTERNAL",
-              "CROSS_VERTICAL"
+              "CROSS_VERTICAL",
+              "FESTIVAL"
             ],
             "title": "Task Type",
             "type": "string"
           }
         },
         "required": [
-          "source_vertical_id",
           "assignment_mode",
           "description"
         ],
@@ -421,6 +428,152 @@
           "reason"
         ],
         "title": "DeclineBody",
+        "type": "object"
+      },
+      "DelegationAgreementBody": {
+        "additionalProperties": false,
+        "description": "``POST /delegations/{id}/agreement``.",
+        "properties": {
+          "agreement": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Agreement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agreement"
+        ],
+        "title": "DelegationAgreementBody",
+        "type": "object"
+      },
+      "DelegationBody": {
+        "additionalProperties": false,
+        "description": "``POST /tasks/{id}/delegations`` (owner 2026-12-24).",
+        "properties": {
+          "client_request_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Request Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "recipient_person_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1,
+            "title": "Recipient Person Ids",
+            "type": "array"
+          },
+          "source_delegation_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Delegation Id"
+          }
+        },
+        "required": [
+          "recipient_person_ids"
+        ],
+        "title": "DelegationBody",
+        "type": "object"
+      },
+      "DelegationCancelBody": {
+        "additionalProperties": false,
+        "description": "``POST /delegations/{id}/cancel``.",
+        "properties": {
+          "reason": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "DelegationCancelBody",
+        "type": "object"
+      },
+      "DelegationReassignBody": {
+        "additionalProperties": false,
+        "description": "``POST /delegations/{id}/reassign``.",
+        "properties": {
+          "client_request_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Request Id"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "recipient_person_id": {
+            "minimum": 1.0,
+            "title": "Recipient Person Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "recipient_person_id"
+        ],
+        "title": "DelegationReassignBody",
+        "type": "object"
+      },
+      "DelegationStatusBody": {
+        "additionalProperties": false,
+        "description": "``POST /delegations/{id}/status``.",
+        "properties": {
+          "status": {
+            "maxLength": 16,
+            "minLength": 1,
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DelegationStatusBody",
         "type": "object"
       },
       "DevLoginBody": {
@@ -2257,6 +2410,275 @@
         "summary": "Volunteer Dashboard"
       }
     },
+    "/delegations": {
+      "get": {
+        "description": "Delegations the caller participates in, as delegator, delegatee or ancestor.",
+        "operationId": "list_my_delegations_endpoint_delegations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_resolved",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Resolved",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List My Delegations Endpoint"
+      }
+    },
+    "/delegations/{delegation_id}": {
+      "get": {
+        "description": "One delegation visible to a task participant.",
+        "operationId": "get_delegation_endpoint_delegations__delegation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "delegation_id",
+            "required": true,
+            "schema": {
+              "title": "Delegation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Delegation Endpoint"
+      }
+    },
+    "/delegations/{delegation_id}/agreement": {
+      "post": {
+        "description": "The delegated recipient accepts or denies the delegation.",
+        "operationId": "set_delegation_agreement_endpoint_delegations__delegation_id__agreement_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "delegation_id",
+            "required": true,
+            "schema": {
+              "title": "Delegation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegationAgreementBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Delegation Agreement Endpoint"
+      }
+    },
+    "/delegations/{delegation_id}/cancel": {
+      "post": {
+        "description": "Cancel a delegation and its unfinished descendants.",
+        "operationId": "cancel_delegation_endpoint_delegations__delegation_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "delegation_id",
+            "required": true,
+            "schema": {
+              "title": "Delegation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegationCancelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Delegation Endpoint"
+      }
+    },
+    "/delegations/{delegation_id}/reassign": {
+      "post": {
+        "description": "Reassign a delegation to another eligible recipient, preserving lineage.",
+        "operationId": "reassign_delegation_endpoint_delegations__delegation_id__reassign_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "delegation_id",
+            "required": true,
+            "schema": {
+              "title": "Delegation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegationReassignBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reassign Delegation Endpoint"
+      }
+    },
+    "/delegations/{delegation_id}/status": {
+      "post": {
+        "description": "The delegated recipient advances the delegated work status.",
+        "operationId": "update_delegation_status_endpoint_delegations__delegation_id__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "delegation_id",
+            "required": true,
+            "schema": {
+              "title": "Delegation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegationStatusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Delegation Status Endpoint"
+      }
+    },
     "/discord/interactions": {
       "post": {
         "description": "OD-F-6 / EIR-06: verified Discord /task slash-command interactions endpoint.",
@@ -3293,6 +3715,27 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "assigned",
+                    "created",
+                    "delegated"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
           }
         ],
         "responses": {
@@ -3369,6 +3812,27 @@
             "schema": {
               "title": "Task Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "assigned",
+                    "created",
+                    "delegated"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
             }
           }
         ],
@@ -3623,6 +4087,186 @@
         "summary": "Decline Task"
       }
     },
+    "/tasks/{task_id}/delegations": {
+      "get": {
+        "description": "Delegation lineage for one visible task.",
+        "operationId": "list_task_delegations_endpoint_tasks__task_id__delegations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Task Delegations Endpoint"
+      },
+      "post": {
+        "description": "Delegate one accepted responsibility (or sub-delegation) to recipients.",
+        "operationId": "create_task_delegation_tasks__task_id__delegations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelegationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Task Delegation"
+      }
+    },
+    "/tasks/{task_id}/delegations/candidates": {
+      "get": {
+        "operationId": "list_delegation_candidates_tasks__task_id__delegations_candidates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_delegation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Delegation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Delegation Candidates Tasks  Task Id  Delegations Candidates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Delegation Candidates"
+      }
+    },
+    "/tasks/{task_id}/history": {
+      "get": {
+        "description": "Ordered history for one visible task (owner 2026-12-24).",
+        "operationId": "get_task_history_tasks__task_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Task History"
+      }
+    },
     "/tasks/{task_id}/reassign": {
       "post": {
         "description": "Add and/or remove assignees (FR-TSK-10/16).",
@@ -3723,6 +4367,25 @@
       "get": {
         "description": "FR-UI-03/04: the caller's own level of the read-only team hierarchy.",
         "operationId": "team_overview_team_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "vertical_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vertical Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3735,6 +4398,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Team Overview"
@@ -3837,6 +4510,23 @@
             "schema": {
               "title": "Person Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vertical_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vertical Id"
             }
           }
         ],
@@ -4058,7 +4748,7 @@
     },
     "/verticals/{vertical_id}/members": {
       "get": {
-        "description": "FCO picker: active AHs and volunteers (name, role, roll number) in one vertical.",
+        "description": "FCO picker: active Heads, AHs and volunteers in one vertical.",
         "operationId": "vertical_member_list_verticals__vertical_id__members_get",
         "parameters": [
           {

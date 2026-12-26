@@ -165,7 +165,8 @@ def test_init_database_writes_identity_and_refuses_overwrite(tmp_path: Path) -> 
     assert result.database == profile.database_path
     assert result.backup_path is None
     assert 51 in result.applied
-    assert result.applied == tuple(range(1, 53))
+    assert result.applied[-1] == 53
+    assert result.applied == tuple(range(1, result.applied[-1] + 1))
 
     connection = connect(profile.database_path)
     try:

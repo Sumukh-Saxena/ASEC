@@ -41,11 +41,14 @@ from backend.authorization import (
 from backend.db.connection import transaction
 from backend.notification_events import (
     EVENT_CROSS_VERTICAL_REQUEST,
+    EVENT_FCO_VERTICAL_TASK_CREATED,
+    EVENT_FESTIVAL_TASK_ASSIGNED,
     EVENT_HEAD_CROSS_VERTICAL_TASK,
     EVENT_OPEN_TASK_AVAILABLE,
     EVENT_PROPOSAL_READY,
     EVENT_TASK_ASSIGNED,
     approval_request_key,
+    festival_task_event_key,
     proposal_ready_key,
     task_assignee_key,
 )
@@ -70,8 +73,8 @@ REASON_NOT_ROLE = "NOT_ROLE"
 REASON_NOT_VERTICAL = "NOT_VERTICAL"
 REASON_INACTIVE = "INACTIVE"
 
-#: Review roles that may create a task directly (owner decision 2026-12-04).
-MANUAL_TASK_ROLES = frozenset({"ah", "head", "fco"})
+#: Roles that may create a task directly (owner decisions 2026-12-04/26).
+MANUAL_TASK_ROLES = frozenset({"fc", "fco", "head", "ah"})
 
 REVIEW_STATES = ("PENDING", "EDITED", "ACCEPTED", "REJECTED")
 TERMINAL_REVIEW_STATES = ("ACCEPTED", "REJECTED")
@@ -793,13 +796,15 @@ def _collapse_assignees(
 def _prepare_assignees(
     connection: sqlite3.Connection,
     selections: tuple[AssigneeSelection, ...],
-    source_vertical_id: int,
+    source_vertical_id: int | None,
 ) -> tuple[EffectiveAssignee, ...]:
     prepared: list[EffectiveAssignee] = []
     for selection in selections:
         if selection.person_id is not None:
             prepared.append(_manual_assignee(connection, selection))
         else:
+            if source_vertical_id is None:
+                raise InvalidEditError("a festival assignee must be selected by ID")
             prepared.append(
                 _resolve_assignee_text(connection, selection.text, source_vertical_id)
             )
@@ -811,8 +816,9 @@ def _sender_role(
     sender_person_id: int | None,
     *,
     allow_fco: bool = False,
+    allow_fc: bool = False,
 ) -> str:
-    """Classify proposal senders; FCO is accepted only for manual task creation."""
+    """Classify proposal senders; FC/FCO are accepted for manual task creation."""
     if sender_person_id is None:
         raise AcceptanceBlockedError("SENDER_ROLE_UNSUPPORTED", ("sender is missing",))
     person = _person_row(connection, sender_person_id)
@@ -825,6 +831,8 @@ def _sender_role(
         return "Head"
     if token == "fco" and allow_fco:
         return "FCO"
+    if token == "fc" and allow_fc:
+        return "FC"
     raise AcceptanceBlockedError(
         "SENDER_ROLE_UNSUPPORTED", (f"sender role {person['role']!r}",)
     )
@@ -836,19 +844,24 @@ def _validate_eligibility(
     *,
     ptype: str,
     sender_role: str,
-    source_vertical_id: int,
+    source_vertical_id: int | None,
+    sender_person_id: int | None = None,
 ) -> None:
-    """A6: active assignee, role pool and vertical pool.
-
-    CR1/CR4 (owner 2026-12-13): a cross-vertical task may target only active
-    AHs of the responsible vertical regardless of the sender's role; a Head's
-    internal task may target own-vertical AHs, while an AH's internal task
-    still targets volunteers only.
-    """
+    """A6: active assignee, role pool and vertical pool (owner 2026-12-26)."""
     if ptype != "TASK":
         return
     pool_vertical = draft.responsible_vertical_id or source_vertical_id
-    if draft.task_type == "CROSS_VERTICAL":
+    if draft.task_type == "FESTIVAL":
+        allowed_roles = (
+            frozenset({"head", "fco"})
+            if sender_role == "FC"
+            else frozenset({"head", "ah", "volunteer"})
+        )
+    elif sender_role == "FC":
+        allowed_roles = frozenset({"head", "fco"})
+    elif sender_role == "FCO":
+        allowed_roles = frozenset({"head", "ah", "volunteer"})
+    elif draft.task_type == "CROSS_VERTICAL":
         allowed_roles = (
             frozenset({"head", "ah"})
             if sender_role == "Head"
@@ -867,16 +880,45 @@ def _validate_eligibility(
                 "ASSIGNEE_NOT_ELIGIBLE",
                 (f"person {assignee.person_id} is not an active roster person",),
             )
+        if sender_role in ("FC", "FCO"):
+            if sender_person_id is not None and assignee.person_id == sender_person_id:
+                raise AcceptanceBlockedError(
+                    "ASSIGNEE_NOT_ELIGIBLE",
+                    (f"person {assignee.person_id} cannot assign themselves",),
+                )
         if _normalized(person["role"]) not in allowed_roles:
             raise AcceptanceBlockedError(
                 "ASSIGNEE_NOT_ELIGIBLE",
                 (f"person {assignee.person_id} role is not in the {sender_role} pool",),
             )
-        if not _person_is_in_vertical(connection, assignee.person_id, pool_vertical):
+        if draft.task_type == "FESTIVAL":
+            continue
+        if pool_vertical is None or not _person_is_in_vertical(
+            connection, assignee.person_id, pool_vertical
+        ):
             raise AcceptanceBlockedError(
                 "ASSIGNEE_NOT_ELIGIBLE",
                 (f"person {assignee.person_id} is not in vertical {pool_vertical}",),
             )
+        if sender_role == "AH" and draft.task_type != "CROSS_VERTICAL":
+            if sender_person_id is None:
+                raise AcceptanceBlockedError(
+                    "ASSIGNEE_NOT_ELIGIBLE",
+                    (f"person {assignee.person_id} has no reporting manager context",),
+                )
+            direct = connection.execute(
+                "SELECT 1 FROM person_vertical WHERE person_id = ?"
+                " AND vertical_id = ? AND reports_to = ?",
+                (assignee.person_id, pool_vertical, sender_person_id),
+            ).fetchone()
+            if direct is None:
+                raise AcceptanceBlockedError(
+                    "ASSIGNEE_NOT_ELIGIBLE",
+                    (
+                        f"person {assignee.person_id} is not a direct volunteer"
+                        " report of the creating AH",
+                    ),
+                )
 
 
 # ---------------------------------------------------------------------------
@@ -889,7 +931,8 @@ def _validate_task_gates(
     draft: EffectiveDraft,
     *,
     sender_role: str,
-    source_vertical_id: int,
+    source_vertical_id: int | None,
+    sender_person_id: int | None = None,
 ) -> None:
     """The TASK half of FR-REV-06 / A3/A4/A6, shared with manual creation.
 
@@ -928,7 +971,10 @@ def _validate_task_gates(
         raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("people_needed",))
     if draft.assignment_mode == "EXPLICIT" and not draft.assignees:
         raise AcceptanceBlockedError("REQUIRED_FIELD_UNFILLED", ("assignees",))
-    if draft.task_type == "CROSS_VERTICAL" and draft.responsible_vertical_id is None:
+    if (
+        draft.task_type == "CROSS_VERTICAL"
+        and draft.responsible_vertical_id is None
+    ):
         raise AcceptanceBlockedError(
             "REQUIRED_FIELD_UNFILLED", ("responsible_vertical_id",)
         )
@@ -937,9 +983,35 @@ def _validate_task_gates(
     if draft.assignment_mode == "NONE":
         raise AcceptanceBlockedError("TASK_MODE_CONTRADICTION")
     responsible = draft.responsible_vertical_id
-    if draft.task_type == "CROSS_VERTICAL":
+    if draft.task_type == "FESTIVAL":
+        # Canonical festival tasks carry no vertical and are explicit only.
+        if sender_role != "FC":
+            raise AcceptanceBlockedError(
+                "TASK_TYPE_NOT_ALLOWED",
+                ("only an FC may create a FESTIVAL task",),
+            )
+        if draft.assignment_mode != "EXPLICIT":
+            raise AcceptanceBlockedError(
+                "TASK_MODE_CONTRADICTION",
+                ("a festival task must be EXPLICIT",),
+            )
+        if source_vertical_id is not None or responsible is not None:
+            raise AcceptanceBlockedError(
+                "TASK_VERTICAL_CONTRADICTION",
+                ("a festival task carries no vertical",),
+            )
+    elif draft.task_type == "CROSS_VERTICAL":
+        if sender_role in {"FC", "FCO"}:
+            raise AcceptanceBlockedError(
+                "TASK_TYPE_NOT_ALLOWED", (f"{sender_role} cannot create a cross-vertical task",)
+            )
+        if source_vertical_id is None:
+            raise AcceptanceBlockedError(
+                "TASK_VERTICAL_CONTRADICTION",
+                ("a cross-vertical task requires a source vertical",),
+            )
         # CR1 (owner 2026-12-13): a cross-vertical task is always EXPLICIT
-        # with named active AHs of the responsible vertical, never OPEN/NONE.
+        # with named active leaders of the responsible vertical, never OPEN/NONE.
         if draft.assignment_mode != "EXPLICIT":
             raise AcceptanceBlockedError(
                 "TASK_MODE_CONTRADICTION",
@@ -948,6 +1020,15 @@ def _validate_task_gates(
         if responsible == source_vertical_id:
             raise AcceptanceBlockedError("CROSS_VERTICAL_VERTICAL_CONTRADICTION")
     else:
+        if sender_role == "FC":
+            raise AcceptanceBlockedError(
+                "TASK_TYPE_NOT_ALLOWED", ("FC tasks must be FESTIVAL",)
+            )
+        if source_vertical_id is None:
+            raise AcceptanceBlockedError(
+                "TASK_VERTICAL_CONTRADICTION",
+                ("an internal task requires a source vertical",),
+            )
         if responsible is not None and responsible != source_vertical_id:
             raise AcceptanceBlockedError("INTERNAL_VERTICAL_CONTRADICTION")
 
@@ -958,6 +1039,7 @@ def _validate_task_gates(
         ptype="TASK",
         sender_role=sender_role,
         source_vertical_id=source_vertical_id,
+        sender_person_id=sender_person_id,
     )
 
 
@@ -969,6 +1051,11 @@ def _validate_acceptance_gates(
 ) -> None:
     ptype = str(proposal["ptype"])
     source_vertical_id = int(proposal["source_vertical_id"])
+    sender_person_id = (
+        None
+        if proposal["reviewer_person_id"] is None
+        else int(proposal["reviewer_person_id"])
+    )
 
     if ptype == "TASK":
         _validate_task_gates(
@@ -976,6 +1063,7 @@ def _validate_acceptance_gates(
             draft,
             sender_role=sender_role,
             source_vertical_id=source_vertical_id,
+            sender_person_id=sender_person_id,
         )
         return
 
@@ -1026,8 +1114,15 @@ def _approval_recipient_ids(
 
 
 def _active_role_ids(
-    connection: sqlite3.Connection, vertical_id: int, role_token: str
+    connection: sqlite3.Connection, vertical_id: int | None, role_token: str
 ) -> tuple[int, ...]:
+    if vertical_id is None:
+        rows = connection.execute(
+            "SELECT id FROM person WHERE active = 1 AND lower(trim(role)) = ?"
+            " ORDER BY id",
+            (role_token.casefold(),),
+        ).fetchall()
+        return tuple(int(row["id"]) for row in rows)
     rows = connection.execute(
         "SELECT DISTINCT p.id FROM person AS p"
         " JOIN person_vertical AS pv ON pv.person_id = p.id"
@@ -1392,6 +1487,7 @@ def _apply_edit(
             ptype="TASK",
             sender_role=sender_role,
             source_vertical_id=source_vertical_id,
+            sender_person_id=int(proposal["reviewer_person_id"]),
         )
     return candidate
 
@@ -1529,8 +1625,12 @@ def _existing_entity(
 
 
 def _actor_vertical_id(
-    connection: sqlite3.Connection, actor_person_id: int, source_vertical_id: int
+    connection: sqlite3.Connection,
+    actor_person_id: int,
+    source_vertical_id: int | None,
 ) -> int | None:
+    if source_vertical_id is None:
+        return None
     if _person_is_in_vertical(connection, actor_person_id, source_vertical_id):
         return source_vertical_id
     return None
@@ -1558,7 +1658,7 @@ def _materialize_task(
     *,
     proposal_id: int | None,
     origin: str,
-    source_vertical_id: int,
+    source_vertical_id: int | None,
     creator_id: int,
     draft: EffectiveDraft,
     sender_role: str,
@@ -1574,16 +1674,17 @@ def _materialize_task(
     ``proposal_id``/``PROPOSAL`` and its sender as creator, while a manual task
     passes ``proposal_id=None``/``MANUAL`` and its creator.
     """
-    responsible_vertical_id = (
-        source_vertical_id
-        if draft.task_type == "INTERNAL"
-        else draft.responsible_vertical_id
-    )
-    cross_vertical = (
-        draft.task_type == "CROSS_VERTICAL"
-        and responsible_vertical_id is not None
-        and responsible_vertical_id != source_vertical_id
-    )
+    if draft.task_type == "FESTIVAL":
+        responsible_vertical_id: int | None = None
+        cross_vertical = False
+    elif draft.task_type == "INTERNAL":
+        responsible_vertical_id = source_vertical_id
+        cross_vertical = False
+    else:
+        responsible_vertical_id = _require_responsible_vertical(
+            draft.responsible_vertical_id
+        )
+        cross_vertical = responsible_vertical_id != source_vertical_id
     approval_state = "NOT_REQUIRED"
     recipients: tuple[int, ...] = ()
     head_recipients: tuple[int, ...] = ()
@@ -1610,8 +1711,8 @@ def _materialize_task(
         "INSERT INTO task (proposal_id, origin, task_type, source_vertical_id,"
         " responsible_vertical_id, creator_id, description, assignment_mode,"
         " people_needed, people_needed_unlimited, approval_state,"
-        " cancellation, version, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?)",
+        " cancellation, version, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 1, ?, ?)",
         (
             proposal_id,
             origin,
@@ -1624,6 +1725,7 @@ def _materialize_task(
             people_needed,
             unlimited,
             approval_state,
+            now,
             now,
         ),
     )
@@ -1642,7 +1744,7 @@ def _materialize_task(
             (task_id, person_id, now, creator_id),
         )
     actor = _require_person_record(_person_row(connection, actor_person_id))
-    connection.execute(
+    history = connection.execute(
         "INSERT INTO task_history (task_id, field_name, old_value, new_value,"
         " changed_at, actor_person_id, actor_role, actor_vertical_id, reason)"
         " VALUES (?, 'TASK_CREATED', NULL, 'ACTIVE', ?, ?, ?, ?, ?)",
@@ -1714,16 +1816,19 @@ def _materialize_task(
     if not hidden:
         for assignee in assignees:
             person_id = _require_assignee_person(assignee.person_id)
+            festival = draft.task_type == "FESTIVAL"
+            event = EVENT_FESTIVAL_TASK_ASSIGNED if festival else EVENT_TASK_ASSIGNED
+            history_id = int(history.lastrowid or 0)
             staged += int(
                 _insert_notification(
                     connection,
-                    event_type=EVENT_TASK_ASSIGNED,
+                    event_type=event,
                     recipient_person_id=person_id,
-                    dedupe_key=task_assignee_key(
-                        EVENT_TASK_ASSIGNED, task_id, person_id
-                    ),
+                    dedupe_key=festival_task_event_key(event, task_id, person_id, history_id)
+                    if festival else task_assignee_key(event, task_id, person_id),
                     task_id=task_id,
                     created_at=now,
+                    task_history_id=history_id if festival else None,
                 )
             )
     if draft.assignment_mode == "OPEN" and approval_state == "NOT_REQUIRED":
@@ -1752,6 +1857,22 @@ def _materialize_task(
                         approval_request_id, recipient
                     ),
                     approval_request_id=approval_request_id,
+                    created_at=now,
+                )
+            )
+    if sender_role == "FCO" and source_vertical_id is not None:
+        # FCO-created tasks carry a coordination notice to the vertical Head(s);
+        # this is not an approval request and no FCO decision is implied.
+        for person_id in _active_role_ids(connection, source_vertical_id, "Head"):
+            staged += int(
+                _insert_notification(
+                    connection,
+                    event_type=EVENT_FCO_VERTICAL_TASK_CREATED,
+                    recipient_person_id=person_id,
+                    dedupe_key=task_assignee_key(
+                        EVENT_FCO_VERTICAL_TASK_CREATED, task_id, person_id
+                    ),
+                    task_id=task_id,
                     created_at=now,
                 )
             )
@@ -1902,7 +2023,8 @@ def accept_proposal(
 def _authorize_task_creation(
     connection: sqlite3.Connection,
     actor_person_id: int,
-    source_vertical_id: int,
+    source_vertical_id: int | None,
+    task_type: str,
 ) -> sqlite3.Row:
     """FR-AUT-01/05/06: a current AH or Head in the source vertical.
 
@@ -1930,7 +2052,8 @@ def _authorize_task_creation(
             reason=REASON_INACTIVE,
         )
         raise ManualTaskAuthorizationError(REASON_INACTIVE)
-    if _normalized(actor["role"]) not in MANUAL_TASK_ROLES:
+    role = _normalized(actor["role"])
+    if role not in MANUAL_TASK_ROLES or (role == "fc" and task_type != "FESTIVAL"):
         _record_denial(
             connection,
             actor_person_id=actor_person_id,
@@ -1940,8 +2063,14 @@ def _authorize_task_creation(
             reason=REASON_NOT_ROLE,
         )
         raise ManualTaskAuthorizationError(REASON_NOT_ROLE)
-    if _normalized(actor["role"]) != "fco" and not _person_is_in_vertical(
-        connection, actor_person_id, source_vertical_id
+    if (
+        role not in ("fco", "fc")
+        and (
+            source_vertical_id is None
+            or not _person_is_in_vertical(
+                connection, actor_person_id, source_vertical_id
+            )
+        )
     ):
         _record_denial(
             connection,
@@ -1974,7 +2103,7 @@ def create_task(
     connection: sqlite3.Connection,
     *,
     actor_person_id: int,
-    source_vertical_id: int,
+    source_vertical_id: int | None,
     task_type: str,
     assignment_mode: str,
     description: str,
@@ -1985,6 +2114,7 @@ def create_task(
     affected_vertical_ids: tuple[int, ...] = (),
     attributes: tuple[tuple[str, str | None], ...] = (),
     request_message: str | None = None,
+    now: str | None = None,
 ) -> CreateTaskResult:
     """Create a task directly, with the accepted-proposal writer and parity.
 
@@ -1996,8 +2126,10 @@ def create_task(
     request, history rows and staged notifications cannot drift from the
     accepted path.
     """
-    _authorize_task_creation(connection, actor_person_id, source_vertical_id)
-    sender_role = _sender_role(connection, actor_person_id, allow_fco=True)
+    _authorize_task_creation(connection, actor_person_id, source_vertical_id, task_type)
+    sender_role = _sender_role(
+        connection, actor_person_id, allow_fco=True, allow_fc=True
+    )
     if len(set(assignee_person_ids)) != len(assignee_person_ids):
         raise InvalidEditError("an assignee may appear only once")
     attribute_keys = [key for key, _value in attributes]
@@ -2005,31 +2137,10 @@ def create_task(
         raise InvalidEditError("an attribute key may appear only once")
 
     with transaction(connection):
+        if source_vertical_id is not None:
+            _validate_vertical_exists(connection, source_vertical_id)
         if responsible_vertical_id is not None:
             _validate_vertical_exists(connection, responsible_vertical_id)
-        if _normalized(sender_role) == "fco":
-            if task_type != "INTERNAL":
-                raise InvalidEditError("FCO tasks must be INTERNAL")
-            if (
-                responsible_vertical_id is not None
-                and responsible_vertical_id != source_vertical_id
-            ):
-                raise InvalidEditError("FCO tasks must target the selected vertical")
-            for pid in assignee_person_ids:
-                row = connection.execute(
-                    "SELECT p.role, p.active FROM person AS p"
-                    " JOIN person_vertical AS pv ON pv.person_id = p.id"
-                    " WHERE p.id = ? AND pv.vertical_id = ?",
-                    (pid, source_vertical_id),
-                ).fetchone()
-                if (
-                    row is None
-                    or int(row["active"]) != 1
-                    or _normalized(row["role"]) not in ("ah", "volunteer")
-                ):
-                    raise InvalidEditError(
-                        "FCO EXPLICIT assignees must be active AHs or volunteers of that vertical"
-                    )
         draft = EffectiveDraft(
             description=description.strip(),
             assignment_mode=assignment_mode,
@@ -2057,6 +2168,7 @@ def create_task(
                 draft,
                 sender_role=sender_role,
                 source_vertical_id=source_vertical_id,
+                sender_person_id=actor_person_id,
             )
         except AcceptanceBlockedError as error:
             raise InvalidEditError(error.code) from error
@@ -2069,34 +2181,10 @@ def create_task(
             draft=draft,
             sender_role=sender_role,
             actor_person_id=actor_person_id,
-            now=_utc_now(),
+            now=now or _utc_now(),
             request_message=request_message,
             creation_reason="MANUAL_CREATED",
         )
-        if _normalized(sender_role) == "fco":
-            head_rows = connection.execute(
-                "SELECT DISTINCT p.id FROM person AS p"
-                " JOIN person_vertical AS pv ON pv.person_id = p.id"
-                " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
-                " AND pv.vertical_id = ?",
-                (source_vertical_id,),
-            ).fetchall()
-            notify_now = _utc_now()
-            for head_row in head_rows:
-                head_id = int(head_row["id"])
-                connection.execute(
-                    "INSERT OR IGNORE INTO notification"
-                    " (event_type, recipient_person_id, dedupe_key, task_id,"
-                    "  delivery_state, created_at)"
-                    " VALUES ('FCO_VERTICAL_TASK_CREATED', ?, ?, ?, 'PENDING', ?)",
-                    (
-                        head_id,
-                        f"fco-task:{task_id}:{head_id}",
-                        task_id,
-                        notify_now,
-                    ),
-                )
-                staged += 1
     return CreateTaskResult(
         task_id=task_id,
         approval_state=approval_state,

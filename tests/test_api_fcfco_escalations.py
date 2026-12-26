@@ -899,14 +899,29 @@ def test_override_rejects_non_denied_states_invalid_input_and_missing_request(
         TARGET_AH_ID, "DENIED",
     )
 
+    refused = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=fco_headers,
+        json_body={"message": "Reviewed"},
+    )
+    assert refused.status == 409
+    raised = harness.call(
+        "POST", "/coordination/escalations", headers=target_ah_headers,
+        json_body={"item_type": "APPROVAL_REQUEST", "item_id": request_id,
+                   "title": "Request for exceptional review"},
+    )
+    assert raised.status == 201, raised.body
+    missing_reason = harness.call(
+        "POST", f"/approvals/{request_id}/override", headers=fco_headers, json_body={},
+    )
+    assert missing_reason.status == 422
     accepted = harness.call(
         "POST", f"/approvals/{request_id}/override", headers=fco_headers,
-        json_body={},
+        json_body={"message": "Reviewed"},
     )
     assert accepted.status == 200, accepted.body
     payload = accepted.json()
     assert payload["decision"] == "APPROVED"
-    assert payload["message"] is None
+    assert payload["message"] == "Reviewed"
     assert payload["changed"] is True
     assert payload["decided_by"] == FCO_ID
     assert payload["notified"] == 3
@@ -922,8 +937,8 @@ def test_override_rejects_non_denied_states_invalid_input_and_missing_request(
         history[1]["new_value"],
         history[1]["actor_role"],
         history[1]["reason"],
-    ) == ("DENIED", "APPROVED", "FCO", "FCO_OVERRIDE")
-    assert count(harness.database, "task_escalation_action") == 0
+    ) == ("DENIED", "APPROVED", "FCO", "Reviewed")
+    assert count(harness.database, "task_escalation_action") == 2
 
     again = harness.call(
         "POST", f"/approvals/{request_id}/override", headers=fco_headers,

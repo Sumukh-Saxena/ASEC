@@ -207,9 +207,13 @@ def _live_task(connection: sqlite3.Connection, task_id: int) -> sqlite3.Row:
     ).fetchone()
     if row is None:
         raise FestivalEscalationNotFoundError("task not found")
+    declined = connection.execute(
+        "SELECT 1 FROM notification WHERE task_id = ? AND event_type = 'TASK_DECLINED'",
+        (task_id,),
+    ).fetchone() is not None
     if (
         str(row["task_type"]) != "CROSS_VERTICAL"
-        or str(row["cancellation"]) != "ACTIVE"
+        or (str(row["cancellation"]) != "ACTIVE" and not declined)
         or str(row["approval_state"]) not in ACTIVE_APPROVAL_STATES
     ):
         raise FestivalEscalationIneligibleError("task is not live cross-vertical work")
@@ -350,61 +354,41 @@ def _insert_escalation(
     return escalation_id, notified
 
 
-def raise_declined_task_escalation(
+def record_decline_on_escalation(
     connection: sqlite3.Connection,
     *,
     task_id: int,
     actor_person_id: int,
     reason: str,
     now: str,
-) -> int:
-    """Auto-raise (or append to) an escalation for a declined task.
-
-    Called from inside the decline transaction on ``connection``. A new
-    escalation records the declining Head as raiser and notifies active FCOs;
-    an existing escalation keeps its reason and status and receives a
-    ``COORDINATION_NOTE`` with the decline reason.
-    """
+) -> int | None:
+    """Record the decline only when someone already escalated the task."""
+    existing = connection.execute(
+        "SELECT id, status FROM task_escalation WHERE task_id = ?", (task_id,)
+    ).fetchone()
+    if existing is None:
+        return None
     actor = _actor(
         connection,
         actor_person_id,
         operation="COORDINATION_ESCALATION_RAISE",
         subject_id=task_id,
     )
-    cleaned_reason = reason.strip()
-    if not cleaned_reason or len(cleaned_reason) > 1000:
-        raise InvalidFestivalEscalationError(
-            "reason must be nonblank and at most 1000 characters"
-        )
-    existing = connection.execute(
-        "SELECT id, status FROM task_escalation WHERE task_id = ?", (task_id,)
-    ).fetchone()
-    if existing is not None:
-        escalation_id = int(existing["id"])
-        status = str(existing["status"])
-        _append_action(
-            connection,
-            escalation_id=escalation_id,
-            action_type="COORDINATION_NOTE",
-            old_status=status,
-            new_status=status,
-            details=cleaned_reason,
-            actor=actor,
-            acted_at=now,
-        )
-        connection.execute(
-            "UPDATE task_escalation SET updated_at = ? WHERE id = ?",
-            (now, escalation_id),
-        )
-        return escalation_id
-    escalation_id, _notified = _insert_escalation(
+    escalation_id = int(existing["id"])
+    status = str(existing["status"])
+    _append_action(
         connection,
-        task_id=task_id,
-        approval_request_id=None,
-        title=cleaned_reason[:MAX_TITLE_LENGTH],
-        description=cleaned_reason,
+        escalation_id=escalation_id,
+        action_type="COORDINATION_NOTE",
+        old_status=status,
+        new_status=status,
+        details=reason,
         actor=actor,
-        now=now,
+        acted_at=now,
+    )
+    connection.execute(
+        "UPDATE task_escalation SET updated_at = ? WHERE id = ?",
+        (now, escalation_id),
     )
     return escalation_id
 
@@ -451,22 +435,75 @@ def raise_escalation(
                 item = _live_task(connection, item_id)
                 task_id = item_id
                 requester_id = int(item["creator_id"])
-                request_id = None
+                linked = connection.execute(
+                    "SELECT id FROM approval_request WHERE task_id = ?"
+                    " ORDER BY id LIMIT 1",
+                    (task_id,),
+                ).fetchone()
+                request_id = None if linked is None else int(linked["id"])
+            source_vertical_id = item["source_vertical_id"]
+            responsible_vertical_id = item["responsible_vertical_id"]
+            if source_vertical_id is None or responsible_vertical_id is None:
+                raise FestivalEscalationIneligibleError(
+                    "only cross-vertical work can be escalated"
+                )
             if not _is_involved(
                 connection,
                 actor=actor,
                 task_id=task_id,
                 requester_id=requester_id,
                 request_id=request_id,
-                responsible_vertical_id=int(item["responsible_vertical_id"]),
-                source_vertical_id=int(item["source_vertical_id"]),
+                responsible_vertical_id=int(responsible_vertical_id),
+                source_vertical_id=int(source_vertical_id),
             ):
                 raise FestivalEscalationAuthorizationError("NOT_INVOLVED")
             existing = connection.execute(
-                "SELECT id FROM task_escalation WHERE task_id = ?", (task_id,)
+                "SELECT id, approval_request_id, status, title, reason,"
+                " raised_by_person_id, raised_at FROM task_escalation"
+                " WHERE task_id = ?",
+                (task_id,),
             ).fetchone()
             if existing is not None:
-                raise FestivalEscalationConflictError("task already has an escalation")
+                # Reuse the task's existing escalation, preserving its link to
+                # the task/request and appending the new explicit raise note.
+                escalation_id = int(existing["id"])
+                status = str(existing["status"])
+                note = cleaned_description or cleaned_title
+                _append_action(
+                    connection,
+                    escalation_id=escalation_id,
+                    action_type="COORDINATION_NOTE",
+                    old_status=status,
+                    new_status=status,
+                    details=note,
+                    actor=actor,
+                    acted_at=now,
+                )
+                linked_request = existing["approval_request_id"]
+                if linked_request is None and request_id is not None:
+                    connection.execute(
+                        "UPDATE task_escalation SET approval_request_id = ?"
+                        " WHERE id = ?",
+                        (request_id, escalation_id),
+                    )
+                    linked_request = request_id
+                connection.execute(
+                    "UPDATE task_escalation SET updated_at = ? WHERE id = ?",
+                    (now, escalation_id),
+                )
+                return {
+                    "id": escalation_id,
+                    "task_id": task_id,
+                    "approval_request_id": (
+                        None if linked_request is None else int(linked_request)
+                    ),
+                    "title": str(existing["title"]),
+                    "description": existing["reason"],
+                    "raised_by_person_id": int(existing["raised_by_person_id"]),
+                    "status": status,
+                    "raised_at": str(existing["raised_at"]),
+                    "updated_at": now,
+                }, 0
             escalation_id, notified = _insert_escalation(
                 connection,
                 task_id=task_id,
@@ -512,8 +549,9 @@ def _detail(connection: sqlite3.Connection, escalation_id: int) -> dict[str, obj
         " FROM task_escalation AS e"
         " JOIN task AS t ON t.id = e.task_id"
         " JOIN person AS raiser ON raiser.id = e.raised_by_person_id"
-        " JOIN vertical AS source ON source.id = t.source_vertical_id"
-        " JOIN vertical AS responsible ON responsible.id = t.responsible_vertical_id"
+        " LEFT JOIN vertical AS source ON source.id = t.source_vertical_id"
+        " LEFT JOIN vertical AS responsible"
+        "   ON responsible.id = t.responsible_vertical_id"
         " LEFT JOIN approval_request AS r ON r.id = e.approval_request_id"
         " WHERE e.id = ?",
         (escalation_id,),
@@ -561,10 +599,26 @@ def _detail(connection: sqlite3.Connection, escalation_id: int) -> dict[str, obj
             "approval_state": str(row["approval_state"]),
             "cancellation": str(row["cancellation"]),
             "created_at": str(row["created_at"]),
-            "source_vertical_id": int(row["source_vertical_id"]),
-            "source_vertical_name": str(row["source_vertical_name"]),
-            "responsible_vertical_id": int(row["responsible_vertical_id"]),
-            "responsible_vertical_name": str(row["responsible_vertical_name"]),
+            "source_vertical_id": (
+                None
+                if row["source_vertical_id"] is None
+                else int(row["source_vertical_id"])
+            ),
+            "source_vertical_name": (
+                None
+                if row["source_vertical_name"] is None
+                else str(row["source_vertical_name"])
+            ),
+            "responsible_vertical_id": (
+                None
+                if row["responsible_vertical_id"] is None
+                else int(row["responsible_vertical_id"])
+            ),
+            "responsible_vertical_name": (
+                None
+                if row["responsible_vertical_name"] is None
+                else str(row["responsible_vertical_name"])
+            ),
             "request_message": row["request_message"],
         },
         "history": [
@@ -702,16 +756,23 @@ def _status_recipients(
                 (int(request_id),),
             ).fetchall()
         )
-    recipients.update(
-        int(item["person_id"])
-        for item in connection.execute(
-            "SELECT DISTINCT pv.person_id FROM person_vertical AS pv"
-            " JOIN person AS p ON p.id = pv.person_id"
-            " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
-            " AND pv.vertical_id IN (?, ?)",
-            (int(row["source_vertical_id"]), int(row["responsible_vertical_id"])),
-        ).fetchall()
-    )
+    vertical_ids = [
+        int(value)
+        for value in (row["source_vertical_id"], row["responsible_vertical_id"])
+        if value is not None
+    ]
+    if vertical_ids:
+        placeholders = ",".join("?" for _ in vertical_ids)
+        recipients.update(
+            int(item["person_id"])
+            for item in connection.execute(
+                "SELECT DISTINCT pv.person_id FROM person_vertical AS pv"
+                " JOIN person AS p ON p.id = pv.person_id"
+                " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
+                f" AND pv.vertical_id IN ({placeholders})",
+                tuple(vertical_ids),
+            ).fetchall()
+        )
     active = connection.execute(
         "SELECT id FROM person WHERE active = 1 AND id IN ("
         + ",".join("?" for _ in recipients)

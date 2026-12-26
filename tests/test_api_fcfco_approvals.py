@@ -88,6 +88,17 @@ def _pending_request(
     return task_id, request_id
 
 
+def _escalate(harness: ApiHarness, request_id: int) -> None:
+    raised = harness.call(
+        "POST", "/coordination/escalations", headers=_headers(harness, "R-TARGET-AH"),
+        json_body={
+            "item_type": "APPROVAL_REQUEST", "item_id": request_id,
+            "title": "Coordination requested", "description": "Receiving leaders requested review",
+        },
+    )
+    assert raised.status == 201, raised.body
+
+
 def test_fco_without_verticals_lists_reads_and_decides_cross_vertical_request(
     tmp_path: Path,
 ) -> None:
@@ -97,10 +108,21 @@ def test_fco_without_verticals_lists_reads_and_decides_cross_vertical_request(
 
     listed = harness.call("GET", "/approvals", headers=headers)
     assert listed.status == 200, listed.body
-    assert [item["request_id"] for item in listed.json()["approvals"]] == [request_id]
+    assert listed.json()["approvals"] == []
     read = harness.call("GET", f"/approvals/{request_id}", headers=headers)
     assert read.status == 200, read.body
     assert read.json()["approval"]["task_id"] == task_id
+    assert read.json()["approval"]["can_decide"] is False
+    refused = harness.call(
+        "POST", f"/approvals/{request_id}/decision", headers=headers,
+        json_body={"decision": "APPROVED"},
+    )
+    assert refused.status == 403
+    assert count(harness.database, "approval_decision") == 0
+    _escalate(harness, request_id)
+    escalated = harness.call("GET", "/approvals", headers=headers).json()["approvals"]
+    assert [item["request_id"] for item in escalated] == [request_id]
+    assert escalated[0]["can_decide"] is True
 
     decided = harness.call(
         "POST",
@@ -133,6 +155,7 @@ def test_fco_decision_notifies_requester_and_target_head_ahs_with_fco_name(
 ) -> None:
     harness = _harness(tmp_path)
     _task_id, request_id = _pending_request(harness)
+    _escalate(harness, request_id)
     response = harness.call(
         "POST",
         f"/approvals/{request_id}/decision",
@@ -220,17 +243,12 @@ def test_fco_cannot_overwrite_an_existing_target_ah_decision(
     )
     assert len(stored) == 1
     assert (stored[0]["decided_by"], stored[0]["decision"]) == (9, "DENIED")
-    # FCO authority is pending-only, so a decided request leaves its queue and
-    # direct read.
     assert harness.call(
         "GET", "/approvals", headers=_headers(harness, "R-FCO")
     ).json()["approvals"] == []
-    assert (
-        harness.call(
-            "GET", f"/approvals/{request_id}", headers=_headers(harness, "R-FCO")
-        ).status
-        == 403
-    )
+    read = harness.call("GET", f"/approvals/{request_id}", headers=_headers(harness, "R-FCO"))
+    assert read.status == 200
+    assert read.json()["approval"]["can_decide"] is False
 
 
 def test_fco_pending_count_is_separate_from_head_and_ah_recipient_counts(
@@ -257,9 +275,9 @@ def test_fco_pending_count_is_separate_from_head_and_ah_recipient_counts(
             ).json()["approvals"]
         ]
 
-    # FCO sees the organisation-wide pending set; the target Head/AH see only
-    # their recipient snapshot, and Admin keeps its existing all-requests view.
-    assert listed("R-FCO") == [first_request, second_request]
+    assert listed("R-FCO") == []
+    _escalate(harness, first_request)
+    assert listed("R-FCO") == [first_request]
     assert listed("R-TARGET-HEAD") == [first_request]
     assert listed("R-TARGET-AH") == [first_request]
     assert listed(HEAD_ROLL) == [second_request]
@@ -289,7 +307,7 @@ def test_fco_cannot_read_or_decide_same_vertical_approval_or_edit_tasks(
         f"/tasks/{task_id}",
         headers=headers,
         json_body={"expected_version": 1, "description": "Changed"},
-    ).status == 403
+    ).status == 404
     assert count(harness.database, "approval_decision") == 0
 
 
@@ -299,7 +317,7 @@ def test_approval_payload_reports_elapsed_seconds_and_policy_stale_marker(
     harness = _harness(tmp_path)
     harness.clock.value = "2026-11-01T09:58:00+00:00"
     _task_id, request_id = _pending_request(harness)
-    headers = _headers(harness, "R-FCO")
+    headers = _headers(harness, "R-TARGET-AH")
 
     fresh = harness.call("GET", "/approvals", headers=headers)
     assert fresh.status == 200, fresh.body

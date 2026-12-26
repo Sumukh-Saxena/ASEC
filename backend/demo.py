@@ -208,7 +208,7 @@ _GROUPS: tuple[_Group, ...] = (
                 "demo-g1-09",
                 "fake-AH-PR-01",
                 8,
-                "Fake PR Volunteer 01-01 aur Fake PR Volunteer 02-01, kal 10 baje"
+                "Fake PR Volunteer 01-01 aur Fake PR Volunteer 01-02, kal 10 baje"
                 " tent labels chipkane ka kaam sambhalo.",
                 "RELEVANT",
             ),
@@ -315,7 +315,7 @@ _GROUPS: tuple[_Group, ...] = (
                 "fake-AH-PR-01",
                 0,
                 "Do kaam: (1) registration desk par 2 log chahiye 9 baje,"
-                " (2) parking sign boards lagane ke liye Fake PR Volunteer 02-01"
+                " (2) parking sign boards lagane ke liye Fake PR Volunteer 01-02"
                 " ko 11 baje bhej do.",
                 "RELEVANT",
             ),
@@ -381,7 +381,7 @@ _GROUPS: tuple[_Group, ...] = (
                 "demo-g3-10",
                 "fake-AH-PR-01",
                 9,
-                "Fake PR Volunteer 02-01, signage table ki final checking karna.",
+                "Fake PR Volunteer 01-02, signage table ki final checking karna.",
                 "RELEVANT",
             ),
         ),
@@ -441,7 +441,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g1-09",
             "Tent labels chipkane ka kaam",
-            assignees=("Fake PR Volunteer 01-01", "Fake PR Volunteer 02-01"),
+            assignees=("Fake PR Volunteer 01-01", "Fake PR Volunteer 01-02"),
         ),
     )
     add(
@@ -499,7 +499,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g3-01",
             "Parking sign boards lagana 11 baje",
-            assignees=("Fake PR Volunteer 02-01",),
+            assignees=("Fake PR Volunteer 01-02",),
         ),
     )
     add(
@@ -515,7 +515,7 @@ def _build_drafts(ids: dict[str, int]) -> dict[str, tuple[ProposalDraft, ...]]:
         draft(
             "demo-g3-10",
             "Signage table ki final checking",
-            assignees=("Fake PR Volunteer 02-01",),
+            assignees=("Fake PR Volunteer 01-02",),
         ),
     )
     return drafts
@@ -1054,11 +1054,11 @@ def _run_human_actions(
         (task1, vol1),
         (task1, vol3),
         (task3, vol1),
-        (task3, vol5),
+        (task3, vol3),
         (task4, vol2),
         (task4, vol4),
         (task7, ah1),
-        (task9, vol5),
+        (task9, vol3),
     ):
         task_service.set_agreement(
             connection, task_id, person_id, person_id, "ACCEPTED"

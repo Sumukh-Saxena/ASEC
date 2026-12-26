@@ -183,11 +183,15 @@ def test_fco_ah_contact_lookup_is_single_vertical_audited_and_phone_free_in_log(
     assert "ph-9" not in caplog.text
 
 
-def test_fc_and_existing_roles_are_denied_fc_fco_only_reads(
+def test_fc_and_fco_share_scoped_ah_contact_access(
     tmp_path: Path,
 ) -> None:
     harness = _directory_harness(tmp_path)
-    for roll in ("R-FC", ADMIN_ROLL, HEAD_ROLL, AH_ROLL, VOLUNTEER_ROLL):
+    fc = harness.call("GET", "/verticals/2/ah-contacts", headers=_headers(harness, "R-FC"))
+    fco = harness.call("GET", "/verticals/2/ah-contacts", headers=_headers(harness, "R-FCO"))
+    assert fc.status == fco.status == 200
+    assert fc.json() == fco.json()
+    for roll in (ADMIN_ROLL, HEAD_ROLL, AH_ROLL, VOLUNTEER_ROLL):
         response = harness.call(
             "GET", "/verticals/2/ah-contacts", headers=_headers(harness, roll)
         )

@@ -56,6 +56,10 @@ EXPECTED_TASK_KEYS = frozenset(
         "accepted_count",
         "completed_count",
         "my_assignment",
+        "approval_state",
+        "approval_request_id",
+        "updated_at",
+        "declined",
         # Additive S2b/S4d read model: escalation status or null.
         "escalation",
     }

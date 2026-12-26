@@ -13,8 +13,10 @@ import pytest
 
 from backend.db.connection import connect
 from backend.db.migrations import MIGRATIONS_DIR, apply_migrations
+from backend.festival_tasks import list_assigned_to
 
 CREATED_AT = "2026-11-13T09:00:00+00:00"
+UPDATED_AT = "2026-11-13T10:00:00+00:00"
 
 
 def _directory_through(tmp_path: Path, version: int) -> Path:
@@ -154,7 +156,7 @@ def test_0033_notification_still_requires_exactly_one_subject(
 ) -> None:
     connection = connect(tmp_path / "festival-subject.db")
     try:
-        apply_migrations(connection)
+        apply_migrations(connection, directory=_directory_through(tmp_path, 52))
         _seed_people(connection)
         _seed_notification_chain(connection)
         connection.execute(
@@ -193,7 +195,7 @@ def test_0033_notification_can_point_to_the_event_history_snapshot(
 ) -> None:
     connection = connect(tmp_path / "festival-event-history.db")
     try:
-        apply_migrations(connection)
+        apply_migrations(connection, directory=_directory_through(tmp_path, 52))
         _seed_people(connection)
         connection.execute(
             "INSERT INTO festival_task (id, assigner_person_id,"
@@ -228,7 +230,7 @@ def test_0033_notification_can_point_to_the_event_history_snapshot(
 def test_0033_festival_task_and_history_constraints(tmp_path: Path) -> None:
     connection = connect(tmp_path / "festival-constraints.db")
     try:
-        apply_migrations(connection)
+        apply_migrations(connection, directory=_directory_through(tmp_path, 52))
         _seed_people(connection)
         with pytest.raises(sqlite3.IntegrityError):
             connection.execute(
@@ -266,5 +268,75 @@ def test_0033_festival_task_and_history_constraints(tmp_path: Path) -> None:
         assert connection.execute(
             "SELECT COUNT(*) AS n FROM festival_task_history"
         ).fetchone()["n"] == 1
+    finally:
+        connection.close()
+
+
+def test_0053_preserves_festival_assignment_history_and_notification(tmp_path: Path) -> None:
+    connection = connect(tmp_path / "canonical.db")
+    try:
+        apply_migrations(connection, directory=_directory_through(tmp_path, 52))
+        _seed_people(connection)
+        connection.execute(
+            "INSERT INTO task (id, origin, task_type, source_vertical_id,"
+            " responsible_vertical_id, creator_id, description, assignment_mode, created_at)"
+            " VALUES (1, 'MANUAL', 'INTERNAL', 1, 1, 2, 'Old vertical task', 'EXPLICIT', ?)",
+            (CREATED_AT,),
+        )
+        connection.execute(
+            "INSERT INTO festival_task (id, assigner_person_id, assignee_person_id,"
+            " description, status, created_at, updated_at, cancelled_at,"
+            " cancelled_by_person_id, cancellation_reason)"
+            " VALUES (1, 4, 2, 'Set up the stage', 'CANCELLED', ?, ?, ?, 4, 'Weather')",
+            (CREATED_AT, UPDATED_AT, UPDATED_AT),
+        )
+        connection.execute(
+            "INSERT INTO festival_task_history (id, festival_task_id, field_name,"
+            " old_value, new_value, reason, changed_at, actor_person_id, actor_role)"
+            " VALUES (3, 1, 'status', 'NOT_STARTED', 'IN_PROGRESS', NULL, ?, 2, 'Head'),"
+            " (4, 1, 'status', 'IN_PROGRESS', 'CANCELLED', 'Weather', ?, 4, 'FC')",
+            (CREATED_AT, UPDATED_AT),
+        )
+        connection.execute(
+            "INSERT INTO notification (id, event_type, recipient_person_id, dedupe_key,"
+            " festival_task_id, festival_task_history_id, delivery_state, created_at, claimed_at)"
+            " VALUES (5, 'FESTIVAL_TASK_STATUS_CHANGED', 2, 'legacy-event', 1, 4,"
+            " 'PENDING', ?, ?)",
+            (UPDATED_AT, UPDATED_AT),
+        )
+        connection.execute(
+            "INSERT INTO notification_read (notification_id, read_at) VALUES (5, ?)",
+            (UPDATED_AT,),
+        )
+
+        assert apply_migrations(connection) == [53]
+        task = connection.execute(
+            "SELECT id, creator_id, description, cancellation, created_at, updated_at,"
+            " source_vertical_id, responsible_vertical_id FROM task WHERE task_type = 'FESTIVAL'"
+        ).fetchone()
+        assert tuple(task) == (
+            2, 4, "Set up the stage", "CANCELLED", CREATED_AT, UPDATED_AT, None, None,
+        )
+        assignment = connection.execute(
+            "SELECT person_id, assigned_by_person_id, work_status, cancelled, added_at"
+            " FROM task_assignee WHERE task_id = 2"
+        ).fetchone()
+        assert tuple(assignment) == (2, 4, "IN_PROGRESS", 1, CREATED_AT)
+        legacy_view, = list_assigned_to(connection, actor_person_id=2)
+        assert (legacy_view.id, legacy_view.status, legacy_view.cancellation_reason) == (
+            1, "CANCELLED", "Weather",
+        )
+        history = connection.execute(
+            "SELECT h.task_id, h.old_value, h.new_value, h.actor_person_id, h.reason,"
+            " n.id, n.dedupe_key, n.claimed_at, r.read_at"
+            " FROM notification AS n JOIN task_history AS h ON h.id = n.task_history_id"
+            " JOIN notification_read AS r ON r.notification_id = n.id WHERE n.task_id = 2"
+        ).fetchone()
+        assert tuple(history) == (
+            2, "IN_PROGRESS", "CANCELLED", 4, "Weather", 5, "legacy-event",
+            UPDATED_AT, UPDATED_AT,
+        )
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert apply_migrations(connection) == []
     finally:
         connection.close()

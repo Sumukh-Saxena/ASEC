@@ -253,7 +253,7 @@ _DATASETS: tuple[Dataset, ...] = (
         "SELECT id, proposal_id, origin, task_type, source_vertical_id,"
         " responsible_vertical_id, creator_id, description, assignment_mode,"
         " people_needed, people_needed_unlimited, approval_state, cancellation,"
-        " version, created_at FROM task ORDER BY id",
+        " version, created_at, updated_at, legacy_festival_task_id FROM task ORDER BY id",
     ),
     Dataset(
         "task_assignees",
@@ -278,16 +278,18 @@ _DATASETS: tuple[Dataset, ...] = (
         " actor_vertical_id, reason FROM task_history ORDER BY id",
     ),
     Dataset(
-        "festival_tasks",
-        "SELECT id, assigner_person_id, assignee_person_id, description, status,"
-        " cancellation_reason, cancelled_by_person_id, cancelled_at, created_at,"
-        " updated_at FROM festival_task ORDER BY id",
+        "task_delegations",
+        "SELECT id, task_id, parent_delegation_id, root_assignment_id, original_creator_id,"
+        " original_assignee_id, delegated_by_person_id,"
+        " delegated_to_person_id, vertical_id, agreement, agreed_at,"
+        " work_status, cancelled, created_at, updated_at, client_request_id,"
+        " reassigned_from_delegation_id FROM task_delegation ORDER BY id",
     ),
     Dataset(
-        "festival_task_history",
-        "SELECT id, festival_task_id, field_name, old_value, new_value, reason,"
-        " changed_at, actor_person_id, actor_role, actor_vertical_id"
-        " FROM festival_task_history ORDER BY id",
+        "task_delegation_history",
+        "SELECT id, delegation_id, task_id, field_name, old_value, new_value,"
+        " changed_at, actor_person_id, actor_role, actor_vertical_id, reason"
+        " FROM task_delegation_history ORDER BY id",
     ),
     Dataset(
         "task_escalations",
@@ -330,9 +332,8 @@ _DATASETS: tuple[Dataset, ...] = (
     Dataset(
         "notifications",
         "SELECT id, event_type, recipient_person_id, dedupe_key, proposal_id,"
-        " task_id, approval_request_id, announcement_id, festival_task_id,"
-        " festival_task_history_id, leave_request_id, subject_person_id,"
-        " delivery_state, claimed_at, created_at"
+        " task_id, task_history_id, approval_request_id, announcement_id, leave_request_id,"
+        " subject_person_id, delivery_state, claimed_at, created_at"
         " FROM notification ORDER BY id",
     ),
     Dataset(

@@ -223,7 +223,7 @@ def test_internal_task_copies_the_source_vertical_as_responsible(
     """FR-TSK-01/09, PB-3: INTERNAL tasks carry their source vertical, never NULL."""
     columns = migrated.execute("PRAGMA table_info(task)").fetchall()
     responsible = {row["name"]: row for row in columns}["responsible_vertical_id"]
-    assert responsible["notnull"] == 1
+    assert responsible["notnull"] == 0  # Festival-wide tasks can be unscoped.
 
     for task_id in (1, 3):
         task = _task_row(migrated, task_id)

@@ -4,7 +4,8 @@
 * Handles PING (type 1) -> PONG (type 1).
 * Ephemeral/private responses (``flags = 64``), capped at 2000 chars.
 * Idempotent on ``interaction_id`` via ``discord_interaction``.
-* Restricts to ``DISCORD_GUILD_ID`` and active AH / Head / FCO callers.
+* Restricts to ``DISCORD_GUILD_ID`` and active AH / Head / FCO callers
+  (FC is deliberately not added to the slash command).
 * Options in order: ``description`` (required), ``assignees`` (optional single
   comma-separated string of ``<@id>`` / ``<@!id>`` user mentions, duplicates
   ignored), ``people`` (optional int; blank = unlimited; rejected when
@@ -240,12 +241,34 @@ def _dispatch_command(
                 "SELECT 1 FROM person_vertical WHERE person_id = ? AND vertical_id = ?",
                 (pid, target_vertical_id),
             ).fetchone()
-            prole = str(person_row["role"]).strip()
-            if member_check is None or (
-                task_type == "CROSS_VERTICAL" and prole != "AH"
-            ) or (
-                task_type == "INTERNAL" and prole not in ("AH", "Volunteer")
-            ):
+            prole = str(person_row["role"]).strip().casefold()
+            in_target = member_check is not None
+            eligible = False
+            if caller_role == "FCO":
+                # FCO assigns across all verticals, never FC/FCO/Admin/self.
+                eligible = (
+                    pid != caller_id
+                    and prole in ("head", "ah", "volunteer")
+                )
+            elif caller_role == "Head":
+                if task_type == "CROSS_VERTICAL":
+                    # Retained cross-vertical pool: leaders of the receiving
+                    # vertical only.
+                    eligible = in_target and prole in ("head", "ah")
+                else:
+                    eligible = in_target and prole in ("ah", "volunteer")
+            else:  # AH
+                if task_type == "CROSS_VERTICAL":
+                    eligible = in_target and prole == "ah"
+                elif in_target and pid != caller_id and prole == "volunteer":
+                    direct = connection.execute(
+                        "SELECT 1 FROM person_vertical"
+                        " WHERE person_id = ? AND vertical_id = ?"
+                        " AND reports_to = ?",
+                        (pid, target_vertical_id, caller_id),
+                    ).fetchone()
+                    eligible = direct is not None
+            if not eligible:
                 invalid_items.append(f"{token} (ineligible for this task/vertical)")
                 continue
             assignee_ids.append(pid)

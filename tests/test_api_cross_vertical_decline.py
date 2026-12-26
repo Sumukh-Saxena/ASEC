@@ -2,7 +2,7 @@
 
 Covers ``POST /tasks/{task_id}/decline``: receiving-Head-only authority,
 required reason, cancellation/hiding semantics, creator notification, and
-automatic escalation to FCO (reusing an existing escalation when present).
+explicit escalation to FCO and preservation of an existing escalation's context.
 """
 
 from __future__ import annotations
@@ -139,7 +139,7 @@ def test_decline_route_is_matrix_classified_head_only() -> None:
     assert "MANAGE_TASK" in operation.matrix_operations
 
 
-def test_receiving_head_declines_and_task_is_cancelled_notified_and_escalated(
+def test_decline_cancels_and_notifies_before_any_explicit_escalation(
     harness: ApiHarness,
 ) -> None:
     task_id = _create_head_cross_task(harness)
@@ -151,8 +151,16 @@ def test_receiving_head_declines_and_task_is_cancelled_notified_and_escalated(
     payload = response.json()
     assert payload["task_id"] == task_id
     assert payload["declined"] is True
-    escalation_id = payload["escalation_id"]
-    assert isinstance(escalation_id, int) and escalation_id > 0
+    assert payload["escalation_id"] is None
+    assert count(harness.database, "task_escalation") == 0
+    assert count(harness.database, "notification", "event_type = 'FCO_ESCALATION_RECEIVED'") == 0
+    raised = harness.call(
+        "POST", "/coordination/escalations", headers=_headers(harness, HEAD2_ROLL),
+        json_body={"item_type": "TASK", "item_id": task_id,
+                   "title": "Declined request", "description": "Not ours this week"},
+    )
+    assert raised.status == 201, raised.body
+    escalation_id = raised.json()["escalation"]["id"]
 
     task = query(
         harness.database,
@@ -480,13 +488,12 @@ def test_decline_validates_the_reason_body_and_boundary(
 
     boundary = _decline(harness, task_id, body={"reason": "z" * 1000})
     assert boundary.status == 200, boundary.body
-    escalation_id = boundary.json()["escalation_id"]
+    assert boundary.json()["escalation_id"] is None
     stored = query(
         harness.database,
-        "SELECT title, reason FROM task_escalation WHERE id = ?",
-        (escalation_id,),
+        "SELECT reason FROM task_history WHERE task_id = ? AND field_name = 'cancellation'",
+        (task_id,),
     )[0]
-    assert stored["title"] == "z" * 120
     assert stored["reason"] == "z" * 1000
 
 
@@ -499,8 +506,8 @@ def test_decline_is_idempotent_for_a_replayed_key(harness: ApiHarness) -> None:
     assert first.status == 200, first.body
     assert second.status == 200, second.body
     assert second.body == first.body
-    assert count(harness.database, "task_escalation") == 1
-    assert count(harness.database, "task_escalation_action") == 1
+    assert count(harness.database, "task_escalation") == 0
+    assert count(harness.database, "task_escalation_action") == 0
     assert count(
         harness.database,
         "task_history",
@@ -520,7 +527,7 @@ def test_decline_is_idempotent_for_a_replayed_key(harness: ApiHarness) -> None:
     )
     assert reused.status == 422, reused.body
     assert reused.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
-    assert count(harness.database, "task_escalation") == 1
+    assert count(harness.database, "task_escalation") == 0
     assert count(
         harness.database, "notification", "event_type = 'TASK_DECLINED'"
     ) == 1

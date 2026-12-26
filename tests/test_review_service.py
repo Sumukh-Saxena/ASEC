@@ -141,6 +141,10 @@ def _seed_world(conn: sqlite3.Connection) -> None:
     _person(conn, VOL_V2_B, "Manav", "Volunteer", 2)
     _person(conn, HEAD_V2_B, "Ira", "Head", 2)
     _person(conn, AH_V2_B, "Nikhil", "AH", 2)
+    conn.executemany(
+        "UPDATE person_vertical SET reports_to = ? WHERE person_id = ? AND vertical_id = 1",
+        [(AH, person) for person in (VOLUNTEER, VOLUNTEER2, VOLUNTEER3, DUPLICATE_NAME)],
+    )
 
     for person_id in (
         AH, VOLUNTEER, VOLUNTEER2, HEAD, ADMIN, AH_V2, HEAD_V2, VOL_V2,

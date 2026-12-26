@@ -57,7 +57,12 @@ from backend.review import (
     ReviewMessage,
 )
 from backend.system_control import SystemState
-from backend.tasks import MyAssignment, TaskSummary
+from backend.tasks import (
+    DelegationSummary,
+    MyAssignment,
+    TaskHistoryEntry,
+    TaskSummary,
+)
 from backend.team import PersonTasks, TeamView
 from backend.visibility import PersonRecord
 
@@ -137,7 +142,67 @@ def task_payload(task: TaskSummary) -> dict[str, object]:
             else _my_assignment_payload(task.my_assignment)
         ),
         "escalation": _escalation_summary_payload(task.escalation),
+        "approval_state": task.approval_state,
+        "approval_request_id": task.approval_request_id,
+        "declined": task.declined,
+        "updated_at": task.updated_at,
     }
+
+
+def delegation_payload(delegation: DelegationSummary) -> dict[str, object]:
+    """One delegation row: lineage, participants, status and context."""
+    return {
+        "id": delegation.id,
+        "task_id": delegation.task_id,
+        "parent_delegation_id": delegation.parent_delegation_id,
+        "root_assignment_id": delegation.root_assignment_id,
+        "original_creator_id": delegation.original_creator_id,
+        "original_assignee_id": delegation.original_assignee_id,
+        "delegated_by_person_id": delegation.delegated_by_person_id,
+        "delegated_by_name": delegation.delegated_by_name,
+        "delegated_by_role": delegation.delegated_by_role,
+        "delegated_to_person_id": delegation.delegated_to_person_id,
+        "delegated_to_name": delegation.delegated_to_name,
+        "delegated_to_role": delegation.delegated_to_role,
+        "vertical_id": delegation.vertical_id,
+        "agreement": delegation.agreement,
+        "agreed_at": delegation.agreed_at,
+        "work_status": delegation.work_status,
+        "cancelled": delegation.cancelled,
+        "created_at": delegation.created_at,
+        "updated_at": delegation.updated_at,
+        "client_request_id": delegation.client_request_id,
+        "reassigned_from_delegation_id": delegation.reassigned_from_delegation_id,
+        "active_child_count": delegation.active_child_count,
+    }
+
+
+def delegations_payload(
+    delegations: tuple[DelegationSummary, ...],
+) -> list[dict[str, object]]:
+    """Allow-list projection of a delegation collection."""
+    return [delegation_payload(item) for item in delegations]
+
+
+def task_history_payload(
+    entries: tuple[TaskHistoryEntry, ...],
+) -> list[dict[str, object]]:
+    """Append-only task history rows in recorded order."""
+    return [
+        {
+            "id": entry.id,
+            "task_id": entry.task_id,
+            "field_name": entry.field_name,
+            "old_value": entry.old_value,
+            "new_value": entry.new_value,
+            "changed_at": entry.changed_at,
+            "actor_person_id": entry.actor_person_id,
+            "actor_role": entry.actor_role,
+            "actor_vertical_id": entry.actor_vertical_id,
+            "reason": entry.reason,
+        }
+        for entry in entries
+    ]
 
 
 def _assignee_payload(assignee: EffectiveAssignee) -> dict[str, object]:
@@ -316,6 +381,7 @@ def approval_payload(
         "stale": stale,
         "decision": view.decision,
         "decision_message": view.decision_message,
+        "can_decide": view.can_decide,
         "escalation": _escalation_summary_payload(view.escalation),
     }
 
@@ -558,7 +624,7 @@ def festival_heads_directory_payload(
 def ah_contacts_payload(
     vertical_id: int, contacts: tuple[dict[str, object], ...]
 ) -> dict[str, object]:
-    """Explicit FCO-only single-vertical AH contact allow-list."""
+    """Explicit FC/FCO single-vertical AH contact allow-list."""
     return {
         "vertical_id": vertical_id,
         "ah_contacts": [
@@ -789,7 +855,11 @@ def person_tasks_payload(view: PersonTasks) -> dict[str, object]:
                 "id": task.task_id,
                 "description": task.description,
                 "status": task.status,
-                "vertical": {"id": task.vertical_id, "name": task.vertical_name},
+                "vertical": (
+                    None
+                    if task.vertical_id is None
+                    else {"id": task.vertical_id, "name": task.vertical_name}
+                ),
                 "task_state": task.task_state,
                 "assignment_status": task.assignment_status,
             }

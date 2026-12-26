@@ -74,9 +74,7 @@ def test_0038_adds_title_and_backfills_existing_rows(tmp_path: Path) -> None:
         _seed_escalation(connection, 3, 3, None)
         connection.commit()
 
-        assert apply_migrations(connection) == list(
-            range(38, LATEST_MIGRATION_VERSION + 1)
-        )
+        assert apply_migrations(connection, directory=_directory_through(tmp_path, 38)) == [38]
         columns = {
             str(row["name"])
             for row in connection.execute("PRAGMA table_info(task_escalation)")

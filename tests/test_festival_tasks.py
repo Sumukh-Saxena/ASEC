@@ -151,23 +151,27 @@ def test_completion_races_cancellation_with_one_winner(tmp_path: Path) -> None:
 
     task = _rows(
         harness.database,
-        "SELECT status, cancellation_reason FROM festival_task WHERE id = ?",
+        "SELECT CASE WHEN t.cancellation = 'CANCELLED' THEN t.cancellation"
+        " ELSE a.work_status END AS status,"
+        " (SELECT reason FROM task_history WHERE task_id = t.id"
+        " AND field_name = 'cancellation') AS cancellation_reason"
+        " FROM task AS t JOIN task_assignee AS a ON a.task_id = t.id WHERE t.id = ?",
         (task_id,),
     )[0]
     history = _rows(
         harness.database,
-        "SELECT field_name, old_value, new_value FROM festival_task_history"
-        " WHERE festival_task_id = ? ORDER BY id",
+        "SELECT field_name, old_value, new_value FROM task_history"
+        " WHERE task_id = ? ORDER BY id",
         (task_id,),
     )
     notifications = _rows(
         harness.database,
         "SELECT event_type, recipient_person_id FROM notification"
-        " WHERE festival_task_id = ? ORDER BY id",
+        " WHERE task_id = ? ORDER BY id",
         (task_id,),
     )
-    assert len(history) == 3
-    assert len(notifications) == 3
+    assert len(history) == 4
+    assert len(notifications) == 4
     if task["status"] == "COMPLETED":
         assert (history[-1]["old_value"], history[-1]["new_value"]) == (
             "IN_PROGRESS",
@@ -178,7 +182,7 @@ def test_completion_races_cancellation_with_one_winner(tmp_path: Path) -> None:
         assert task["status"] == "CANCELLED"
         assert task["cancellation_reason"] == "Venue closed"
         assert (history[-1]["old_value"], history[-1]["new_value"]) == (
-            "IN_PROGRESS",
+            "ACTIVE",
             "CANCELLED",
         )
         assert notifications[-1]["recipient_person_id"] == HEAD2_ID

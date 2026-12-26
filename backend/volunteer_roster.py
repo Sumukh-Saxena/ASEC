@@ -19,7 +19,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
-from backend import auth
+from backend import auth, tasks
 from backend.authorization import record_denial
 from backend.db.connection import transaction
 from backend.roster import is_valid_roll_number
@@ -385,7 +385,10 @@ def remove_volunteer_from_vertical(
             (person_id, vertical_id),
         ).fetchall()
 
-        unassigned_task_ids: list[int] = []
+        unassigned_task_ids = list(tasks.cancel_removed_volunteer_delegations(
+            connection, person_id=person_id, vertical_id=vertical_id,
+            actor_person_id=actor_person_id, now=now,
+        ))
         notified_creators: list[int] = []
         for row in unfinished:
             assignee_id = int(row["assignee_id"])

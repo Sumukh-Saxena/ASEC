@@ -55,6 +55,18 @@ EVENT_TASK_CANCELLED = "TASK_CANCELLED"
 # This is a separate event, not a seventh task-lifecycle label.
 EVENT_TASK_DECLINED = "TASK_DECLINED"
 
+# FCO-created task coordination notice to the relevant Head(s).
+EVENT_FCO_VERTICAL_TASK_CREATED = "FCO_VERTICAL_TASK_CREATED"
+
+# Hierarchical delegation lifecycle labels (owner decision 2026-12-26).
+EVENT_TASK_DELEGATED = "TASK_DELEGATED"
+EVENT_DELEGATION_ACCEPTED = "DELEGATION_ACCEPTED"
+EVENT_DELEGATION_DENIED = "DELEGATION_DENIED"
+EVENT_DELEGATION_PROGRESS = "DELEGATION_PROGRESS"
+EVENT_DELEGATION_COMPLETED = "DELEGATION_COMPLETED"
+EVENT_DELEGATION_CANCELLED = "DELEGATION_CANCELLED"
+EVENT_DELEGATION_REASSIGNED = "DELEGATION_REASSIGNED"
+
 # Dynamic volunteer roster & leave request events (Slices 3 & 4).
 EVENT_VOLUNTEER_SHARED_VERTICAL = "VOLUNTEER_SHARED_VERTICAL"
 EVENT_ASSIGNEE_REMOVED_FROM_VERTICAL = "ASSIGNEE_REMOVED_FROM_VERTICAL"
@@ -84,15 +96,16 @@ def stage_notification(
     task_id: int | None = None,
     approval_request_id: int | None = None,
     announcement_id: int | None = None,
-    festival_task_id: int | None = None,
-    festival_task_history_id: int | None = None,
+    leave_request_id: int | None = None,
+    subject_person_id: int | None = None,
+    task_history_id: int | None = None,
 ) -> bool:
     """Stage one notification row, returning whether it was newly inserted."""
     cursor = connection.execute(
         "INSERT INTO notification (event_type, recipient_person_id, dedupe_key,"
         " proposal_id, task_id, approval_request_id, announcement_id,"
-        " festival_task_id, festival_task_history_id, delivery_state, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
+        " leave_request_id, subject_person_id, task_history_id, delivery_state, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?)"
         " ON CONFLICT (dedupe_key) DO NOTHING",
         (
             event_type,
@@ -102,8 +115,9 @@ def stage_notification(
             task_id,
             approval_request_id,
             announcement_id,
-            festival_task_id,
-            festival_task_history_id,
+            leave_request_id,
+            subject_person_id,
+            task_history_id,
             created_at,
         ),
     )
@@ -171,12 +185,28 @@ def fco_escalation_status_changed_key(
     return f"{EVENT_FCO_ESCALATION_STATUS_CHANGED}:{escalation_id}:{action_id}:{person_id}"
 
 
+def delegation_event_key(
+    event_type: str,
+    task_id: int,
+    delegation_id: int,
+    person_id: int,
+    history_id: int,
+) -> str:
+    """Dedupe key for one delegation event delivered to one person.
+
+    The history row id distinguishes legitimate repeated milestones while a
+    retry of the same write keeps the same key and inserts nothing.
+    """
+    return (
+        f"{event_type}:{task_id}:{delegation_id}:{person_id}:{history_id}"
+    )
+
+
 def festival_task_event_key(
     event_type: str, task_id: int, person_id: int, history_id: int
 ) -> str:
-    """Dedupe key for one festival-task event delivered to one person.
+    """Dedupe key for one migrated festival-task event delivered to one person.
 
-    The history row id distinguishes each legitimate status change/cancellation
-    while a retry of the same write still hits the same key and inserts nothing.
+    Kept so a migrated notification keeps its original dedupe key (FR-NOT-05).
     """
     return f"{event_type}:{task_id}:{person_id}:{history_id}"

@@ -57,6 +57,7 @@ REASON_STATE_CONTRADICTION = "STATE_CONTRADICTION"
 REASON_INVALID_DECISION = "INVALID_DECISION"
 REASON_BLANK_DECISION_MESSAGE = "BLANK_DECISION_MESSAGE"
 REASON_NOT_FCO = "NOT_FCO"
+REASON_ESCALATION_REQUIRED = "ESCALATION_REQUIRED"
 
 DECISION_APPROVED = "APPROVED"
 DECISION_DENIED = "DENIED"
@@ -109,6 +110,7 @@ class ApprovalView:
     decision: str | None
     decision_message: str | None
     escalation: EscalationSummary | None = None
+    can_decide: bool = False
 
 
 @dataclass(frozen=True)
@@ -212,37 +214,45 @@ def _role(actor: sqlite3.Row) -> str:
 
 
 def _denial_reason(
-    connection: sqlite3.Connection, actor: sqlite3.Row, row: sqlite3.Row
+    connection: sqlite3.Connection,
+    actor: sqlite3.Row,
+    row: sqlite3.Row,
+    *,
+    for_decision: bool = False,
 ) -> str | None:
     """Return ``None`` when allowed, else the stable denial reason token."""
     role = _role(actor)
     if role == "admin":
         return None
+    if not for_decision and int(actor["id"]) == int(row["requested_by"]):
+        return None
     if role == "fco":
         # An approval_request row exists only for an AH-raised cross-vertical
         # task (review._materialize_task); the request identity is the gate, not
-        # a live roster role of the requester. Pending is the S2a boundary;
-        # decided requests belong to the S2b tracking read model.
-        if (
-            str(row["task_type"]) == "CROSS_VERTICAL"
-            and str(row["approval_state"]) == "PENDING"
-        ):
+        # a live roster role of the requester.
+        if str(row["task_type"]) != "CROSS_VERTICAL":
+            return REASON_APPROVAL_ROLE_NOT_PERMITTED
+        if not for_decision:
+            # FCO coordination visibility is read-only for ordinary requests.
             return None
-        return REASON_APPROVAL_ROLE_NOT_PERMITTED
+        # FCO may decide/reopen only after an explicit escalation exists.
+        if row["escalation_id"] is None:
+            return REASON_ESCALATION_REQUIRED
+        return None
     if role not in ("ah", "head"):
         return REASON_APPROVAL_ROLE_NOT_PERMITTED
     request_id = int(row["request_id"])
     person_id = int(actor["id"])
     if not _is_recipient(connection, request_id, person_id):
         return REASON_NOT_APPROVAL_RECIPIENT
-    if role == "head" and not _is_member(
+    if not _is_member(
         connection, person_id, int(row["responsible_vertical_id"])
     ):
         return REASON_HEAD_NOT_IN_RESPONSIBLE_VERTICAL
     return None
 
 
-def _view(row: sqlite3.Row) -> ApprovalView:
+def _view(connection: sqlite3.Connection, actor: sqlite3.Row, row: sqlite3.Row) -> ApprovalView:
     return ApprovalView(
         request_id=int(row["request_id"]),
         task_id=int(row["task_id"]),
@@ -263,6 +273,11 @@ def _view(row: sqlite3.Row) -> ApprovalView:
         created_at=str(row["created_at"]),
         decision=None if row["decision"] is None else str(row["decision"]),
         decision_message=row["decision_message"],
+        can_decide=(
+            row["decision"] is None and row["approval_state"] == "PENDING"
+            and row["cancellation"] == "ACTIVE"
+            and _denial_reason(connection, actor, row, for_decision=True) is None
+        ),
         escalation=(
             None
             if row["escalation_id"] is None
@@ -305,7 +320,7 @@ def get_approval_request(
             reason=reason,
         )
         raise ApprovalAuthorizationError(reason)
-    return _view(row)
+    return _view(connection, actor, row)
 
 
 def list_pending_approvals(
@@ -326,11 +341,11 @@ def list_pending_approvals(
         " ORDER BY r.created_at, r.id"
     ).fetchall()
     if _role(actor) == "admin":
-        return tuple(_view(row) for row in rows)
+        return tuple(_view(connection, actor, row) for row in rows)
     return tuple(
-        _view(row)
+        _view(connection, actor, row)
         for row in rows
-        if _denial_reason(connection, actor, row) is None
+        if _denial_reason(connection, actor, row, for_decision=True) is None
     )
 
 
@@ -506,7 +521,9 @@ def decide_request(
                 raise ApprovalNotFoundError(
                     f"approval request {request_id} not found"
                 )
-            reason = _denial_reason(connection, actor, row)
+            reason = _denial_reason(
+                connection, actor, row, for_decision=True
+            )
             if reason is not None:
                 raise _DecisionDenied(reason)
             if decision not in DECISIONS:
@@ -543,6 +560,12 @@ def decide_request(
                 "UPDATE task SET approval_state = ? WHERE id = ?",
                 (decision, task_id),
             )
+            actor_role = str(actor["role"])
+            actor_vertical_id = _actor_vertical_id(
+                connection,
+                actor_person_id,
+                int(row["responsible_vertical_id"]),
+            )
             connection.execute(
                 "INSERT INTO task_history (task_id, field_name, old_value,"
                 " new_value, changed_at, actor_person_id, actor_role,"
@@ -553,15 +576,27 @@ def decide_request(
                     decision,
                     now,
                     actor_person_id,
-                    str(actor["role"]),
-                    _actor_vertical_id(
-                        connection,
-                        actor_person_id,
-                        int(row["responsible_vertical_id"]),
-                    ),
+                    actor_role,
+                    actor_vertical_id,
                     decision_message or "CROSS_VERTICAL_DECISION",
                 ),
             )
+            if (
+                _role(actor) == "fco"
+                and row["escalation_id"] is not None
+            ):
+                # Explicitly escalated FCO intervention is audited separately
+                # from the ordinary first-decision path.
+                record_approval_decision_action(
+                    connection,
+                    escalation_id=int(row["escalation_id"]),
+                    status=str(row["escalation_status"]),
+                    details=decision_message or f"FCO_DECISION_{decision}",
+                    actor_person_id=actor_person_id,
+                    actor_role=actor_role,
+                    actor_vertical_id=actor_vertical_id,
+                    acted_at=now,
+                )
             notified = _stage_decision_notifications(
                 connection,
                 row=row,
@@ -630,6 +665,8 @@ def override_denied_request(
             if decision != DECISION_APPROVED:
                 raise InvalidDecisionError(REASON_INVALID_DECISION)
             override_message = _normalized_message(message)
+            if row["escalation_id"] is None:
+                raise ApprovalConflictError(REASON_ESCALATION_REQUIRED)
             if (
                 str(row["task_type"]) != "CROSS_VERTICAL"
                 or str(row["cancellation"]) != "ACTIVE"
@@ -639,6 +676,8 @@ def override_denied_request(
             existing = _decision_row(connection, request_id)
             if existing is None or str(existing["decision"]) != DECISION_DENIED:
                 raise ApprovalConflictError(REASON_STATE_CONTRADICTION)
+            if override_message is None:
+                raise InvalidDecisionError(REASON_BLANK_DECISION_MESSAGE)
             task_id = int(row["task_id"])
             now = _utc_now()
             updated = connection.execute(

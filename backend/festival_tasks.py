@@ -1,20 +1,15 @@
-"""Festival-level task assignment by an FC (S2c).
+"""Festival-level task compatibility adapter (S2c) over the canonical task system.
 
 Feature scope: SPEC §§4.1 item 6, 4.5, 4.6, 5.8; SRS FR-AUT-01/02/04/06,
 FR-TSK-11, FR-NOT-01/04/05.
 
-These tasks are deliberately independent of the vertical ``task`` /
-``task_assignee`` workflow: they carry no vertical id, no proposal and no
-approval state, and they never create or change a vertical task. Only an active
-FC may assign, and only to one active Head or active FCO. The assignee may
-advance their own task; the assigning FC may cancel their own unfinished task.
-Every change is appended to ``festival_task_history`` and staged through the
-shared notification pipeline.
-
-Each mutation runs in one ``BEGIN IMMEDIATE`` transaction: the current status is
-read and the write is conditional inside the same transaction, so a status
-completion racing an FC cancellation has exactly one winner and the loser sees
-the committed state and is refused.
+Festival tasks are canonical ``task`` rows with ``task_type = 'FESTIVAL'``,
+no vertical ids, ``origin = 'MANUAL'`` and an explicit single assignee.
+The legacy HTTP surface and response shape remain as a compatibility adapter;
+no legacy ``festival_task`` table exists after migration 0053. All writes go
+through the canonical task/task_assignee/task_history/notification tables and
+each mutation runs in one ``BEGIN IMMEDIATE`` transaction with conditional
+updates so completion racing cancellation has exactly one winner.
 """
 
 from __future__ import annotations
@@ -22,18 +17,13 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 
+from backend import review, tasks
 from backend.authorization import (
     AuthorizationError,
     record_denial,
     require_active_actor,
 )
 from backend.db.connection import transaction
-from backend.notification_events import (
-    EVENT_FESTIVAL_TASK_ASSIGNED,
-    EVENT_FESTIVAL_TASK_STATUS_CHANGED,
-    festival_task_event_key,
-    stage_notification,
-)
 
 OPERATION_FESTIVAL_TASK_CREATE = "FESTIVAL_TASK_CREATE"
 OPERATION_FESTIVAL_TASK_LIST_ASSIGNED_BY = "FESTIVAL_TASK_LIST_ASSIGNED_BY"
@@ -54,13 +44,6 @@ FESTIVAL_TASK_STATUSES = (
     STATUS_COMPLETED,
     STATUS_CANCELLED,
 )
-_VALID_TRANSITIONS = frozenset(
-    {
-        (STATUS_NOT_STARTED, STATUS_IN_PROGRESS),
-        (STATUS_IN_PROGRESS, STATUS_COMPLETED),
-    }
-)
-
 _ASSIGNEE_ROLES = frozenset({"head", "fco"})
 
 REASON_NOT_FC = "NOT_FC"
@@ -164,74 +147,91 @@ def _task_row(
     connection: sqlite3.Connection, task_id: int
 ) -> sqlite3.Row | None:
     return connection.execute(
-        "SELECT * FROM festival_task WHERE id = ?", (task_id,)
+        "SELECT * FROM task WHERE task_type = 'FESTIVAL'"
+        " AND (legacy_festival_task_id = ? OR (legacy_festival_task_id IS NULL AND id = ?))",
+        (task_id, task_id),
     ).fetchone()
 
 
-def _load_view(connection: sqlite3.Connection, task_id: int) -> FestivalTaskView:
+def _assignment_rows(
+    connection: sqlite3.Connection, task_id: int
+) -> list[sqlite3.Row]:
+    return connection.execute(
+        "SELECT * FROM task_assignee WHERE task_id = ? ORDER BY id",
+        (task_id,),
+    ).fetchall()
+
+
+def _load_view(
+    connection: sqlite3.Connection, task_id: int, *, assignee_person_id: int | None = None
+) -> FestivalTaskView:
     row = connection.execute(
-        "SELECT t.id, t.assigner_person_id, t.assignee_person_id,"
-        " t.description, t.status, t.cancellation_reason,"
-        " t.cancelled_by_person_id, t.cancelled_at, t.created_at, t.updated_at,"
-        " assigner.name AS assigner_name, assigner.role AS assigner_role,"
-        " assignee.name AS assignee_name, assignee.role AS assignee_role"
-        " FROM festival_task AS t"
-        " JOIN person AS assigner ON assigner.id = t.assigner_person_id"
-        " JOIN person AS assignee ON assignee.id = t.assignee_person_id"
-        " WHERE t.id = ?",
+        "SELECT COALESCE(t.legacy_festival_task_id, t.id) AS id,"
+        " t.creator_id, t.description, t.cancellation,"
+        " t.created_at, t.updated_at,"
+        " assigner.name AS assigner_name, assigner.role AS assigner_role"
+        " FROM task AS t"
+        " JOIN person AS assigner ON assigner.id = t.creator_id"
+        " WHERE t.id = ? AND t.task_type = 'FESTIVAL'",
         (task_id,),
     ).fetchone()
     if row is None:
         raise FestivalTaskNotFoundError(f"festival task {task_id} not found")
+    assignments = _assignment_rows(connection, task_id)
+    if assignee_person_id is not None:
+        assignments = [row for row in assignments if int(row["person_id"]) == assignee_person_id]
+    if not assignments:
+        raise FestivalTaskNotFoundError(f"festival task {task_id} has no assignee")
+    assignment = next(
+        (
+            item for item in assignments
+            if int(item["cancelled"]) == 0 and item["agreement"] != "DENIED"
+        ),
+        assignments[-1],
+    )
+    assignee = connection.execute(
+        "SELECT id, name, role FROM person WHERE id = ?",
+        (int(assignment["person_id"]),),
+    ).fetchone()
+    if assignee is None:
+        raise FestivalTaskNotFoundError(f"festival task {task_id} assignee is missing")
+    cancel = connection.execute(
+        "SELECT reason, actor_person_id, changed_at FROM task_history"
+        " WHERE task_id = ? AND field_name = 'cancellation'"
+        " AND new_value = 'CANCELLED' ORDER BY changed_at DESC, id DESC LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    cancelled = str(row["cancellation"]) == "CANCELLED"
+    status = (
+        STATUS_CANCELLED
+        if cancelled
+        else str(assignment["work_status"])
+    )
     return FestivalTaskView(
         id=int(row["id"]),
-        assigner_person_id=int(row["assigner_person_id"]),
+        assigner_person_id=int(row["creator_id"]),
         assigner_name=str(row["assigner_name"]),
         assigner_role=str(row["assigner_role"]),
-        assignee_person_id=int(row["assignee_person_id"]),
-        assignee_name=str(row["assignee_name"]),
-        assignee_role=str(row["assignee_role"]),
+        assignee_person_id=int(assignee["id"]),
+        assignee_name=str(assignee["name"]),
+        assignee_role=str(assignee["role"]),
         description=str(row["description"]),
-        status=str(row["status"]),
-        cancellation_reason=row["cancellation_reason"],
+        status=status,
+        cancellation_reason=(
+            None if cancel is None or cancel["reason"] == "FESTIVAL_TASK_CANCELLED"
+            else str(cancel["reason"])
+        ),
         cancelled_by_person_id=(
             None
-            if row["cancelled_by_person_id"] is None
-            else int(row["cancelled_by_person_id"])
+            if not cancelled or cancel is None or cancel["actor_person_id"] is None
+            else int(cancel["actor_person_id"])
         ),
-        cancelled_at=row["cancelled_at"],
+        cancelled_at=(
+            None if not cancelled or cancel is None else str(cancel["changed_at"])
+        ),
         created_at=str(row["created_at"]),
-        updated_at=str(row["updated_at"]),
+        updated_at=str(row["updated_at"] or row["created_at"]),
     )
-
-
-def _append_history(
-    connection: sqlite3.Connection,
-    *,
-    task_id: int,
-    old_value: str | None,
-    new_value: str,
-    reason: str | None,
-    actor: sqlite3.Row,
-    changed_at: str,
-) -> int:
-    """Append one append-only status history row and return its id."""
-    cursor = connection.execute(
-        "INSERT INTO festival_task_history (festival_task_id, field_name,"
-        " old_value, new_value, reason, changed_at, actor_person_id,"
-        " actor_role, actor_vertical_id)"
-        " VALUES (?, 'status', ?, ?, ?, ?, ?, ?, NULL)",
-        (
-            task_id,
-            old_value,
-            new_value,
-            reason,
-            changed_at,
-            int(actor["id"]),
-            str(actor["role"]),
-        ),
-    )
-    return int(cursor.lastrowid or 0)
 
 
 def _validate_assignee(
@@ -256,14 +256,20 @@ def _validate_assignee(
 
 
 def _ordered_views(
-    connection: sqlite3.Connection, *, where: str, parameters: tuple[object, ...]
+    connection: sqlite3.Connection, *, where: str, parameters: tuple[object, ...],
+    assignee_person_id: int | None = None,
 ) -> tuple[FestivalTaskView, ...]:
     rows = connection.execute(
-        "SELECT t.id FROM festival_task AS t"
-        f" WHERE {where} ORDER BY t.created_at, t.id",
+        "SELECT DISTINCT t.id, t.created_at FROM task AS t"
+        " JOIN task_assignee AS a ON a.task_id = t.id"
+        " WHERE t.task_type = 'FESTIVAL' AND " + where +
+        " ORDER BY t.created_at, t.id",
         parameters,
     ).fetchall()
-    return tuple(_load_view(connection, int(row["id"])) for row in rows)
+    return tuple(
+        _load_view(connection, int(row["id"]), assignee_person_id=assignee_person_id)
+        for row in rows
+    )
 
 
 def create_festival_task(
@@ -274,58 +280,22 @@ def create_festival_task(
     description: str,
     now: str,
 ) -> FestivalTaskView:
-    """Create and assign one festival task (FC only, Head/FCO targets only)."""
-    actor = _require_roles(
-        connection,
-        actor_person_id,
-        frozenset({"fc"}),
-        operation=OPERATION_FESTIVAL_TASK_CREATE,
-        subject_id=None,
+    """Create and assign one canonical festival task (FC only, Head/FCO targets)."""
+    _require_roles(
+        connection, actor_person_id, frozenset({"fc"}),
+        operation=OPERATION_FESTIVAL_TASK_CREATE, subject_id=None,
     )
-    text = description.strip()
-    if not text:
+    if not description.strip():
         raise InvalidFestivalTaskError(REASON_DESCRIPTION_REQUIRED)
     _validate_assignee(
-        connection,
-        actor_person_id=actor_person_id,
-        assignee_person_id=assignee_person_id,
+        connection, actor_person_id=actor_person_id, assignee_person_id=assignee_person_id,
     )
-    with transaction(connection):
-        cursor = connection.execute(
-            "INSERT INTO festival_task (assigner_person_id, assignee_person_id,"
-            " description, status, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                actor_person_id,
-                assignee_person_id,
-                text,
-                STATUS_NOT_STARTED,
-                now,
-                now,
-            ),
-        )
-        task_id = int(cursor.lastrowid or 0)
-        history_id = _append_history(
-            connection,
-            task_id=task_id,
-            old_value=None,
-            new_value=STATUS_NOT_STARTED,
-            reason=None,
-            actor=actor,
-            changed_at=now,
-        )
-        stage_notification(
-            connection,
-            event_type=EVENT_FESTIVAL_TASK_ASSIGNED,
-            recipient_person_id=assignee_person_id,
-            dedupe_key=festival_task_event_key(
-                EVENT_FESTIVAL_TASK_ASSIGNED, task_id, assignee_person_id, history_id
-            ),
-            created_at=now,
-            festival_task_id=task_id,
-            festival_task_history_id=history_id,
-        )
-        return _load_view(connection, task_id)
+    result = review.create_task(
+        connection, actor_person_id=actor_person_id, source_vertical_id=None,
+        task_type="FESTIVAL", assignment_mode="EXPLICIT", description=description,
+        assignee_person_ids=(assignee_person_id,), now=now,
+    )
+    return _load_view(connection, result.task_id)
 
 
 def list_assigned_by(
@@ -341,7 +311,7 @@ def list_assigned_by(
     )
     return _ordered_views(
         connection,
-        where="t.assigner_person_id = ?",
+        where="t.creator_id = ?",
         parameters=(actor_person_id,),
     )
 
@@ -363,7 +333,11 @@ def list_assignable_people(
         " ORDER BY lower(trim(role)), lower(name), id"
     ).fetchall()
     return tuple(
-        {"person_id": int(row["person_id"]), "name": str(row["name"]), "role": str(row["role"])}
+        {
+            "person_id": int(row["person_id"]),
+            "name": str(row["name"]),
+            "role": str(row["role"]),
+        }
         for row in rows
     )
 
@@ -381,8 +355,9 @@ def list_assigned_to(
     )
     return _ordered_views(
         connection,
-        where="t.assignee_person_id = ?",
+        where="a.person_id = ?",
         parameters=(actor_person_id,),
+        assignee_person_id=actor_person_id,
     )
 
 
@@ -394,80 +369,43 @@ def update_festival_task_status(
     status: str,
     now: str,
 ) -> FestivalTaskView:
-    """Advance the caller's own task through the valid work-status transitions."""
-    actor = _require_roles(
-        connection,
-        actor_person_id,
-        frozenset({"head", "fco"}),
-        operation=OPERATION_FESTIVAL_TASK_STATUS,
-        subject_id=task_id,
+    """Advance the caller's own festival task through valid work transitions."""
+    _require_roles(
+        connection, actor_person_id, frozenset({"head", "fco"}),
+        operation=OPERATION_FESTIVAL_TASK_STATUS, subject_id=task_id,
     )
-    # Ownership is immutable, so check it before the transaction: a refusal
-    # must be recorded outside the rejected operation's rollback (FR-AUT-06).
-    owner = _task_row(connection, task_id)
-    if owner is not None and int(owner["assignee_person_id"]) != actor_person_id:
-        record_denial(
-            connection,
-            actor_person_id=actor_person_id,
-            operation=OPERATION_FESTIVAL_TASK_STATUS,
-            subject_type=SUBJECT_TYPE_FESTIVAL_TASK,
-            subject_id=task_id,
-            reason=REASON_NOT_ASSIGNEE,
-        )
-        raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNEE)
-    with transaction(connection):
-        row = _task_row(connection, task_id)
-        if row is None:
-            raise FestivalTaskNotFoundError(f"festival task {task_id} not found")
-        if int(row["assignee_person_id"]) != actor_person_id:
-            raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNEE)
-        current = str(row["status"])
-        if current == STATUS_CANCELLED:
-            raise FestivalTaskStateError(REASON_CANCELLED_FINAL)
-        if current == STATUS_COMPLETED:
-            raise FestivalTaskStateError(REASON_COMPLETED_FINAL)
-        if status == current:
-            raise FestivalTaskStateError(REASON_NO_CHANGE)
-        if (current, status) not in _VALID_TRANSITIONS:
-            raise FestivalTaskStateError(REASON_INVALID_TRANSITION)
-        cursor = connection.execute(
-            "UPDATE festival_task SET status = ?, updated_at = ? "
-            "WHERE id = ? AND status = ?",
-            (status, now, task_id, current),
-        )
-        if cursor.rowcount == 0:
-            # Another transaction committed first; recheck current state.
-            fresh = _task_row(connection, task_id)
-            current = str(fresh["status"]) if fresh is not None else current
-            if current == STATUS_CANCELLED:
+    try:
+        with transaction(connection):
+            task = _task_row(connection, task_id)
+            if task is None:
+                raise FestivalTaskNotFoundError(f"festival task {task_id} not found")
+            canonical_id = int(task["id"])
+            assignment = next((
+                row for row in reversed(_assignment_rows(connection, canonical_id))
+                if int(row["person_id"]) == actor_person_id
+            ), None)
+            if assignment is None:
+                raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNEE)
+            if task["cancellation"] == "CANCELLED":
                 raise FestivalTaskStateError(REASON_CANCELLED_FINAL)
-            if current == STATUS_COMPLETED:
-                raise FestivalTaskStateError(REASON_COMPLETED_FINAL)
-            raise FestivalTaskStateError(REASON_NO_CHANGE)
-        history_id = _append_history(
-            connection,
-            task_id=task_id,
-            old_value=current,
-            new_value=status,
-            reason=None,
-            actor=actor,
-            changed_at=now,
+            if assignment["cancelled"]:
+                raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNEE)
+            if assignment["agreement"] == "AWAITING" and status == STATUS_IN_PROGRESS:
+                # The legacy Start action explicitly accepted and started the assignment.
+                tasks.set_agreement(
+                    connection, canonical_id, actor_person_id, actor_person_id, "ACCEPTED", now=now
+                )
+            tasks.update_work_status(connection, canonical_id, actor_person_id, status, now=now)
+            return _load_view(connection, canonical_id, assignee_person_id=actor_person_id)
+    except tasks.TaskStateError as error:
+        raise FestivalTaskStateError(error.code) from error
+    except FestivalTaskAuthorizationError:
+        record_denial(
+            connection, actor_person_id=actor_person_id,
+            operation=OPERATION_FESTIVAL_TASK_STATUS, subject_type=SUBJECT_TYPE_FESTIVAL_TASK,
+            subject_id=task_id, reason=REASON_NOT_ASSIGNEE,
         )
-        stage_notification(
-            connection,
-            event_type=EVENT_FESTIVAL_TASK_STATUS_CHANGED,
-            recipient_person_id=int(row["assigner_person_id"]),
-            dedupe_key=festival_task_event_key(
-                EVENT_FESTIVAL_TASK_STATUS_CHANGED,
-                task_id,
-                int(row["assigner_person_id"]),
-                history_id,
-            ),
-            created_at=now,
-            festival_task_id=task_id,
-            festival_task_history_id=history_id,
-        )
-        return _load_view(connection, task_id)
+        raise
 
 
 def cancel_festival_task(
@@ -479,81 +417,36 @@ def cancel_festival_task(
     now: str,
 ) -> FestivalTaskView:
     """Cancel the caller's own unfinished task; cancellation is terminal."""
-    actor = _require_roles(
-        connection,
-        actor_person_id,
-        frozenset({"fc"}),
-        operation=OPERATION_FESTIVAL_TASK_CANCEL,
-        subject_id=task_id,
+    _require_roles(
+        connection, actor_person_id, frozenset({"fc"}),
+        operation=OPERATION_FESTIVAL_TASK_CANCEL, subject_id=task_id,
     )
-    # Ownership is immutable; record a refusal before the transaction rolls
-    # back (FR-AUT-06).
-    owner = _task_row(connection, task_id)
-    if owner is not None and int(owner["assigner_person_id"]) != actor_person_id:
-        record_denial(
-            connection,
-            actor_person_id=actor_person_id,
-            operation=OPERATION_FESTIVAL_TASK_CANCEL,
-            subject_type=SUBJECT_TYPE_FESTIVAL_TASK,
-            subject_id=task_id,
-            reason=REASON_NOT_ASSIGNER,
-        )
-        raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNER)
-    reason_text: str | None = None
-    if reason is not None:
-        reason_text = reason.strip()
-        if not reason_text:
-            raise InvalidFestivalTaskError(REASON_REASON_BLANK)
-    with transaction(connection):
-        row = _task_row(connection, task_id)
-        if row is None:
-            raise FestivalTaskNotFoundError(f"festival task {task_id} not found")
-        if int(row["assigner_person_id"]) != actor_person_id:
-            raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNER)
-        current = str(row["status"])
-        if current == STATUS_COMPLETED:
-            raise FestivalTaskStateError(REASON_COMPLETED_FINAL)
-        if current == STATUS_CANCELLED:
-            raise FestivalTaskStateError(REASON_CANCELLED_FINAL)
-        cursor = connection.execute(
-            "UPDATE festival_task SET status = ?, cancellation_reason = ?,"
-            " cancelled_by_person_id = ?, cancelled_at = ?, updated_at = ?"
-            " WHERE id = ? AND status NOT IN (?, ?)",
-            (STATUS_CANCELLED, reason_text, actor_person_id, now, now, task_id,
-             STATUS_COMPLETED, STATUS_CANCELLED),
-        )
-        if cursor.rowcount == 0:
-            fresh = _task_row(connection, task_id)
-            current = str(fresh["status"]) if fresh is not None else current
-            if current == STATUS_COMPLETED:
-                raise FestivalTaskStateError(REASON_COMPLETED_FINAL)
-            if current == STATUS_CANCELLED:
+    try:
+        with transaction(connection):
+            task = _task_row(connection, task_id)
+            if task is None:
+                raise FestivalTaskNotFoundError(f"festival task {task_id} not found")
+            canonical_id = int(task["id"])
+            if int(task["creator_id"]) != actor_person_id:
+                raise FestivalTaskAuthorizationError(REASON_NOT_ASSIGNER)
+            if task["cancellation"] == "CANCELLED":
                 raise FestivalTaskStateError(REASON_CANCELLED_FINAL)
-            raise FestivalTaskStateError(REASON_NO_CHANGE)
-        history_id = _append_history(
-            connection,
-            task_id=task_id,
-            old_value=current,
-            new_value=STATUS_CANCELLED,
-            reason=reason_text,
-            actor=actor,
-            changed_at=now,
+            if reason is not None and not reason.strip():
+                raise InvalidFestivalTaskError(REASON_REASON_BLANK)
+            tasks.cancel_task(
+                connection, canonical_id, actor_person_id, reason or "FESTIVAL_TASK_CANCELLED",
+                now=now,
+            )
+            return _load_view(connection, canonical_id)
+    except tasks.TaskStateError as error:
+        raise FestivalTaskStateError(error.code) from error
+    except FestivalTaskAuthorizationError:
+        record_denial(
+            connection, actor_person_id=actor_person_id,
+            operation=OPERATION_FESTIVAL_TASK_CANCEL, subject_type=SUBJECT_TYPE_FESTIVAL_TASK,
+            subject_id=task_id, reason=REASON_NOT_ASSIGNER,
         )
-        stage_notification(
-            connection,
-            event_type=EVENT_FESTIVAL_TASK_STATUS_CHANGED,
-            recipient_person_id=int(row["assignee_person_id"]),
-            dedupe_key=festival_task_event_key(
-                EVENT_FESTIVAL_TASK_STATUS_CHANGED,
-                task_id,
-                int(row["assignee_person_id"]),
-                history_id,
-            ),
-            created_at=now,
-            festival_task_id=task_id,
-            festival_task_history_id=history_id,
-        )
-        return _load_view(connection, task_id)
+        raise
 
 
 __all__ = [
@@ -571,5 +464,6 @@ __all__ = [
     "create_festival_task",
     "list_assigned_by",
     "list_assigned_to",
+    "list_assignable_people",
     "update_festival_task_status",
 ]

@@ -80,6 +80,8 @@ from backend.api.serializers import (
     dashboard_head_payload,
     dashboard_volunteer_payload,
     decision_payload,
+    delegation_payload,
+    delegations_payload,
     edit_result_payload,
     eval_proposal_payload,
     festival_announcement_payload,
@@ -96,7 +98,9 @@ from backend.api.serializers import (
     self_person_payload,
     session_payload,
     system_payload,
+    task_history_payload,
     task_payload,
+    task_progress_payload,
     team_payload,
     visible_person_payload,
 )
@@ -224,12 +228,12 @@ class TaskEditBody(BaseModel):
 
 
 class CreateTaskBody(BaseModel):
-    """``POST /tasks``: direct creation by an AH or Head (owner 2026-12-04)."""
+    """``POST /tasks``: direct creation by FC/FCO/Head/AH (owner 2026-12-24)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    source_vertical_id: int = Field(ge=1)
-    task_type: Literal["INTERNAL", "CROSS_VERTICAL"] = "INTERNAL"
+    source_vertical_id: int | None = Field(default=None, ge=1)
+    task_type: Literal["INTERNAL", "CROSS_VERTICAL", "FESTIVAL"] = "INTERNAL"
     assignment_mode: Literal["EXPLICIT", "OPEN"]
     description: str = Field(min_length=1, max_length=2000)
     assignee_person_ids: list[int] = Field(default_factory=list)
@@ -265,6 +269,51 @@ class DeclineBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1, max_length=1000)
+
+
+class DelegationBody(BaseModel):
+    """``POST /tasks/{id}/delegations`` (owner 2026-12-24)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recipient_person_ids: list[int] = Field(min_length=1)
+    source_delegation_id: int | None = Field(default=None, ge=1)
+    client_request_id: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class DelegationAgreementBody(BaseModel):
+    """``POST /delegations/{id}/agreement``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agreement: str = Field(min_length=1, max_length=16)
+
+
+class DelegationStatusBody(BaseModel):
+    """``POST /delegations/{id}/status``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: str = Field(min_length=1, max_length=16)
+
+
+class DelegationCancelBody(BaseModel):
+    """``POST /delegations/{id}/cancel``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class DelegationReassignBody(BaseModel):
+    """``POST /delegations/{id}/reassign``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    recipient_person_id: int = Field(ge=1)
+    client_request_id: str | None = Field(default=None, max_length=200)
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class AssigneeBody(BaseModel):
@@ -1387,7 +1436,7 @@ def vertical_member_list(
     request: Request,
     person: PersonDep,
 ) -> dict[str, object]:
-    """FCO picker: active AHs and volunteers (name, role, roll number) in one vertical."""
+    """FCO picker: active Heads, AHs and volunteers in one vertical."""
     with _request_state(request) as state:
         _authorize(state.connection, person, "VERTICAL_MEMBER_LIST", vertical_id)
         exists = state.connection.execute(
@@ -1399,7 +1448,7 @@ def vertical_member_list(
             "SELECT DISTINCT p.id, p.name, p.role, p.roll_number FROM person AS p"
             " JOIN person_vertical AS pv ON pv.person_id = p.id"
             " WHERE pv.vertical_id = ? AND p.active = 1"
-            " AND lower(trim(p.role)) IN ('ah', 'volunteer')"
+            " AND lower(trim(p.role)) IN ('head', 'ah', 'volunteer')"
             " ORDER BY p.role, p.name, p.id",
             (vertical_id,),
         ).fetchall()
@@ -1945,6 +1994,7 @@ def list_tasks(
     person: PersonDep,
     limit: int | None = Query(default=None),
     offset: int = Query(default=0),
+    scope: Literal["assigned", "created", "delegated"] | None = None,
 ) -> dict[str, object]:
     """Visible tasks only, in a client-bounded page (FR-UI-02)."""
     with _request_state(request) as state:
@@ -1954,7 +2004,7 @@ def list_tasks(
         if page_limit < 1 or page_limit > read.tasks_page_max or offset < 0:
             raise ApiError("INVALID_REQUEST")
         visible = task_service.visible_tasks(
-            state.connection, viewer_person_id=person.person_id
+            state.connection, viewer_person_id=person.person_id, scope=scope
         )
     page = visible[offset : offset + page_limit]
     return {
@@ -1969,24 +2019,28 @@ def get_task(
     task_id: int,
     request: Request,
     person: PersonDep,
+    scope: Literal["created", "assigned", "delegated"] | None = None,
 ) -> Response:
     """One visible task; hidden or cancelled rows are 404 (FR-TSK-11)."""
     with _request_state(request) as state:
         _authorize(state.connection, person, "TASK_VIEW", task_id)
-        status, payload = _execute(
-            lambda: (
-                200,
-                {
-                    "task": task_payload(
-                        task_service.get_task_summary(
-                            state.connection,
-                            task_id,
-                            viewer_person_id=person.person_id,
-                        )
-                    )
-                },
+
+        def read() -> tuple[int, dict[str, object]]:
+            if scope == "created":
+                task = task_service.get_created_task_summary(
+                    state.connection, task_id, creator_person_id=person.person_id
+                )
+                progress = dashboards.task_progress_view(
+                    state.connection, person, task, include_created=True
+                )
+                return 200, task_progress_payload(progress)
+            task = task_service.get_task_summary(
+                state.connection, task_id, viewer_person_id=person.person_id,
+                include_cancelled=scope is not None,
             )
-        )
+            return 200, {"task": task_payload(task)}
+
+        status, payload = _execute(read)
     return _json_response(payload, status)
 
 
@@ -2167,6 +2221,247 @@ def decline_task(
             }
 
         return _run_mutation(request, state, person, "TASK_DECLINE", work)
+
+
+@router.get("/tasks/{task_id}/history")
+def get_task_history(
+    task_id: int,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Ordered history for one visible task (owner 2026-12-24)."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TASK_HISTORY", task_id)
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "history": task_history_payload(
+                        task_service.task_history(
+                            state.connection,
+                            task_id,
+                            viewer_person_id=person.person_id,
+                        )
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
+@router.post("/tasks/{task_id}/delegations", status_code=201)
+def create_task_delegation(
+    task_id: int,
+    body: DelegationBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Delegate one accepted responsibility (or sub-delegation) to recipients."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TASK_DELEGATE", task_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            created = task_service.delegate_task(
+                state.connection,
+                task_id,
+                person.person_id,
+                tuple(body.recipient_person_ids),
+                source_delegation_id=body.source_delegation_id,
+                client_request_id=body.client_request_id,
+                note=body.note,
+            )
+            return 201, {"delegations": delegations_payload(created)}
+
+        return _run_mutation(request, state, person, "TASK_DELEGATE", work)
+
+
+@router.get("/tasks/{task_id}/delegations/candidates")
+def list_delegation_candidates(
+    task_id: int,
+    request: Request,
+    person: PersonDep,
+    source_delegation_id: int | None = Query(default=None, ge=1),
+) -> dict[str, object]:
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TASK_DELEGATION_CANDIDATES", task_id)
+        _, payload = _execute(lambda: (200, {
+            "candidates": task_service.delegation_candidates(
+                state.connection, task_id, person.person_id, source_delegation_id
+            ),
+        }))
+        return payload
+
+
+@router.get("/tasks/{task_id}/delegations")
+def list_task_delegations_endpoint(
+    task_id: int,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Delegation lineage for one visible task."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "TASK_DELEGATION_LIST", task_id)
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "delegations": delegations_payload(
+                        task_service.list_task_delegations(
+                            state.connection,
+                            task_id,
+                            viewer_person_id=person.person_id,
+                        )
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
+@router.get("/delegations")
+def list_my_delegations_endpoint(
+    request: Request,
+    person: PersonDep,
+    include_resolved: bool = Query(default=True),
+) -> Response:
+    """Delegations the caller participates in, as delegator, delegatee or ancestor."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "MY_DELEGATION_LIST")
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "delegations": delegations_payload(
+                        task_service.list_my_delegations(
+                            state.connection,
+                            viewer_person_id=person.person_id,
+                            include_resolved=include_resolved,
+                        )
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
+@router.get("/delegations/{delegation_id}")
+def get_delegation_endpoint(
+    delegation_id: int,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """One delegation visible to a task participant."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "DELEGATION_VIEW", delegation_id)
+        status, payload = _execute(
+            lambda: (
+                200,
+                {
+                    "delegation": delegation_payload(
+                        task_service.get_delegation(
+                            state.connection,
+                            delegation_id,
+                            viewer_person_id=person.person_id,
+                        )
+                    )
+                },
+            )
+        )
+    return _json_response(payload, status)
+
+
+@router.post("/delegations/{delegation_id}/agreement")
+def set_delegation_agreement_endpoint(
+    delegation_id: int,
+    body: DelegationAgreementBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """The delegated recipient accepts or denies the delegation."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "DELEGATION_AGREEMENT", delegation_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            summary = task_service.set_delegation_agreement(
+                state.connection,
+                delegation_id,
+                person.person_id,
+                body.agreement,
+            )
+            return 200, {"delegation": delegation_payload(summary)}
+
+        return _run_mutation(request, state, person, "DELEGATION_AGREEMENT", work)
+
+
+@router.post("/delegations/{delegation_id}/status")
+def update_delegation_status_endpoint(
+    delegation_id: int,
+    body: DelegationStatusBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """The delegated recipient advances the delegated work status."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "DELEGATION_STATUS", delegation_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            summary = task_service.update_delegation_status(
+                state.connection,
+                delegation_id,
+                person.person_id,
+                body.status,
+            )
+            return 200, {"delegation": delegation_payload(summary)}
+
+        return _run_mutation(request, state, person, "DELEGATION_STATUS", work)
+
+
+@router.post("/delegations/{delegation_id}/cancel")
+def cancel_delegation_endpoint(
+    delegation_id: int,
+    body: DelegationCancelBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Cancel a delegation and its unfinished descendants."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "DELEGATION_CANCEL", delegation_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            summary = task_service.cancel_delegation(
+                state.connection,
+                delegation_id,
+                person.person_id,
+                body.reason,
+            )
+            return 200, {"delegation": delegation_payload(summary)}
+
+        return _run_mutation(request, state, person, "DELEGATION_CANCEL", work)
+
+
+@router.post("/delegations/{delegation_id}/reassign")
+def reassign_delegation_endpoint(
+    delegation_id: int,
+    body: DelegationReassignBody,
+    request: Request,
+    person: PersonDep,
+) -> Response:
+    """Reassign a delegation to another eligible recipient, preserving lineage."""
+    with _request_state(request) as state:
+        _authorize(state.connection, person, "DELEGATION_REASSIGN", delegation_id)
+
+        def work() -> tuple[int, dict[str, Any]]:
+            summary = task_service.reassign_delegation(
+                state.connection,
+                delegation_id,
+                person.person_id,
+                body.recipient_person_id,
+                client_request_id=body.client_request_id,
+                note=body.note,
+            )
+            return 200, {"delegation": delegation_payload(summary)}
+
+        return _run_mutation(request, state, person, "DELEGATION_REASSIGN", work)
 
 
 # ---------------------------------------------------------------------------
@@ -2547,6 +2842,7 @@ def head_dashboard(
 def team_overview(
     request: Request,
     person: PersonDep,
+    vertical_id: int | None = Query(default=None, ge=1),
 ) -> dict[str, object]:
     """FR-UI-03/04: the caller's own level of the read-only team hierarchy."""
     with _request_state(request) as state:
@@ -2556,7 +2852,7 @@ def team_overview(
                 200,
                 team_payload(
                     team.team_overview(
-                        state.connection, actor_person_id=person.person_id
+                        state.connection, actor_person_id=person.person_id, vertical_id=vertical_id
                     )
                 ),
             )
@@ -2719,6 +3015,7 @@ def team_members(
     person_id: int,
     request: Request,
     person: PersonDep,
+    vertical_id: int | None = Query(default=None, ge=1),
 ) -> dict[str, object]:
     """FR-UI-04: a Head's drill-down into one own-vertical AH."""
     with _request_state(request) as state:
@@ -2731,6 +3028,7 @@ def team_members(
                         state.connection,
                         actor_person_id=person.person_id,
                         ah_person_id=person_id,
+                        vertical_id=vertical_id,
                     )
                 ),
             )

@@ -148,7 +148,9 @@ def test_fco_reads_cross_vertical_task_detail_without_volunteer_data(
     assert "synthetic-phone" not in serialized
 
     # visible_tasks is NOT widened for FCO.
-    assert harness.call("GET", "/tasks", headers=fco_headers).status == 403
+    visible = harness.call("GET", "/tasks", headers=fco_headers)
+    assert visible.status == 200
+    assert visible.json()["tasks"] == []
 
 
 def test_fco_task_detail_rejects_non_fco_and_vertical_tasks(
@@ -333,11 +335,13 @@ def test_fco_and_fc_negative_boundaries(tmp_path: Path) -> None:
         == 403
     )
 
-    # FCO cannot see volunteers.
-    assert harness.call("GET", "/team", headers=fco_headers).status == 403
+    # Directory traversal is role-scoped and uses reporting relationships.
+    team = harness.call("GET", "/team", headers=fco_headers)
+    assert team.status == 200
+    assert all(person["role"] == "Head" for person in team.json()["members"])
     assert (
         harness.call("GET", "/team/3/members", headers=fco_headers).status
-        == 403
+        == 200
     )
 
     # FC cannot decide or override approvals.

@@ -152,7 +152,8 @@ def fco_ah_contacts(
     """Audit and return active AH contacts for exactly one selected vertical.
 
     ``None`` means the vertical does not exist; no access row is written in
-    that case. The route matrix separately restricts the endpoint to FCO.
+    that case. The route matrix separately restricts the endpoint to FC/FCO.
+    A missing phone is returned as ``None`` (never the string ``"None"``).
     """
     if festival_contact_fields(actor_role, "AH").isdisjoint({CONTACT_FIELD}):
         return None
@@ -170,11 +171,11 @@ def fco_ah_contacts(
             " ORDER BY id",
             (vertical_id,),
         ).fetchall()
-        contacts = tuple(
+        contacts: tuple[dict[str, object], ...] = tuple(
             {
                 "person_id": int(row["id"]),
                 "name": str(row["name"]),
-                "phone": str(row["phone"]),
+                "phone": None if row["phone"] is None else str(row["phone"]),
             }
             for row in rows
         )

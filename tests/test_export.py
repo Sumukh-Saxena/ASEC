@@ -186,12 +186,13 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
                 "UPDATE person SET google_uid = ?, google_display_name = ? WHERE id = 4",
                 ("synthetic-google-uid-4", f"Volunteer {EMAIL}"),
             )
-            connection.execute(
-                "INSERT INTO festival_task (assigner_person_id, assignee_person_id,"
-                " description, status, created_at, updated_at)"
-                " VALUES (2, 4, ?, 'NOT_STARTED', ?, ?)",
+            festival = connection.execute(
+                "INSERT INTO task (origin, task_type, creator_id, description,"
+                " assignment_mode, created_at, updated_at)"
+                " VALUES ('MANUAL', 'FESTIVAL', 2, ?, 'EXPLICIT', ?, ?)",
                 (f"Call {PHONE}", NOW, NOW),
             )
+            festival_task_id = int(festival.lastrowid or 0)
             connection.execute(
                 "UPDATE task_assignee SET assigned_by_person_id = 2"
             )
@@ -208,9 +209,9 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
             )
             connection.execute(
                 "INSERT INTO notification (event_type, recipient_person_id, dedupe_key,"
-                " festival_task_id, created_at) VALUES ('FESTIVAL_TASK_ASSIGNED', 4,"
-                " 'export-festival-1', 1, ?)",
-                (NOW,),
+                " task_id, created_at) VALUES ('FESTIVAL_TASK_ASSIGNED', 4,"
+                " 'export-festival-1', ?, ?)",
+                (festival_task_id, NOW),
             )
             connection.execute(
                 "INSERT INTO vertical_leave_request (person_id, vertical_id, manager_id,"
@@ -242,8 +243,10 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
         "announcement_audience_verticals",
         "consent_records",
         "fco_ah_contact_lookups",
-        "festival_tasks",
-        "festival_task_history",
+        "tasks",
+        "task_history",
+        "task_delegations",
+        "task_delegation_history",
         "person_corrections",
         "roster_admin_audit",
         "roster_override_audit",
@@ -267,7 +270,7 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
     notification_row = next(
         row for row in notification_rows if row["dedupe_key"] == "export-festival-1"
     )
-    assert notification_row["festival_task_id"] == 1
+    assert notification_row["task_id"] == festival_task_id
     leave_request_rows = [
         json.loads(line)
         for line in (destination / "leave_requests.jsonl")
@@ -275,7 +278,7 @@ def test_new_domain_rows_are_exported_and_masked(tmp_path: Path) -> None:
         .splitlines()
     ]
     assert leave_request_rows[0]["reason"] == "Contact [PHONE]"
-    assert notification_row["festival_task_history_id"] is None
+    assert notification_row["task_history_id"] is None
 
 
 def test_masked_export_preserves_json_structure_and_masks_nested_values(

@@ -15,6 +15,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 
+from backend.db.connection import connect  # noqa: E402
 from tests.api_fixtures import (  # noqa: E402
     ADMIN_ROLL,
     AH_ROLL,
@@ -52,6 +53,13 @@ def _denials(database: Path, operation: str) -> list[sqlite3.Row]:
 
 
 def _pending_task(harness: ApiHarness) -> tuple[int, int]:
+    connection = connect(harness.database)
+    try:
+        connection.execute(
+            "INSERT OR IGNORE INTO person_vertical (person_id, vertical_id) VALUES (3, 2)"
+        )
+    finally:
+        connection.close()
     task_id = make_task(
         harness.database,
         source_vertical_id=1,

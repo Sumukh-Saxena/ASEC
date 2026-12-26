@@ -159,6 +159,10 @@ def _seed_world(connection: sqlite3.Connection) -> None:
     _person(connection, VOL_C, "Priya", "Volunteer", 1)
     _person(connection, VOL_D, "Karan", "Volunteer", 1)
     _person(connection, VOL_E, "Maya", "Volunteer", 1)
+    connection.executemany(
+        "UPDATE person_vertical SET reports_to = ? WHERE person_id = ? AND vertical_id = 1",
+        [(AH, person) for person in (VOLUNTEER, VOLUNTEER2, VOL_A, VOL_B, VOL_C, VOL_D, VOL_E)],
+    )
 
     connection.execute(
         "INSERT INTO source_group (id, discord_channel_id, vertical_id)"
@@ -611,7 +615,7 @@ def test_summary_creator_role_uses_the_creation_history_role(
 
 
 @pytest.mark.parametrize("role,person_id", [("FC", 50), ("FCO", 51)])
-def test_fc_fco_are_denied_vertical_task_reads_and_assignments(
+def test_fc_fco_cannot_see_or_be_added_to_unrelated_vertical_work(
     conn: sqlite3.Connection, role: str, person_id: int
 ) -> None:
     conn.execute(
@@ -621,9 +625,7 @@ def test_fc_fco_are_denied_vertical_task_reads_and_assignments(
     )
     task_id = _make_task(conn)
 
-    with pytest.raises(TaskAuthorizationError) as read_error:
-        visible_tasks(conn, viewer_person_id=person_id)
-    assert read_error.value.reason == REASON_NOT_TASK_VIEWER
+    assert visible_tasks(conn, viewer_person_id=person_id) == ()
 
     with pytest.raises(TaskStateError, match="ASSIGNEE_ROLE_NOT_ALLOWED"):
         reassign_task(conn, task_id, AH, 1, add=(person_id,))
@@ -1502,7 +1504,7 @@ def _declinable_task(
     return task_id
 
 
-def test_decline_cancels_task_notifies_creator_and_auto_raises_escalation(
+def test_decline_notifies_creator_and_leaves_escalation_explicit(
     conn: sqlite3.Connection,
 ) -> None:
     """Receiving Head declines before acceptance; cancellation + escalation."""
@@ -1515,7 +1517,14 @@ def test_decline_cancels_task_notifies_creator_and_auto_raises_escalation(
         conn, task_id, HEAD_V2, "  not our vertical  "
     )
 
-    assert isinstance(escalation_id, int) and escalation_id > 0
+    assert escalation_id is None
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
+    raised, _ = festival_escalations.raise_escalation(
+        conn, actor_person_id=HEAD_V2, item_type="TASK", item_id=task_id,
+        title="Review decline", description="not our vertical",
+        now="2026-11-02T09:00:00+00:00",
+    )
+    escalation_id = int(raised["id"])
     task = conn.execute(
         "SELECT cancellation, version FROM task WHERE id = ?", (task_id,)
     ).fetchone()
@@ -1620,9 +1629,7 @@ def test_decline_refuses_after_assignee_accepts_work(
 
     cancelled_task = _declinable_task(conn)
     _assign(conn, cancelled_task, VOL_V2, agreement="ACCEPTED", cancelled=1)
-    assert isinstance(
-        decline_head_task(conn, cancelled_task, HEAD_V2, "allowed"), int
-    )
+    assert decline_head_task(conn, cancelled_task, HEAD_V2, "allowed") is None
 
 
 @pytest.mark.parametrize("actor", [HEAD, AH_V2, ADMIN, VOL_V2])
@@ -1717,14 +1724,10 @@ def test_decline_reason_is_required_trimmed_and_bounded(
     assert too_long.value.code == "REASON_TOO_LONG"
     assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
 
-    assert isinstance(
-        decline_head_task(conn, task_id, HEAD_V2, " " + "a" * 1000 + " "), int
-    )
+    assert decline_head_task(conn, task_id, HEAD_V2, " " + "a" * 1000 + " ") is None
     history = _history(conn, task_id)
     assert str(history[-1]["reason"]) == "a" * 1000
-    assert str(
-        conn.execute("SELECT reason FROM task_escalation").fetchone()["reason"]
-    ) == "a" * 1000
+    assert conn.execute("SELECT COUNT(*) FROM task_escalation").fetchone()[0] == 0
 
 
 def test_decline_reuses_existing_escalation_with_a_coordination_note(
@@ -1794,7 +1797,7 @@ def test_decline_reuses_existing_escalation_with_a_coordination_note(
     assert int(receipts) == 1
 
 
-def test_two_concurrent_declines_cancel_and_escalate_once(
+def test_two_concurrent_declines_cancel_once(
     file_db: tuple[sqlite3.Connection, Path],
 ) -> None:
     """NFR-CON-02: BEGIN IMMEDIATE lets one decline win; the other is 404."""
@@ -1825,14 +1828,14 @@ def test_two_concurrent_declines_cancel_and_escalate_once(
         thread.join(timeout=20)
 
     assert len(outcomes) == 2
-    assert len([item for item in outcomes if isinstance(item, int)]) == 1
+    assert len([item for item in outcomes if item is None]) == 1
     assert len([item for item in outcomes if isinstance(item, TaskNotFoundError)]) == 1
     assert connection.execute(
         "SELECT COUNT(*) FROM task_escalation"
-    ).fetchone()[0] == 1
+    ).fetchone()[0] == 0
     assert connection.execute(
         "SELECT COUNT(*) FROM task_escalation_action"
-    ).fetchone()[0] == 1
+    ).fetchone()[0] == 0
     cancellation_rows = [
         row
         for row in _history(connection, task_id)
@@ -1841,7 +1844,7 @@ def test_two_concurrent_declines_cancel_and_escalate_once(
     assert len(cancellation_rows) == 1
 
 
-def test_decline_rolls_back_when_escalation_creation_fails(
+def test_decline_rolls_back_when_coordination_history_fails(
     conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One transaction: a failed escalation leaves cancellation and notices rolled back."""
@@ -1851,7 +1854,7 @@ def test_decline_rolls_back_when_escalation_creation_fails(
     def boom(*_args: object, **_kwargs: object) -> int:
         raise RuntimeError("escalation write failed")
 
-    monkeypatch.setattr("backend.tasks.raise_declined_task_escalation", boom)
+    monkeypatch.setattr("backend.tasks.record_decline_on_escalation", boom)
 
     with pytest.raises(RuntimeError, match="escalation write failed"):
         decline_head_task(conn, task_id, HEAD_V2, "roll this back")

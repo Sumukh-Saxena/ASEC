@@ -292,7 +292,7 @@ def test_title_does_not_change_raise_authorization_or_denial_recording(
     assert count(harness.database, "task_escalation") == 0
 
 
-def test_auto_escalation_from_decline_derives_title_from_reason(tmp_path: Path) -> None:
+def test_decline_then_explicit_escalation_persists_its_own_title(tmp_path: Path) -> None:
     harness = _harness(tmp_path)
     task_id = make_task(
         harness.database, creator_id=2, source_vertical_id=1,
@@ -319,11 +319,18 @@ def test_auto_escalation_from_decline_derives_title_from_reason(tmp_path: Path) 
         json_body={"reason": long_reason},
     )
     assert response.status == 200, response.body
-    escalation_id = response.json()["escalation_id"]
+    assert response.json()["escalation_id"] is None
+    raised = harness.call(
+        "POST", "/coordination/escalations", headers=_headers(harness, TARGET_HEAD_ROLL),
+        json_body={"item_type": "TASK", "item_id": task_id,
+                   "title": "Please review the decline", "description": long_reason},
+    )
+    assert raised.status == 201, raised.body
+    escalation_id = raised.json()["escalation"]["id"]
     stored = query(
         harness.database,
         "SELECT title, reason FROM task_escalation WHERE id = ?",
         (escalation_id,),
     )[0]
-    assert stored["title"] == "r" * 120
+    assert stored["title"] == "Please review the decline"
     assert stored["reason"] == "r" * 130

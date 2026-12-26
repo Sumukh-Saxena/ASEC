@@ -151,7 +151,7 @@ class FestivalHeadContact:
 
     person_id: int
     name: str
-    phone: str
+    phone: str | None
     verticals: tuple[tuple[int, str], ...]
 
 
@@ -245,11 +245,12 @@ def _people(
     return tuple(views)
 
 
-def _task_progress_view(
-    connection: sqlite3.Connection, actor: AuthenticatedPerson, task: TaskSummary
+def task_progress_view(
+    connection: sqlite3.Connection, actor: AuthenticatedPerson, task: TaskSummary,
+    *, include_created: bool = False,
 ) -> TaskProgressView:
     progress = task_service.task_progress(
-        connection, task.id, viewer_person_id=actor.person_id
+        connection, task.id, viewer_person_id=actor.person_id, include_created=include_created
     )
     assignees: list[AssigneeView] = []
     for assignee in progress.assignees:
@@ -338,7 +339,8 @@ def festival_overview(connection: sqlite3.Connection) -> FestivalOverview:
         "SELECT t.id, t.responsible_vertical_id AS vertical_id"
         " FROM task AS t"
         " WHERE t.approval_state IN ('NOT_REQUIRED', 'APPROVED')"
-        " AND t.cancellation = 'ACTIVE' ORDER BY t.id"
+        " AND t.cancellation = 'ACTIVE'"
+        " AND t.responsible_vertical_id IS NOT NULL ORDER BY t.id"
     ).fetchall()
     task_ids = [int(row["id"]) for row in task_rows]
     assignees: dict[int, list[tuple[str, str]]] = {}
@@ -396,12 +398,16 @@ def festival_heads_directory(connection: sqlite3.Connection) -> FestivalHeadsDir
         " WHERE p.active = 1 AND lower(trim(p.role)) = 'head'"
         " ORDER BY p.id, v.id"
     ).fetchall()
-    entries: dict[int, tuple[str, str, list[tuple[int, str]]]] = {}
+    entries: dict[int, tuple[str, str | None, list[tuple[int, str]]]] = {}
     for row in rows:
         person_id = int(row["id"])
         entry = entries.get(person_id)
         if entry is None:
-            entry = (str(row["name"]), str(row["phone"]), [])
+            entry = (
+                str(row["name"]),
+                None if row["phone"] is None else str(row["phone"]),
+                [],
+            )
             entries[person_id] = entry
         if row["vertical_id"] is not None:
             entry[2].append((int(row["vertical_id"]), str(row["vertical_name"])))
@@ -515,7 +521,7 @@ def ah_dashboard(
     _require_limit(limit)
     visible = _visible_task_ids(connection, actor)
     created = tuple(
-        _task_progress_view(connection, actor, task)
+        task_progress_view(connection, actor, task)
         for task in visible
         if task.creator_id == actor.person_id
     )
@@ -575,7 +581,7 @@ def head_dashboard(
     _require_limit(limit)
     visible = _visible_task_ids(connection, actor)
     progress_views = tuple(
-        _task_progress_view(connection, actor, task) for task in visible
+        task_progress_view(connection, actor, task) for task in visible
     )
     verticals = _vertical_ids(connection, actor.person_id)
     people = _people(
@@ -705,8 +711,7 @@ def _task_counts(
     is a reading of the existing assignee records, not a stored task state.
     """
     rows = connection.execute(
-        "SELECT id, COALESCE(responsible_vertical_id, source_vertical_id)"
-        " AS vertical_id FROM task"
+        "SELECT id, responsible_vertical_id AS vertical_id FROM task"
         " WHERE approval_state IN ('NOT_REQUIRED', 'APPROVED')"
         " AND cancellation = 'ACTIVE'"
         " ORDER BY id"
@@ -733,6 +738,10 @@ def _task_counts(
     for row in rows:
         status = derive(int(row["id"]))
         totals[status] += 1
+        if row["vertical_id"] is None:
+            # FESTIVAL tasks belong to no vertical; they count in the total
+            # and by-status split but not in the per-vertical breakdown.
+            continue
         counts = per_vertical.setdefault(
             int(row["vertical_id"]), dict.fromkeys(_TASK_STATUSES, 0)
         )
