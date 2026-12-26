@@ -81,3 +81,7 @@ Production and deployed staging require HTTPS. Release builds exclude the HTTP e
 - OD-F-2 supersedes the historical Discord OTP sign-in decisions in `OWNER_ANSWERS.md` and the old FR-ROS-03/EIR-04 wording. Firebase Google Sign-In is current; retained OTP rows exist only for compatibility, revocation and restoration.
 - OD-F-0 and the current managed profile workflow supersede phase-era service startup and configuration instructions. Use [Deployment](DEPLOYMENT.md) and [Operations](OPERATIONS.md); the AI subsystem remains dormant.
 - The owner’s NFR-SEC-06 Android debug exception in section G is current. It does not change HTTPS requirements for production or deployed staging.
+
+## Canonical tasks, leadership directory and explicit coordination
+
+The recovery requirements supersede the earlier FC/FCO assignment and approval decisions where their wording differs. FR-TSK-17 through FR-TSK-19 and DR-08 define canonical work, direct assignment, accountable delegation and migration. FR-UI-11 and FR-UI-12 define the reporting directory and dialer. FR-XV-03 through FR-XV-07 define receiving-leader decisions and explicitly escalated FCO intervention. The backend authorizes each decision and mutation. Deferred AI and deployment isolation follow their existing requirements.

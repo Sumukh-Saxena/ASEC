@@ -42,3 +42,8 @@ Deployed production and staging use HTTPS. The owner-approved exception allows o
 | `tests/`, `app/__tests__/` | Backend and app verification |
 | `docs/SRS.md` | Governing requirements baseline |
 | `docs/DECISIONS.md` | Approved owner decisions |\n
+## Canonical work and coordination
+
+One SQLite task owns the description, creator, approval state and cancellation state. Direct assignee records own agreement and work status. Delegation records keep the same task ID, root assignment and optional parent delegation. The backend changes assignments, append-only history and notification outbox rows together. Completion of a child leaves parent accountability in place until its assignee explicitly completes their own work. Migration 0053 converts legacy festival work and its history references in an atomic rebuild. The festival compatibility endpoints call the shared creation and lifecycle services.
+
+The directory uses per-vertical memberships and reports-to edges. The app renders task-first person detail from a scope-filtered backend read model. Only an explicit authorized escalation exposes the cross-vertical approval intervention to an FCO.

@@ -34,7 +34,7 @@ Governing rule: AI interprets and proposes. The backend validates and stores aut
 - Tasks: explicit assignment, open assignment with a headcount, claiming, per-volunteer agreement and completion, history.
 - Cross-vertical requests with approval.
 - Notifications, role-based authorization, and dashboards for each role.
-- Festival Chief (FC) and Festival Coordinator (FCO) organisation-wide roles, promoted from FR-PM-09 by owner decision 2026-12-12 (overview, Heads directory, announcements, FC festival-task assignment, and FCO cross-vertical coordination, approval and escalation; see §3.9 and `docs/fcfco/SPEC.md`).
+- Festival Chief (FC) and Festival Coordinator (FCO) organisation-wide roles, promoted from FR-PM-09 by owner decision 2026-12-12 (overview, Heads directory, announcements, canonical task assignment and delegation, and FCO cross-vertical coordination and explicit escalation; see §3.9 and `docs/fcfco/SPEC.md`).
 
 **Post-MVP (kept in mind, not built now)**
 
@@ -259,7 +259,7 @@ Figure 6 shows the review states of FR-REV-01.
 
 ### 3.6 Tasks
 
-- **FR-TSK-01** A task shall have: persistent ID, description, task type, source vertical, responsible vertical, affected verticals, creator, assignment mode, people needed (open tasks), assignee records, and attributes. The creator is the reviewer who accepted the proposal. These are separate fields and are not assumed to be the same person or vertical.
+- **FR-TSK-01** The canonical task record shall store its persistent ID, description, type, creator, assignment mode, headcount for open work, assignees and attributes. Tasks may originate in authorized manual creation or an accepted proposal. Proposal-backed tasks name the accepting reviewer as creator and retain their source, responsible and affected verticals. Festival-wide assignments have no required vertical context and use the same task and assignment records.
 - **FR-TSK-02** Task state shall be held in independent dimensions. No single field shall encode more than one of them.
 
 | Dimension | Applies to | Values |
@@ -274,7 +274,7 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-TSK-04** An OPEN task shall be visible to the active volunteers of its responsible vertical, who can claim a place. A successful claim creates an assignee record that is ACCEPTED. Claims stop when the number accepted equals people needed. UNLIMITED never fills. If two volunteers claim the last place at once, exactly one succeeds and the other is told the task is full.
 - **FR-TSK-05** Agreement is set only by an explicit in-app action by the assignee, or by an authorized user on the assignee’s behalf with that fact recorded. It shall never be inferred from messages, reactions or silence. A denial notifies the creator and frees the place; the creator may reassign.
 - **FR-TSK-06** Only the assignee (or Admin) changes their work status: NOT_STARTED → IN_PROGRESS → COMPLETED. COMPLETED is final. The system has no verification step; the creator verifies outside the system.
-- **FR-TSK-07** The creator shall see each volunteer’s status on each task, plus a roll-up (for example “3 of 5 completed”).
+- **FR-TSK-07** The creator shall see each assignee's status and the task's completion roll-up. Leaders who retain an upstream responsibility shall see the authorized downstream assignment progress.
 - **FR-TSK-08** The creator may cancel any task that is not fully completed. Cancelling marks all non-completed assignee records cancelled and notifies the assignees.
 - **FR-TSK-09** The source vertical is the vertical of the message’s group. It shall not be changed to match the responsible vertical.
 - **FR-TSK-10** Authority comes from role, not authorship. Being the sender of a message does not make anyone the owner of a task unless they hold the creator role by accepting its proposal.
@@ -284,7 +284,9 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-TSK-14** An AI component shall never create, assign, reassign, change the status of, complete, correct or merge a task.
 - **FR-TSK-15** Tasks shall never be merged because of similar wording, a shared bucket or a shared episode.
 - **FR-TSK-16** The creator, a Head of the responsible vertical, and Admin may edit or reassign a task. Assignees are notified of changes. Owner-approved CR1–CR4 (`docs/CHANGE_REQUESTS.md`) refine cross-vertical creation to active AHs of the responsible vertical, allow Heads to create internal tasks for their AHs, and add the read-only team current-tasks route; the FR-AUT-04 matrix cells are unchanged.
-- **FR-TSK-17** (owner decision 2026-12-24, `docs/DECISIONS.md` §F) An FCO may create an `INTERNAL` task in any vertical, either EXPLICIT (assigned to active AHs and/or volunteers of that vertical) or OPEN (claimable by volunteers of that vertical only). Heads of that vertical are notified when the task is created, but cannot edit, reassign, or cancel an FCO-created task.
+- **FR-TSK-17** An FCO may create INTERNAL EXPLICIT tasks for active Heads, AHs and volunteers of the selected vertical, or OPEN tasks claimable by its eligible volunteers. Its Heads receive a notice. Only the authorized creator or Admin may edit, reassign or cancel FCO-created tasks. An assigned Head may act on and delegate their own assignment.
+- **FR-TSK-18** An FC may assign to active Heads or FCOs. A Head may assign within authorized scope to AHs and volunteers. An AH may assign internally to volunteers reporting to them in the selected vertical. Existing authorized cross-vertical creation uses FR-XV-01 to FR-XV-06.
+- **FR-TSK-19** An eligible operational leader with an accepted unfinished assignment may delegate to one or more eligible downstream people under the direct assignment role rules and the assigned vertical scope. Each delegation references the original task, root assignment, and parent delegation when present. Downstream progress does not complete the upstream responsibility. The upstream assignee explicitly completes their own assignment after downstream work resolves. The backend shall atomically reject duplicate active, self, upward, cyclic, cross-scope, closed-work and approval-bypassing assignments. Cancellation, reassignment, denial and roster changes preserve history.
 
 **[Figure 7 image: Task and assignee record state model]**
 
@@ -295,9 +297,10 @@ Figure 6 shows the review states of FR-REV-01.
 - **FR-XV-01** A task is CROSS_VERTICAL when its responsible vertical differs from its source vertical. The reviewer sets this during review (FR-REV-03).
 - **FR-XV-02** A Head’s cross-vertical task goes live as soon as it is accepted. The Head of the responsible vertical shall be notified.
 - **FR-XV-03** An AH’s cross-vertical task, when accepted, shall be created with Approval = PENDING and shall not be visible to volunteers. A request, with an optional message from the requester, shall be sent to every AH and every Head of the responsible vertical.
-- **FR-XV-04** Any one of those people may approve or deny the request, with an optional message. The first decision wins. Later attempts see the decision and change nothing.
+- **FR-XV-04** Any eligible receiving Head or AH may decide a pending request with an optional message. The first valid decision wins atomically. Later competing decisions show the committed state and change nothing. Admin retains the authorized override scope in FR-AUT-04. FCO intervention requires explicit escalation under FR-XV-07.
 - **FR-XV-05** On approval the task goes live to the responsible vertical’s volunteers according to its assignment mode, and the requester is notified. On denial the task never goes live, the requester is notified with the message, and the task and decision are kept.
 - **FR-XV-06** Requests, decisions and messages shall be recorded in the task history with the actor’s role and vertical.
+- **FR-XV-07** An authorized participant may explicitly escalate eligible cross-vertical work to FCOs with its original context. Ordinary requests, denial, Head decline, staleness and delay do not trigger an FCO escalation or ordinary approval notification. FCOs may decide an explicitly escalated pending request, or exceptionally override an explicitly escalated denial with a required reason and audited original and exceptional decisions. There is no escalation to the FC.
 
 Owner-approved FC/FCO extension (`docs/fcfco/SPEC.md` and `docs/CHANGE_REQUESTS.md`): any active FCO may also decide a pending cross-vertical request and may, as an audited exception, reopen and override a denied request. Involved Heads and AHs may escalate eligible pending or live cross-vertical work to the FCO escalation inbox. The target-vertical recipients and first-decision-wins rule above are unchanged.
 
@@ -367,24 +370,24 @@ The FC/FCO extension adds notifications for FC festival-task assignment and stat
 | View processing records, model results, configuration | Yes | — | — | — |
 | Change roster data | Yes | — | — | — |
 
-The matrix remains the four-role baseline and is not widened by the FC/FCO extension. FC and FCO operations are non-matrix routes with explicit role allowlists (`NON_MATRIX_ROUTE_OPERATIONS`), and FCO approval authority adds an additional decider for pending cross-vertical requests without changing the target-vertical recipients or first-decision-wins rule.
+The four-role matrix describes the baseline. FC and FCO permissions are scoped to FR-TSK-17 through FR-TSK-19, FR-XV-07 and FR-UI-12. They do not receive Admin authority.
 
-- **FR-PM-09** (promoted from Post-MVP to MVP by owner decision 2026-12-12) FC and FCO roles: organisation-wide overview and Heads directory; announcements to selected verticals; FC festival-level task assignment to Heads and FCOs only; FCO cross-vertical tracking, nudges, approval authority, escalation handling, and receipt of FC tasks. See `docs/fcfco/SPEC.md`.
+- **FR-PM-09** (promoted to MVP) FC and FCO are organisation-wide roles with overview, selected-vertical announcements, canonical task workflows and a hierarchical directory. FCO approval intervention is limited by FR-XV-07. See `docs/fcfco/SPEC.md`.
 
 ### 3.10 App and dashboards
 
 - **FR-UI-01** Volunteer functions (view, claim, accept or deny, update status) shall work on Android or iOS
 - **FR-UI-02** Volunteer dashboard: own tasks, open tasks to claim in their vertical, notifications.
-- **FR-UI-03** AH dashboard: review queue, tasks they created with each volunteer’s status, volunteers under them, volunteer additions/removals, leave requests awaiting their decision, and cross-vertical requests awaiting their decision.
+- **FR-UI-03** AH dashboard: review queue, incoming and created tasks, delegated work and downstream progress in scope, directly reporting volunteers per vertical, volunteer additions and removals, leave requests and approvals awaiting their decision.
 - **FR-UI-04** Head dashboard: the same across the vertical, plus cross-vertical tasks that affect it.
 - **FR-UI-05** Admin view: pipeline backlog (count and age of the oldest bucket), processing attempts, model results, configuration.
 - **FR-UI-06** The review screen shall show AI-inferred and unverified values as unconfirmed, and placeholders clearly.
 - **FR-UI-07** The app contains no authority logic. All decisions are made by the backend.
 - **FR-UI-08** [Optional] A web dashboard shall provide the AH, Head and Admin dashboards (FR-UI-03, FR-UI-04, FR-UI-05) in a browser, using the same backend API as the mobile app.
-- **FR-UI-09** (owner decision 2026-12-24) The app shall provide an FCO task-creation screen supporting `INTERNAL` EXPLICIT tasks (to active AHs and/or volunteers of the selected vertical) and OPEN tasks, and shall show Heads that FCO-created tasks cannot be edited, reassigned or cancelled by them.
+- **FR-UI-09** The app shall support FCO creation and management of their own tasks, including Head, AH and volunteer assignment and OPEN tasks under FR-TSK-17. It shall provide incoming, created and delegated task views and authorized progress.
 - **FR-UI-10** (owner decision 2026-12-24) The app shall offer an optional Connect Discord step before the phone step, with a permanent warning that Discord linking is optional and can be skipped; nothing in the app depends on linking. No self-service disconnect or overwrite is offered.
-- **FR-UI-11** (owner decision 2026-12-24) The app shall show a volunteer phone-entry step after the Connect Discord step that must be completed before continuing, display `"No number yet"` until a number is saved, show phone numbers to authorized viewers in My Team and in FC/FCO vertical views, and offer a `"Call"` action when a member is tapped that opens the device dialer without requiring the `CALL_PHONE` permission.
-- FC and FCO have organisation-wide app screens and API read models for their overview, directory, announcement, festival-task, coordination and escalation functions; see `docs/fcfco/SPEC.md`.
+- **FR-UI-11** After the optional Connect Discord step, the app shall require a volunteer's phone as specified by FR-ROS-08. Authorized contact views shall display the saved E.164 number and a separately tappable circular call button. The button opens the native dialer without placing a call or requesting CALL_PHONE. With a missing or invalid number the app shall display “No number yet”.
+- **FR-UI-12** FCs and FCOs may browse all verticals through Heads, AHs and volunteers. Heads may browse eligible people in their own verticals. AHs may browse their own directly reporting volunteers. Traversal uses the per-vertical roster relationships. Person details immediately show assigned tasks, then subordinate team members. Task inspection is read-only except under an independent task authority.
 
 ### 3.11 Post-MVP requirements
 
@@ -434,6 +437,8 @@ Figure 9 shows the main records and how they relate.
 - **DR-05** A record shall not show as processed, accepted or confirmed unless the operation completed.
 - **DR-06** Any index or store derived from the data shall hold references to authoritative records and be rebuildable from them.
 - **DR-07** Source messages (content, raw metadata, mentions and reactions), the masked AI input copies, AI outputs, processing and audit logs, proposals, tasks, announcements, notifications, history and roster contact details (phone number, Discord ID, roll number) shall be retained through the festival and for 3 months after the date the Admin marks the festival as ended. After that date, a retention procedure run by the Admin shall delete them, including all backups and log files, and record that it ran.
+
+- **DR-08** Migration to canonical tasks shall preserve legacy festival task data, roles, timestamps, states, cancellation history and exact notification references. Delegation persists the canonical task identity and parent assignment lineage.
 
 ## 5. External Interfaces
 
@@ -507,7 +512,7 @@ Figure 10 shows one AI call, from masking to retry or permanent failure.
   - (b) the review screen shows the reviewer the other messages in the proposal’s bucket,
   - (c) an approval request (FR-XV-03) shows the approver the task description and the requester’s note, not the source chat,
   - (d) a person sees the contact details of their own direct manager (`person_vertical.reports_to` for the relevant vertical), and
-  - (e) per the FC/FCO extension (`docs/fcfco/SPEC.md`), FC and FCO see active Heads’ contact details in the organisation-wide Heads directory, and an FCO sees active AH contact details in one selected vertical through the audited lookup route.
+  - (e) per the FC/FCO extension (`docs/fcfco/SPEC.md`), FC and FCO see active Heads’ contact details in the organisation-wide Heads directory, and both roles may see contact details in the authorized per-vertical reporting hierarchy, including AHs and volunteers.
 - **NFR-SEC-04** Messages contain personal data such as names, phone numbers and ID details. Before any AI call, phone numbers, email addresses and government-ID-like numbers shall be masked. The originals stay in the backend only.
 - **NFR-SEC-05** The AI models are self-hosted, on Google Colab or a local machine for the small MVP run. Colab is Google-operated infrastructure, so text sent there is masked (NFR-SEC-04) exactly as for any hosted service.
 - **NFR-SEC-06** All communication between the app and the backend shall use HTTPS, including production and deployed staging. A signed-in session shall expire 7 days after sign-in. Deactivating a person (FR-AUT-07, FR-ROS-05) shall revoke their sessions immediately. Sign-in uses verified Firebase Auth Google ID tokens (FR-ROS-03); Discord OTP endpoints are removed (owner decision 2026-12-24). A dev-only login bypass, if present, shall default to disabled, require a configured secret, accept loopback clients only, reject requests carrying any forwarding headers, and refuse to start when `ASEC_PRODUCTION=true`.
