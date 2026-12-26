@@ -1,6 +1,15 @@
 import { MemorySecureStorage } from '../../src/session/memorySecureStorage';
 import { SessionStore } from '../../src/session/sessionStore';
 
+it('clears the stored session when the active deployment scope changes', async () => {
+  const storage = new MemorySecureStorage();
+  const previous = new SessionStore(storage, 'previous');
+  await previous.save('synthetic-previous-session-token');
+  const next = new SessionStore(storage, 'next');
+  await expect(next.load()).resolves.toBeNull();
+  await expect(storage.read()).resolves.toBeNull();
+});
+
 const TOKEN = 'tok_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 describe('SessionStore', () => {

@@ -52,6 +52,7 @@ app/android/build/
 app/android/app/build/
 app/android/local.properties
 app/src/config.local.ts
+app/src/config.generated.ts
 app/.env
 app/.env.*
 !app/.env.example

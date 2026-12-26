@@ -27,6 +27,8 @@ import { NotificationInboxScreen } from '../screens/NotificationInboxScreen';
 import { TeamScreen } from '../screens/TeamScreen';
 import { RestoreErrorScreen } from '../screens/RestoreErrorScreen';
 import { SignInFlow } from '../screens/SignInFlow';
+import { DebugIdentityScreen } from '../screens/DebugIdentityScreen';
+import { ANDROID_CONFIG } from '../config';
 import { PrivacyConsentScreen } from '../screens/PrivacyConsentScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { TaskDetailScreen } from '../screens/TaskDetailScreen';
@@ -1046,7 +1048,13 @@ export function RootNavigator({
           </Stack.Screen>
         ) : (
           <Stack.Screen name="SignIn">
-            {() => (
+            {() => __DEV__ && ANDROID_CONFIG.testing ? (
+              <DebugIdentityScreen
+                festivalName={ANDROID_CONFIG.festivalName}
+                identities={ANDROID_CONFIG.identities}
+                signIn={controller.switchDebugIdentity}
+              />
+            ) : (
               <SignInFlow
                 signInWithGoogle={controller.signInWithGoogle}
                 getGoogleIdToken={() => getGoogleIdToken()}

@@ -8,7 +8,8 @@ import {
   SessionController,
   SessionControllerOptions,
 } from './src/auth/sessionController';
-import { API_BASE_URL } from './src/config';
+import { ANDROID_CONFIG, API_BASE_URL } from './src/config';
+import { Button } from './src/components/Button';
 import { DashboardApi, HttpDashboardApi } from './src/dashboard/dashboardApi';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import {
@@ -33,7 +34,7 @@ import {
 
 export interface DefaultApp {
   controller: SessionController;
-  push: PushController;
+  push?: PushController;
   notificationsApi: NotificationsApi;
   tasksApi: TasksApi;
   dashboardApi: DashboardApi;
@@ -43,11 +44,12 @@ export interface DefaultApp {
 }
 
 export function createDefaultApp(): DefaultApp {
-  const store = new SessionStore(new KeychainSecureStorage());
+  const identity = ANDROID_CONFIG.testing ? ANDROID_CONFIG.festivalId : ANDROID_CONFIG.googleWebClientId;
+  const store = new SessionStore(new KeychainSecureStorage(), `${API_BASE_URL}|${identity ?? ''}`);
   let controller!: SessionController;
   const client = new ApiClient({
     baseUrl: API_BASE_URL,
-    onUnauthorized: () => controller.handleUnauthorized(),
+    onUnauthorized: (token) => controller.handleUnauthorized(token),
   });
   const api = new HttpAuthApi(client);
   const notificationsApi = new HttpNotificationsApi(client);
@@ -57,12 +59,14 @@ export function createDefaultApp(): DefaultApp {
   const festivalApi = new HttpFestivalApi(client);
   const coordinationApi = new HttpCoordinationApi(client);
   const consent = new HttpConsentApi(client);
-  const push = new PushController({
+  const push = ANDROID_CONFIG.testing ? undefined : new PushController({
     messaging: firebasePushMessaging,
     api: new HttpPushApi(client),
     apiLevel: androidApiLevel,
   });
-  const options: SessionControllerOptions = { api, store, push, consent };
+  const options: SessionControllerOptions = {
+    api, store, push, consent, allowDevLogin: ANDROID_CONFIG.testing,
+  };
   controller = new SessionController(options);
   return {
     controller,
@@ -139,7 +143,11 @@ export default function App({
     const subscription = AppState.addEventListener('change', (next) => {
       if (next === 'active') {
         if (app.controller.getState().status === 'signedIn') {
-          app.push?.onAppForeground().catch(() => undefined);
+          app.controller.validateCurrentSession().then(() => {
+            if (app.controller.getState().status === 'signedIn') {
+              return app.push?.onAppForeground();
+            }
+          }).catch(() => undefined);
         }
       }
     });
@@ -148,7 +156,14 @@ export default function App({
 
   return (
     <SafeAreaProvider>
+      {__DEV__ && ANDROID_CONFIG.testing && state.status !== 'signedOut' &&
+      state.status !== 'loading' ? (
+        <Button label="Switch synthetic identity" onPress={app.controller.signOut} />
+      ) : null}
       <RootNavigator
+        key={__DEV__ && ANDROID_CONFIG.testing
+          ? state.status === 'signedIn' ? `sandbox-${state.me.id}` : 'sandbox-signed-out'
+          : 'asec'}
         controller={app.controller}
         state={state}
         push={app.push}

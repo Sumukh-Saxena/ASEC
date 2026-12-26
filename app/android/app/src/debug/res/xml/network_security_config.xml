@@ -6,14 +6,11 @@
   default for every destination. Only the single development host below is
   allowed to use cleartext, and only in a debug build.
 
-  10.0.2.2 is the Android emulator's alias for the host machine. If the mock
-  server runs on the owner's LAN, replace the domain value with that one LAN
-  address (for example 192.168.1.20) and point the local app config at it.
+  The phone reaches the isolated backend and Metro through ADB reverse.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">10.0.2.2</domain>
-	<domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">localhost</domain>
     </domain-config>
 </network-security-config>

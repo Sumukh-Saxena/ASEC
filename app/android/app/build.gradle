@@ -2,19 +2,29 @@ apply plugin: "com.android.application"
 apply plugin: "org.jetbrains.kotlin.android"
 apply plugin: "com.facebook.react"
 
-/**
- * Push is opt-in per build clone. `google-services.json` is git-ignored and
- * handed out privately, so a clone without it must still build: the plugin is
- * applied only when the file is present. Without it, Firebase is not
- * configured and the app reports push as "unavailable" at runtime.
- */
-if (file("google-services.json").exists()) {
-    apply plugin: "com.google.gms.google-services"
-}
-
 def releaseTaskRequested = gradle.startParameter.taskNames.any { taskName ->
     def simpleName = taskName.tokenize(":").last().toLowerCase(Locale.ROOT)
     simpleName.contains("release") || simpleName in ["assemble", "bundle", "build"]
+}
+
+def androidProfilePath = System.getenv("ASEC_ANDROID_CONFIG")
+if (androidProfilePath || releaseTaskRequested) {
+    providers.exec {
+        workingDir rootProject.file("..")
+        commandLine(["node", "scripts/ensure-local-config.js"] +
+            (releaseTaskRequested ? ["--release"] : []))
+    }.result.get().assertNormalExitValue()
+}
+
+if (androidProfilePath) {
+    def androidProfile = new groovy.json.JsonSlurper().parse(new File(androidProfilePath))
+    if (!androidProfile.testing) {
+        def publicFirebaseConfig = new File(androidProfile.googleServicesPath as String)
+        apply plugin: "com.google.gms.google-services"
+        tasks.withType(com.google.gms.googleservices.GoogleServicesTask).configureEach {
+            googleServicesJsonFiles.set([publicFirebaseConfig])
+        }
+    }
 }
 
 def releaseSigningValues = null

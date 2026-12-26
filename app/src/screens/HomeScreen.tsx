@@ -178,6 +178,7 @@ export function HomeScreen({
         >
           <Text style={styles.title}>Signed in</Text>
           <Text style={styles.name}>{me.name}</Text>
+          {me.festival_name ? <Text>{me.festival_name}</Text> : null}
 
           <Text style={styles.label}>Role</Text>
           <Text style={styles.value}>{me.role}</Text>

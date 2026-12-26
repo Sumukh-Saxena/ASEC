@@ -8,6 +8,7 @@ export type { ConsentApi } from '../privacy/consentApi';
 
 export interface SessionApi {
   signInWithGoogle(idToken: string): Promise<SessionResponse>;
+  devLogin?(rollNumber: string, secret: string): Promise<SessionResponse>;
   me(token: string): Promise<MeResponse>;
   logout(token: string): Promise<void>;
   startDiscordLink?(token: string): Promise<{ authorize_url: string }>;
@@ -41,6 +42,7 @@ export interface SessionControllerOptions {
   /** Push registration runs only after consent is resolved for sign-in or restore. */
   push?: PushSession;
   consent?: ConsentApi;
+  allowDevLogin?: boolean;
 }
 
 /**
@@ -54,9 +56,12 @@ export class SessionController {
   private readonly store: SessionStore;
   private readonly push?: PushSession;
   private readonly consent?: ConsentApi;
+  private readonly allowDevLogin: boolean;
   private state: SessionState = { status: 'loading' };
   private readonly listeners = new Set<() => void>();
   private restoring = false;
+  private changingDebugIdentity = false;
+  private invalidating = false;
   private pendingConsent: { token: string; me: Person; entry: SessionEntry } | null = null;
 
   constructor(options: SessionControllerOptions) {
@@ -64,6 +69,7 @@ export class SessionController {
     this.store = options.store;
     this.push = options.push;
     this.consent = options.consent;
+    this.allowDevLogin = options.allowDevLogin === true;
   }
 
   getState = (): SessionState => this.state;
@@ -119,6 +125,24 @@ export class SessionController {
       throw error;
     }
 
+    await this.finishSignIn(session);
+  };
+
+  switchDebugIdentity = async (rollNumber: string, secret: string): Promise<void> => {
+    if (!this.allowDevLogin || !this.api.devLogin || this.changingDebugIdentity) {
+      throw new Error('development login is unavailable');
+    }
+    this.changingDebugIdentity = true;
+    try {
+      await this.signOut();
+      const session = await this.api.devLogin(rollNumber, secret);
+      await this.finishSignIn(session);
+    } finally {
+      this.changingDebugIdentity = false;
+    }
+  };
+
+  private async finishSignIn(session: SessionResponse): Promise<void> {
     await this.store.save(session.token);
 
     try {
@@ -136,7 +160,7 @@ export class SessionController {
       }
       throw error;
     }
-  };
+  }
 
   startDiscordLink = async (): Promise<{ authorize_url: string }> => {
     const token = await this.store.load();
@@ -214,19 +238,42 @@ export class SessionController {
   };
 
   /** The client's single central 401 hook. */
-  handleUnauthorized = async (): Promise<void> => {
+  handleUnauthorized = async (failedToken?: string): Promise<void> => {
     let token: string | null = null;
     try {
       token = await this.store.load();
     } catch {
       token = null;
     }
-    if (token) {
-      // Best-effort endpoint deactivation before the local session disappears.
-      await this.runPush(() => this.push?.signOut(token));
+    if (this.invalidating || (failedToken !== undefined && token !== failedToken)) {
+      return;
     }
-    await this.clearQuietly();
-    this.setState({ status: 'signedOut' });
+    this.invalidating = true;
+    try {
+      if (token) {
+        await this.runPush(() => this.push?.signOut(token));
+      }
+      if ((await this.store.load()) === token) {
+        await this.clearQuietly();
+        this.setState({ status: 'signedOut' });
+      }
+    } finally {
+      this.invalidating = false;
+    }
+  };
+
+  validateCurrentSession = async (): Promise<void> => {
+    const token = await this.store.load();
+    if (!token) {
+      return;
+    }
+    try {
+      await this.api.me(token);
+    } catch (error) {
+      if (error instanceof ApiError && error.kind === 'unauthorized') {
+        await this.handleUnauthorized(token);
+      }
+    }
   };
 
   private setState(next: SessionState): void {

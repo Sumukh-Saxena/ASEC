@@ -16,7 +16,7 @@ buildscript {
         classpath("com.facebook.react:react-native-gradle-plugin")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
         // Google services Gradle plugin: official current version, used only
-        // when app/google-services.json exists (see app/build.gradle).
+        // when a deployed Android profile supplies the external Firebase config.
         classpath("com.google.gms:google-services:4.6.0")
     }
 }

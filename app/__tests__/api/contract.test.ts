@@ -18,7 +18,7 @@ import { HttpAuthApi } from '../../src/auth/authApi';
  * The committed contract shapes checked against the recorded structure fixture.
  *
  * The fixture was recorded by `scripts/integration.js` from the real backend
- * (`python -m backend serve-api --dev-otp` on a freshly seeded fake database).
+ * (a managed synthetic deployment with guarded development login).
  * It carries field names and types only, with synthetic values. The TypeScript
  * interfaces in `src/api/contract.ts` are erased at runtime, so the runtime
  * expression of the committed shapes is the validator set in
@@ -228,8 +228,7 @@ describe('contract endpoints', () => {
 describe('recorded structure fixture', () => {
   it('records the status codes the app relies on', () => {
     expect(fixture.responses['GET /healthz'].status).toBe(200);
-    expect(fixture.responses['POST /auth/otp'].status).toBe(202);
-    expect(fixture.responses['POST /auth/verify'].status).toBe(200);
+    expect(fixture.responses['POST /auth/dev-login'].status).toBe(200);
     expect(fixture.responses['POST /auth/logout'].status).toBe(204);
     expect(fixture.responses['GET /me'].status).toBe(200);
     expect(fixture.responses.error.status).toBe(401);
@@ -247,7 +246,7 @@ describe('recorded structure fixture', () => {
   });
 
   it('accepts a valid Google sign-in session response', async () => {
-    const { status, body } = recorded('POST /auth/verify');
+    const { status, body } = recorded('POST /auth/dev-login');
     const session = await new HttpAuthApi(
       clientFor(status, body),
     ).signInWithGoogle('firebase-id-token');
@@ -263,7 +262,7 @@ describe('recorded structure fixture', () => {
   it.each(['token', 'expires_at', 'person'])(
     'rejects a session body missing %s',
     async (key) => {
-      const { status, body } = recorded('POST /auth/verify');
+      const { status, body } = recorded('POST /auth/dev-login');
       const mutated = clone(body);
       delete mutated[key];
       await expect(
@@ -273,7 +272,7 @@ describe('recorded structure fixture', () => {
   );
 
   it('rejects a session person whose id is not a number', async () => {
-    const { status, body } = recorded('POST /auth/verify');
+    const { status, body } = recorded('POST /auth/dev-login');
     const mutated = clone(body);
     (mutated.person as Record<string, unknown>).id = '0';
     await expect(

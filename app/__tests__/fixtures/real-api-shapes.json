@@ -1,335 +1,79 @@
 {
-  "description": "Structure fixture recorded by scripts/integration.js against the real backend (`python -m backend serve-api --dev-otp` on a freshly seeded fake database). Field names and types only; every value here is synthetic and none is a real token, code, phone number or person.",
-  "recordedAt": "2026-12-23",
-  "backendCommand": "python -m backend seed-fake --db <temp>/seed.db; ASEC_DB_PATH=<temp>/seed.db API_RATE_LIMIT_HMAC_KEY=<synthetic dev value> python -m backend serve-api --dev-otp",
+  "description": "Recorded from a disposable managed synthetic backend. Tokens are redacted.",
   "responses": {
-    "GET /me/manager": {
-      "status": 200,
-      "body": {
-        "manager": {
-          "id": 4,
-          "name": "Synthetic Name",
-          "role": "AH",
-          "vertical_ids": [1],
-          "phone": "+15550100000"
-        }
-      }
-    },
-    "GET /verticals": {
-      "status": 200,
-      "body": { "verticals": [{ "id": 1, "name": "Synthetic vertical" }] }
-    },
-    "GET /approvals": {
-      "status": 200,
-      "body": {
-        "approvals": [{
-          "request_id": 1,
-          "task_id": 1,
-          "requester_person_id": 1,
-          "requester_name": "Synthetic Name",
-          "request_message": null,
-          "responsible_vertical_id": 2,
-          "responsible_vertical_name": "Synthetic vertical",
-          "source_vertical_id": 1,
-          "source_vertical_name": "Synthetic vertical",
-          "task_description": "Synthetic task",
-          "task_type": "CROSS_VERTICAL",
-          "assignment_mode": "EXPLICIT",
-          "people_needed": null,
-          "people_needed_unlimited": false,
-          "created_at": "2000-01-01T00:00:00+00:00",
-          "elapsed_seconds": 12,
-          "stale": false,
-          "decision": null,
-          "decision_message": null,
-          "escalation": null
-        }]
-      }
-    },
-    "GET /approvals/{id}": {
-      "status": 200,
-      "body": {
-        "approval": {
-          "request_id": 1,
-          "task_id": 1,
-          "requester_person_id": 1,
-          "requester_name": "Synthetic Name",
-          "request_message": null,
-          "responsible_vertical_id": 2,
-          "responsible_vertical_name": "Synthetic vertical",
-          "source_vertical_id": 1,
-          "source_vertical_name": "Synthetic vertical",
-          "task_description": "Synthetic task",
-          "task_type": "CROSS_VERTICAL",
-          "assignment_mode": "EXPLICIT",
-          "people_needed": null,
-          "people_needed_unlimited": false,
-          "created_at": "2000-01-01T00:00:00+00:00",
-          "elapsed_seconds": 12,
-          "stale": false,
-          "decision": null,
-          "decision_message": null,
-          "escalation": null
-        }
-      }
-    },
-    "POST /approvals/{id}/decision": {
-      "status": 200,
-      "body": {
-        "request_id": 1,
-        "task_id": 1,
-        "decision": "APPROVED",
-        "message": null,
-        "decided_by": 1,
-        "decided_at": "2000-01-01T00:00:00+00:00",
-        "changed": true,
-        "notified": 1
-      }
-    },
-    "GET /dashboard/head": {
-      "status": 200,
-      "body": {
-        "review_queue": [],
-        "tasks": [{
-          "task": {
-            "id": 1,
-            "proposal_id": null,
-            "origin": "MANUAL",
-            "task_type": "CROSS_VERTICAL",
-            "source_vertical_id": 1,
-            "responsible_vertical_id": 2,
-            "creator_id": 1,
-            "creator_role": "AH",
-            "description": "Synthetic task",
-            "assignment_mode": "EXPLICIT",
-            "people_needed": null,
-            "people_needed_unlimited": false,
-            "cancellation": "ACTIVE",
-            "version": 1,
-            "accepted_count": 0,
-            "completed_count": 0,
-            "my_assignment": null,
-            "escalation": null
-          },
-          "assignees": [
-            {
-              "person": {
-                "id": 12,
-                "name": "Synthetic AH",
-                "role": "AH",
-                "vertical_ids": [2],
-                "phone": "+15550100012"
-              },
-              "agreement": "AWAITING",
-              "work_status": "NOT_STARTED",
-              "cancelled": false
-            }
-          ]
-        }],
-        "people": [{ "id": 1, "name": "Synthetic Name", "role": "Volunteer", "vertical_ids": [2], "phone": "+15550100000" }],
-        "approvals": [],
-        "cross_vertical_tasks": [{
-          "id": 1,
-          "proposal_id": null,
-          "origin": "MANUAL",
-          "task_type": "CROSS_VERTICAL",
-          "source_vertical_id": 1,
-          "responsible_vertical_id": 2,
-          "creator_id": 1,
-          "creator_role": "AH",
-          "description": "Synthetic task",
-          "assignment_mode": "EXPLICIT",
-          "people_needed": null,
-          "people_needed_unlimited": false,
-          "cancellation": "ACTIVE",
-          "version": 1,
-          "accepted_count": 0,
-          "completed_count": 0,
-          "my_assignment": null,
-          "escalation": null
-        }],
-        "counts": { "review_queue": 0, "tasks": 1, "people": 1, "approvals": 0, "cross_vertical_tasks": 1 },
-        "attention": { "pending_review": 0, "approvals": 0, "active_tasks": 1 },
-        "has_more": { "review_queue": false, "tasks": false, "people": false, "approvals": false, "cross_vertical_tasks": false }
-      }
-    },
-    "POST /tasks (cross-vertical)": {
-      "status": 201,
-      "body": {
-        "approval_state": "PENDING",
-        "task": {
-          "id": 1,
-          "proposal_id": null,
-          "origin": "MANUAL",
-          "task_type": "CROSS_VERTICAL",
-          "source_vertical_id": 1,
-          "responsible_vertical_id": 2,
-          "creator_id": 1,
-          "creator_role": "AH",
-          "description": "Synthetic task",
-          "assignment_mode": "EXPLICIT",
-          "people_needed": null,
-          "people_needed_unlimited": false,
-          "cancellation": "ACTIVE",
-          "version": 1,
-          "accepted_count": 0,
-          "completed_count": 0,
-          "my_assignment": null,
-          "escalation": null
-        }
-      }
-    },
     "GET /healthz": {
       "status": 200,
-      "body": { "status": "ok" }
-    },
-    "POST /auth/otp": {
-      "status": 202,
-      "body": { "status": "accepted" }
-    },
-    "POST /auth/verify": {
-      "status": 200,
       "body": {
-        "token": "<session token, returned once and never stored by the server>",
-        "expires_at": "2000-01-01T00:00:00+00:00",
-        "person": { "id": 0, "role": "Volunteer", "vertical_ids": [1] }
+        "status": "ok"
       }
     },
-    "POST /auth/logout": {
-      "status": 204,
-      "body": null
+    "POST /auth/dev-login": {
+      "status": 200,
+      "body": {
+        "token": "synthetic-redacted-value",
+        "expires_at": "2000-01-01T00:00:00+00:00",
+        "person": {
+          "id": 18,
+          "role": "Volunteer",
+          "vertical_ids": [
+            1
+          ]
+        }
+      }
     },
     "GET /me": {
       "status": 200,
       "body": {
         "person": {
-          "id": 0,
-          "name": "Synthetic Name",
+          "id": 18,
+          "name": "Synthetic PR Volunteer 01-01",
           "role": "Volunteer",
-          "vertical_ids": [1],
-          "phone": "+15550100000"
+          "vertical_ids": [
+            1
+          ],
+          "phone": "+15550000018",
+          "discord_linked": true,
+          "festival_name": "ASEC Synthetic Testing"
         }
       }
-    },
-    "error": {
-      "status": 401,
-      "body": {
-        "error": {
-          "code": "UNAUTHENTICATED",
-          "message": "<constant text per error code>",
-          "request_id": "0123456789abcdef"
-        }
-      }
-    },
-    "POST /push-endpoints": {
-      "status": 201,
-      "body": { "endpoint_id": 0, "active": true }
-    },
-    "DELETE /push-endpoints/{endpoint_id}": {
-      "status": 200,
-      "body": { "endpoint_id": 0, "active": false }
-    },
-    "GET /notifications (empty)": {
-      "status": 200,
-      "body": { "notifications": [] }
-    },
-    "GET /notifications": {
-      "status": 200,
-      "body": {
-        "notifications": [
-          {
-            "notification_id": 1,
-            "event_type": "TASK_ASSIGNED",
-            "title": "Task assigned",
-            "body": "Task assigned to you: Synthetic task",
-            "deep_link": "/tasks/1",
-            "created_at": "2000-01-01T00:00:00+00:00",
-            "read_at": null
-          }
-        ]
-      }
-    },
-    "POST /notifications/{id}/read": {
-      "status": 200,
-      "body": { "notification_id": 1, "read": true }
     },
     "GET /tasks (empty)": {
       "status": 200,
-      "body": { "tasks": [], "limit": 50, "offset": 0 }
+      "body": {
+        "tasks": [],
+        "limit": 50,
+        "offset": 0
+      }
+    },
+    "GET /notifications (empty)": {
+      "status": 200,
+      "body": {
+        "notifications": []
+      }
     },
     "POST /tasks": {
       "status": 201,
       "body": {
         "approval_state": "NOT_REQUIRED",
         "task": {
-          "id": 1,
-          "proposal_id": null,
-          "origin": "MANUAL",
-          "task_type": "INTERNAL",
-          "source_vertical_id": 1,
-          "responsible_vertical_id": 1,
-          "creator_id": 4,
-          "creator_role": "AH",
-          "description": "Synthetic task",
+          "accepted_count": 0,
           "assignment_mode": "EXPLICIT",
+          "cancellation": "ACTIVE",
+          "completed_count": 0,
+          "creator_id": 9,
+          "creator_role": "AH",
+          "description": "Synthetic integration task",
+          "escalation": null,
+          "id": 1,
+          "my_assignment": null,
+          "origin": "MANUAL",
           "people_needed": null,
           "people_needed_unlimited": false,
-          "cancellation": "ACTIVE",
-          "version": 1,
-          "accepted_count": 0,
-          "completed_count": 0,
-          "my_assignment": null,
-          "escalation": null
-        }
-      }
-    },
-    "PATCH /tasks/{id}": {
-      "status": 200,
-      "body": {
-        "task": {
-          "id": 1,
           "proposal_id": null,
-          "origin": "MANUAL",
-          "task_type": "INTERNAL",
-          "source_vertical_id": 1,
           "responsible_vertical_id": 1,
-          "creator_id": 4,
-          "creator_role": "AH",
-          "description": "Synthetic task",
-          "assignment_mode": "EXPLICIT",
-          "people_needed": null,
-          "people_needed_unlimited": false,
-          "cancellation": "ACTIVE",
-          "version": 2,
-          "accepted_count": 0,
-          "completed_count": 0,
-          "my_assignment": null,
-          "escalation": null
-        }
-      }
-    },
-    "POST /tasks/{id}/reassign": {
-      "status": 200,
-      "body": {
-        "task": {
-          "id": 1,
-          "proposal_id": null,
-          "origin": "MANUAL",
-          "task_type": "INTERNAL",
           "source_vertical_id": 1,
-          "responsible_vertical_id": 1,
-          "creator_id": 4,
-          "creator_role": "AH",
-          "description": "Synthetic task",
-          "assignment_mode": "EXPLICIT",
-          "people_needed": null,
-          "people_needed_unlimited": false,
-          "cancellation": "ACTIVE",
-          "version": 3,
-          "accepted_count": 0,
-          "completed_count": 0,
-          "my_assignment": null,
-          "escalation": null
+          "task_type": "INTERNAL",
+          "version": 1
         }
       }
     },
@@ -344,9 +88,9 @@
             "task_type": "INTERNAL",
             "source_vertical_id": 1,
             "responsible_vertical_id": 1,
-            "creator_id": 4,
+            "creator_id": 9,
             "creator_role": "AH",
-            "description": "Synthetic task",
+            "description": "Synthetic integration task",
             "assignment_mode": "EXPLICIT",
             "people_needed": null,
             "people_needed_unlimited": false,
@@ -357,7 +101,11 @@
             "my_assignment": {
               "agreement": "AWAITING",
               "work_status": "NOT_STARTED",
-              "assigned_by": { "person_id": 4, "name": "Synthetic AH", "role": "AH" }
+              "assigned_by": {
+                "person_id": 9,
+                "name": "Synthetic PR AH 01",
+                "role": "AH"
+              }
             },
             "escalation": null
           }
@@ -370,28 +118,32 @@
       "status": 200,
       "body": {
         "task": {
-          "id": 1,
-          "proposal_id": null,
-          "origin": "MANUAL",
-          "task_type": "INTERNAL",
-          "source_vertical_id": 1,
-          "responsible_vertical_id": 1,
-          "creator_id": 4,
-          "creator_role": "AH",
-          "description": "Synthetic task",
+          "accepted_count": 1,
           "assignment_mode": "EXPLICIT",
+          "cancellation": "ACTIVE",
+          "completed_count": 1,
+          "creator_id": 9,
+          "creator_role": "AH",
+          "description": "Synthetic integration task",
+          "escalation": null,
+          "id": 1,
+          "my_assignment": {
+            "agreement": "ACCEPTED",
+            "assigned_by": {
+              "name": "Synthetic PR AH 01",
+              "person_id": 9,
+              "role": "AH"
+            },
+            "work_status": "COMPLETED"
+          },
+          "origin": "MANUAL",
           "people_needed": null,
           "people_needed_unlimited": false,
-          "cancellation": "ACTIVE",
-          "version": 1,
-          "accepted_count": 0,
-          "completed_count": 0,
-          "my_assignment": {
-            "agreement": "AWAITING",
-            "work_status": "NOT_STARTED",
-            "assigned_by": { "person_id": 4, "name": "Synthetic AH", "role": "AH" }
-          },
-          "escalation": null
+          "proposal_id": null,
+          "responsible_vertical_id": 1,
+          "source_vertical_id": 1,
+          "task_type": "INTERNAL",
+          "version": 1
         }
       }
     },
@@ -406,20 +158,24 @@
             "task_type": "INTERNAL",
             "source_vertical_id": 1,
             "responsible_vertical_id": 1,
-            "creator_id": 4,
+            "creator_id": 9,
             "creator_role": "AH",
-            "description": "Synthetic task",
+            "description": "Synthetic integration task",
             "assignment_mode": "EXPLICIT",
             "people_needed": null,
             "people_needed_unlimited": false,
             "cancellation": "ACTIVE",
             "version": 1,
-            "accepted_count": 0,
-            "completed_count": 0,
+            "accepted_count": 1,
+            "completed_count": 1,
             "my_assignment": {
-              "agreement": "AWAITING",
-              "work_status": "NOT_STARTED",
-              "assigned_by": { "person_id": 4, "name": "Synthetic AH", "role": "AH" }
+              "agreement": "ACCEPTED",
+              "work_status": "COMPLETED",
+              "assigned_by": {
+                "person_id": 9,
+                "name": "Synthetic PR AH 01",
+                "role": "AH"
+              }
             },
             "escalation": null
           }
@@ -430,7 +186,7 @@
             "notification_id": 1,
             "event_type": "TASK_ASSIGNED",
             "title": "Task assigned",
-            "body": "Task assigned to you: Synthetic task",
+            "body": "You accepted this task: Synthetic integration task",
             "deep_link": "/tasks/1",
             "created_at": "2000-01-01T00:00:00+00:00",
             "read_at": null
@@ -444,7 +200,7 @@
         "attention": {
           "unread_notifications": 1,
           "open_tasks": 0,
-          "active_tasks": 1
+          "active_tasks": 0
         },
         "has_more": {
           "tasks": false,
@@ -466,30 +222,32 @@
               "task_type": "INTERNAL",
               "source_vertical_id": 1,
               "responsible_vertical_id": 1,
-              "creator_id": 4,
+              "creator_id": 9,
               "creator_role": "AH",
-              "description": "Synthetic task",
+              "description": "Synthetic integration task",
               "assignment_mode": "EXPLICIT",
               "people_needed": null,
               "people_needed_unlimited": false,
               "cancellation": "ACTIVE",
               "version": 1,
-              "accepted_count": 0,
-              "completed_count": 0,
+              "accepted_count": 1,
+              "completed_count": 1,
               "my_assignment": null,
               "escalation": null
             },
             "assignees": [
               {
                 "person": {
-                  "id": 7,
-                  "name": "Synthetic Name",
+                  "id": 18,
+                  "name": "Synthetic PR Volunteer 01-01",
                   "role": "Volunteer",
-                  "vertical_ids": [1],
-                  "phone": "+15550100000"
+                  "vertical_ids": [
+                    1
+                  ],
+                  "phone": "+15550000018"
                 },
-                "agreement": "AWAITING",
-                "work_status": "NOT_STARTED",
+                "agreement": "ACCEPTED",
+                "work_status": "COMPLETED",
                 "cancelled": false
               }
             ]
@@ -497,30 +255,181 @@
         ],
         "volunteers": [
           {
-            "id": 7,
-            "name": "Synthetic Name",
+            "id": 18,
+            "name": "Synthetic PR Volunteer 01-01",
             "role": "Volunteer",
-            "vertical_ids": [1],
-            "phone": "+15550100000"
+            "vertical_ids": [
+              1
+            ],
+            "phone": "+15550000018"
+          },
+          {
+            "id": 19,
+            "name": "Synthetic PR Volunteer 01-02",
+            "role": "Volunteer",
+            "vertical_ids": [
+              1
+            ],
+            "phone": "+15550000019"
           }
         ],
         "approvals": [],
         "counts": {
           "review_queue": 0,
           "created_tasks": 1,
-          "volunteers": 3,
+          "volunteers": 2,
           "approvals": 0
         },
         "attention": {
           "pending_review": 0,
           "approvals": 0,
-          "active_created_tasks": 1
+          "active_created_tasks": 0
         },
         "has_more": {
           "review_queue": false,
           "created_tasks": false,
           "volunteers": false,
           "approvals": false
+        }
+      }
+    },
+    "POST /tasks/{id}/reassign": {
+      "status": 200,
+      "body": {
+        "task": {
+          "accepted_count": 0,
+          "assignment_mode": "EXPLICIT",
+          "cancellation": "ACTIVE",
+          "completed_count": 0,
+          "creator_id": 9,
+          "creator_role": "AH",
+          "description": "Synthetic integration task",
+          "escalation": null,
+          "id": 3,
+          "my_assignment": null,
+          "origin": "MANUAL",
+          "people_needed": null,
+          "people_needed_unlimited": false,
+          "proposal_id": null,
+          "responsible_vertical_id": 1,
+          "source_vertical_id": 1,
+          "task_type": "INTERNAL",
+          "version": 2
+        }
+      }
+    },
+    "GET /notifications": {
+      "status": 200,
+      "body": {
+        "notifications": [
+          {
+            "notification_id": 1,
+            "event_type": "TASK_ASSIGNED",
+            "title": "Task assigned",
+            "body": "You accepted this task: Synthetic integration task",
+            "deep_link": "/tasks/1",
+            "created_at": "2000-01-01T00:00:00+00:00",
+            "read_at": null
+          },
+          {
+            "notification_id": 4,
+            "event_type": "OPEN_TASK_AVAILABLE",
+            "title": "A place is open",
+            "body": "A place is open on this task: Synthetic open task",
+            "deep_link": "/tasks/2",
+            "created_at": "2000-01-01T00:00:00+00:00",
+            "read_at": null
+          },
+          {
+            "notification_id": 10,
+            "event_type": "TASK_ASSIGNED",
+            "title": "Task assigned",
+            "body": "Task assigned to you, awaiting your response: Synthetic integration task",
+            "deep_link": "/tasks/3",
+            "created_at": "2000-01-01T00:00:00+00:00",
+            "read_at": null
+          },
+          {
+            "notification_id": 11,
+            "event_type": "TASK_REASSIGNED",
+            "title": "Task reassigned",
+            "body": "Task reassigned to you, awaiting your response: Synthetic integration task",
+            "deep_link": "/tasks/3",
+            "created_at": "2000-01-01T00:00:00+00:00",
+            "read_at": null
+          },
+          {
+            "notification_id": 26,
+            "event_type": "ANNOUNCEMENT",
+            "title": "Festival announcement",
+            "body": "Synthetic integration announcement",
+            "deep_link": null,
+            "created_at": "2000-01-01T00:00:00+00:00",
+            "read_at": null
+          }
+        ]
+      }
+    },
+    "POST /notifications/{id}/read": {
+      "status": 200,
+      "body": {
+        "notification_id": 26,
+        "read": true
+      }
+    },
+    "GET /approvals": {
+      "status": 200,
+      "body": {
+        "approvals": [
+          {
+            "assignment_mode": "EXPLICIT",
+            "created_at": "2000-01-01T00:00:00+00:00",
+            "decision": null,
+            "decision_message": null,
+            "elapsed_seconds": 0,
+            "escalation": null,
+            "people_needed": null,
+            "people_needed_unlimited": false,
+            "request_id": 2,
+            "request_message": null,
+            "requester_name": "Synthetic PR AH 01",
+            "requester_person_id": 9,
+            "responsible_vertical_id": 2,
+            "responsible_vertical_name": "ATS",
+            "source_vertical_id": 1,
+            "source_vertical_name": "PR",
+            "stale": false,
+            "task_description": "Synthetic cross-vertical DENIED",
+            "task_id": 5,
+            "task_type": "CROSS_VERTICAL"
+          }
+        ]
+      }
+    },
+    "POST /approvals/{id}/decision": {
+      "status": 200,
+      "body": {
+        "changed": true,
+        "decided_at": "2000-01-01T00:00:00+00:00",
+        "decided_by": 3,
+        "decision": "DENIED",
+        "message": "Synthetic integration decision",
+        "notified": 4,
+        "request_id": 2,
+        "task_id": 5
+      }
+    },
+    "POST /auth/logout": {
+      "status": 204,
+      "body": null
+    },
+    "error": {
+      "status": 401,
+      "body": {
+        "error": {
+          "code": "UNAUTHENTICATED",
+          "message": "Authentication is required.",
+          "request_id": "recorded-request"
         }
       }
     }

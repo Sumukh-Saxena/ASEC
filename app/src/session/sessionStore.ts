@@ -19,13 +19,13 @@ function isUsableToken(value: unknown): value is string {
  * signed out. The token is never logged and never returned in an error.
  */
 export class SessionStore {
-  constructor(private readonly storage: SecureStorage) {}
+  constructor(private readonly storage: SecureStorage, private readonly scope?: string) {}
 
   async save(token: string): Promise<void> {
     if (!isUsableToken(token)) {
       throw new Error('invalid session token');
     }
-    await this.storage.write(JSON.stringify({ token }));
+    await this.storage.write(JSON.stringify({ token, scope: this.scope }));
   }
 
   async load(): Promise<string | null> {
@@ -46,7 +46,8 @@ export class SessionStore {
       if (
         typeof parsed === 'object' &&
         parsed !== null &&
-        isUsableToken((parsed as { token?: unknown }).token)
+        isUsableToken((parsed as { token?: unknown }).token) &&
+        (parsed as { scope?: unknown }).scope === this.scope
       ) {
         return (parsed as { token: string }).token;
       }

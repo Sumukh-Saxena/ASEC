@@ -6,8 +6,8 @@
  *
  * APP-2 replaced every ASSUMED shape with an OBSERVED one. The observation is
  * `scripts/integration.js` (`npm run test:integration`), which runs this app's
- * own client against `python -m backend serve-api --dev-otp` on a freshly
- * seeded fake database. The recorded structure (field names and types only,
+ * own client against a freshly initialized synthetic deployment with guarded
+ * development login. The recorded structure (field names and types only,
  * synthetic values) lives in `__tests__/fixtures/real-api-shapes.json`, and
  * `__tests__/api/contract.test.ts` fails if the app's validators and that
  * recording drift apart. Re-run the integration check and update the fixture
@@ -45,37 +45,7 @@ export interface ErrorResponse {
 }
 
 /**
- * `POST /auth/otp` (operation `request_otp_auth_otp_post`) request body,
- * `#/components/schemas/OtpRequestBody`. Unknown fields are rejected by the
- * backend; the app sends only roll_number.
- */
-export interface OtpRequest {
-  roll_number: string;
-}
-
-/**
- * `POST /auth/otp` 202 response.
- *
- * OBSERVED: exactly `{"status":"accepted"}`, for a known roll number, an
- * unknown one, an inactive one, a rate-limited one and a failed delivery alike.
- * The body cannot distinguish them (FR-ROS-03).
- */
-export interface OtpResponse {
-  status: 'accepted';
-}
-
-/**
- * `POST /auth/verify` (operation `verify_otp_auth_verify_post`) request body,
- * `#/components/schemas/VerifyRequestBody`. The app sends exactly six digits.
- */
-export interface VerifyRequest {
-  roll_number: string;
-  code: string;
-}
-
-/**
- * `POST /auth/verify` 200 response - the only response that carries the
- * plaintext session token, returned once.
+ * Successful `/auth/google` or `/auth/dev-login` session exchange.
  *
  * OBSERVED: exactly `token`, `expires_at` and `person`. `token` is a 43-character
  * URL-safe string; `expires_at` is an ISO-8601 UTC timestamp. The app saves the
@@ -88,7 +58,7 @@ export interface SessionResponse {
 }
 
 /**
- * `POST /auth/verify` 200 `person` object.
+ * Session response `person` object.
  *
  * OBSERVED: exactly `id` (number), `role` (string) and `vertical_ids`
  * (number[]). No name and no phone are present. This is not used for
@@ -149,6 +119,7 @@ export interface ConsentRecordResponse {
  * null (NFR-SEC-03).
  */
 export interface Person {
+  festival_name?: string;
   id: number;
   name: string;
   role: string;
@@ -1044,26 +1015,13 @@ export function taskReassignPath(taskId: number): string {
   return `/tasks/${taskId}/reassign`;
 }
 
-/** Status codes used by the five endpoints in this session. */
-export const STATUS = {
-  otpAccepted: 202,
-  verifyOk: 200,
-  logoutOk: 204,
-  meOk: 200,
-  healthOk: 200,
-} as const;
-
 /**
  * Endpoint descriptors. Path and method are copied from docs/api/openapi.json;
  * `operation` is the exported operationId.
  *
  * `sessionBearing` says whether a 401 from this route means "the stored session
- * is no longer valid" and must clear it. The sign-in routes and `/healthz` are
- * public: a 401 from `POST /auth/verify` is a rejected code, which must never
- * discard a session. Observed on the real backend: `/auth/verify` answers 401
- * `UNAUTHENTICATED` for a wrong code, an expired code, an exhausted challenge
- * and an unknown roll number alike, while `/me` and `/auth/logout` answer 401
- * for an unknown, expired or revoked token.
+ * is no longer valid" and must clear it. The sign-in routes and `/healthz`
+ * do not accept session tokens.
  */
 export interface GoogleSignInRequest {
   id_token: string;

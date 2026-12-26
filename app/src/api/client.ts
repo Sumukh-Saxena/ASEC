@@ -10,7 +10,7 @@ export interface ApiClientOptions {
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   /** One central hook for any 401; it must clear the local session. */
-  onUnauthorized?: () => Promise<void> | void;
+  onUnauthorized?: (failedToken?: string) => Promise<void> | void;
 }
 
 export interface RequestOptions {
@@ -92,7 +92,7 @@ export class ApiClient {
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: typeof fetch;
-  private readonly onUnauthorized?: () => Promise<void> | void;
+  private readonly onUnauthorized?: (failedToken?: string) => Promise<void> | void;
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
@@ -194,7 +194,7 @@ export class ApiClient {
 
       if (response.status === 401) {
         if (endpoint.sessionBearing) {
-          await this.notifyUnauthorized();
+          await this.notifyUnauthorized(options.token ?? undefined);
         }
         throw new ApiError('unauthorized', 401, readErrorCode(text));
       }
@@ -222,12 +222,12 @@ export class ApiClient {
     }
   }
 
-  private async notifyUnauthorized(): Promise<void> {
+  private async notifyUnauthorized(failedToken?: string): Promise<void> {
     if (!this.onUnauthorized) {
       return;
     }
     try {
-      await this.onUnauthorized();
+      await this.onUnauthorized(failedToken);
     } catch {
       // Clearing the session must not mask the 401 itself.
     }

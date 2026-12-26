@@ -56,6 +56,16 @@ export class HttpAuthApi implements SessionApi {
     return response;
   }
 
+  async devLogin(rollNumber: string, secret: string): Promise<SessionResponse> {
+    const response = await this.client.post<unknown>(ENDPOINTS.devLogin, {
+      body: { roll_number: rollNumber, secret },
+    });
+    if (!isSessionResponse(response)) {
+      throw new ApiError('unexpected_body');
+    }
+    return response;
+  }
+
   async me(token: string): Promise<MeResponse> {
     const response = await this.client.get<unknown>(ENDPOINTS.me, { token });
     if (!isMeResponse(response)) {
