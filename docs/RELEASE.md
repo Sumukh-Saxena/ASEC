@@ -6,7 +6,7 @@ This guide builds a signed Android APK for owner-controlled distribution. It doe
 
 **Back up the release keystore and passwords securely. If the signing key is lost, volunteers must uninstall and reinstall the app to move to a build signed with a replacement key. Android will not accept an update signed with a different key over the installed app.**
 
-Generate the keystore outside the repository. `keytool` prompts for passwords because none are passed on the command line:
+Use the owner's existing release keystore for upgrades. For a first release with no existing signing key, the owner can create a keystore outside the repository. `keytool` prompts for passwords because none are passed on the command line.
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.asec"
@@ -31,34 +31,59 @@ Android’s release version is defined only in `app/android/release-version.prop
 
 For each distributed APK, increase `versionCode` by exactly one and never reuse or decrease it. Change `versionName` to the corresponding user-facing release (use `MAJOR.MINOR.PATCH` for subsequent releases). Commit the version change with the release source before building.
 
-## Build from a short path
+## Export settings and build
 
-Windows builds can encounter path-length issues in this checkout. Use a temporary drive alias to the existing checkout; do not copy the repository. Replace the example source path with the actual checkout path:
+Use the intended production profile and the owner's existing signing configuration. Release builds require a matching Firebase Android configuration.
 
 ```powershell
-subst R: "D:\path\to\ASEC Build Lab"
-Set-Location R:\app
-npm.cmd run build:android:release
+Set-Location D:\ASEC
+$python = 'D:\ASEC\.venv\Scripts\python.exe'
+$edition = 'my-fest-2027'
+$deploymentRoot = "D:\ASEC-Local\deployments\$edition"
+$profile = Join-Path $deploymentRoot 'deployment.toml'
+$env:ASEC_ANDROID_CONFIG = Join-Path $deploymentRoot 'android-release.json'
+
+& $python -m backend --profile $profile doctor
+& $python -m backend --profile $profile android-config --to $env:ASEC_ANDROID_CONFIG
+if ($LASTEXITCODE -ne 0) { throw 'Export settings to a new path before building.' }
+$publicConfig = Get-Content -LiteralPath $env:ASEC_ANDROID_CONFIG -Raw | ConvertFrom-Json
+if (!$publicConfig.apiBaseUrl.StartsWith('https://') -or $publicConfig.testing -or $publicConfig.identities) {
+    throw 'Expected HTTPS production settings without test identities.'
+}
+npm --prefix app ci
+npm --prefix app run build:android:release
 ```
 
-Before building, export the intended HTTPS profile's Android settings to a new external file and set `ASEC_ANDROID_CONFIG` to its absolute path. See [Deployment](DEPLOYMENT.md) for the commands. The release build requires matching Firebase Android configuration and excludes debug cleartext and the synthetic identity selector.
-
-The APK is written to `app/android/app/build/outputs/apk/release/app-release.apk`. Verify its signature and embedded version with the Android SDK build tools:
+If Windows path length prevents the build, use an available short drive alias to this checkout. Keep the external settings path in `ASEC_ANDROID_CONFIG`.
 
 ```powershell
-$apk = "android\app\build\outputs\apk\release\app-release.apk"
-& "$env:ANDROID_HOME\build-tools\37.0.0\apksigner.bat" verify --print-certs $apk
-& "$env:ANDROID_HOME\build-tools\37.0.0\aapt2.exe" dump badging $apk | Select-String "package:"
-```
-
-The signature command must succeed and show the expected signing certificate fingerprint. The package line must show `com.asec.app`, the expected version name, and the expected version code. Inspect the merged release manifest at `android/app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml`; confirm `android:usesCleartextTraffic="false"`. Never distribute an APK that fails any of these checks.
-
-After verification, remove the short-path alias:
-
-```powershell
-Set-Location $env:TEMP
+subst R: D:\ASEC
+Set-Location R:\
+npm --prefix app run build:android:release
+Set-Location D:\ASEC
 subst R: /d
 ```
+
+## Verify the production APK
+
+```powershell
+Set-Location D:\ASEC
+$apk = 'D:\ASEC\app\android\app\build\outputs\apk\release\app-release.apk'
+$androidSdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
+$toolsDir = Join-Path $androidSdk 'build-tools\37.0.0'
+
+& (Join-Path $toolsDir 'apksigner.bat') verify --print-certs $apk
+if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
+& (Join-Path $toolsDir 'aapt2.exe') dump badging $apk | Select-String '^package:'
+Get-FileHash -Algorithm SHA256 -LiteralPath $apk
+
+$apkAnalyzer = Join-Path $androidSdk 'cmdline-tools\latest\bin\apkanalyzer.bat'
+& $apkAnalyzer manifest print $apk | Select-String 'usesCleartextTraffic|networkSecurityConfig|CALL_PHONE'
+& $apkAnalyzer manifest debuggable $apk
+& $apkAnalyzer files list $apk | Select-String 'service.account|secrets\.env|android.debug\.json|\.jks$'
+```
+
+Compare the certificate fingerprint against the owner's release record. Confirm package `com.asec.app`, version name and code from `app/android/release-version.properties`, and verify the SHA-256 for distribution. Expect `usesCleartextTraffic="false"`, no debug-only network security overlay or `CALL_PHONE` permission, and `debuggable=false`. The file list must contain no server credentials, signing key or debug config. Confirm the exported settings are the intended public Firebase and HTTPS configuration. On a physical device, verify the build opens the Google sign-in flow with no development identity selector. Record the commands and observed results in the release record.
 
 ## Distribution notes
 
