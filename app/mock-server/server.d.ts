@@ -12,12 +12,10 @@ export interface MockHttpServer {
 
 export type MockFault =
   | 'none'
-  | 'wrong-code'
   | 'rate-limit'
   | 'unauthorized';
 
 export interface MockRosterEntry {
-  roll_number: string;
   id: number;
   name: string;
   role: string;
@@ -26,11 +24,7 @@ export interface MockRosterEntry {
 
 export interface MockServerOptions {
   fault?: MockFault | string;
-  log?: (line: string) => void;
-  codeTtlMs?: number;
-  sessionTtlMs?: number;
-  maxAttempts?: number;
-  roster?: MockRosterEntry[];
+  verifyGoogle?: (token: string) => MockRosterEntry | null | Promise<MockRosterEntry | null>;
 }
 
 export interface MockServer {
